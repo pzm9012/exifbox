@@ -1,0 +1,15 @@
+*.iml
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+Pods/
+.kotlin/
+captures/
+*.apk
+*.aab
+*.ipa

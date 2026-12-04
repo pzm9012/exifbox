@@ -1,0 +1,104 @@
+package com.app.exif.ui.history
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.app.exif.ui.workbench.HistoryBatchSummary
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Undo
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * “后悔药”页面：展示本地记录的原图修改批次，支持一键还原修改前的元数据快照。
+ */
+@Composable
+fun HistoryScreen(
+    batches: List<HistoryBatchSummary>,
+    onRestoreBatch: (HistoryBatchSummary) -> Unit,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            SmallTopAppBar(
+                title = "修改历史（后悔药）",
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.padding(start = 8.dp),
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                            contentDescription = "返回",
+                            tint = MiuixTheme.colorScheme.onSurface,
+                        )
+                    }
+                },
+            )
+        },
+    ) { paddingValues ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (batches.isEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        insideMargin = PaddingValues(20.dp),
+                    ) {
+                        Text(
+                            text = "暂无原图修改记录。每次执行“修改原图”前会自动保存元数据快照。",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            } else {
+                items(batches, key = { it.batchId }) { batch ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        BasicComponent(
+                            title = batch.title,
+                            summary = "${batch.timestampLabel} · 共 ${batch.photoCount} 张" +
+                                if (batch.reverted) " · 已撤销" else "",
+                            endActions = {
+                                if (!batch.reverted) {
+                                    TextButton(
+                                        text = "撤销",
+                                        onClick = { onRestoreBatch(batch) },
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
+                                        contentDescription = "已撤销",
+                                        tint = MiuixTheme.colorScheme.disabledOnSurface,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,177 @@
+package com.app.exif
+
+import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.ContentResolver
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import com.app.exif.app.ExifEditorApp
+import com.app.exif.domain.PhotoAssetRef
+import com.app.exif.domain.SharedImportEvent
+import com.app.exif.picker.AndroidMediaStoreGallerySource
+import com.app.exif.picker.AndroidReadPermissionHost
+import com.app.exif.platform.AndroidExifRepository
+import com.app.exif.platform.AndroidWritePermissionHost
+import kotlinx.coroutines.CompletableDeferred
+
+class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidReadPermissionHost {
+
+    private var pendingWriteDeferred: CompletableDeferred<Boolean>? = null
+    private var pendingReadPermissionDeferred: CompletableDeferred<Boolean>? = null
+    private var shareEventCounter = 0L
+    private val sharedImportState = mutableStateOf<SharedImportEvent?>(null)
+
+    private val writeRequestLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        pendingWriteDeferred?.complete(result.resultCode == Activity.RESULT_OK)
+        pendingWriteDeferred = null
+    }
+
+    private val readPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val primaryReadGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            grants[Manifest.permission.READ_MEDIA_IMAGES] == true ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    grants[Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED] == true)
+        } else {
+            grants[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+        }
+        pendingReadPermissionDeferred?.complete(primaryReadGranted)
+        pendingReadPermissionDeferred = null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        handleShareIntent(intent)
+
+        val repository = AndroidExifRepository(
+            context = applicationContext,
+            permissionHost = this,
+        )
+        val gallerySource = AndroidMediaStoreGallerySource(
+            context = applicationContext,
+            permissionHost = this,
+        )
+
+        setContent {
+            ExifEditorApp(
+                repository = repository,
+                gallerySource = gallerySource,
+                sharedImportEvent = sharedImportState.value,
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    override suspend fun launchIntentSenderForResult(pendingIntent: PendingIntent): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        pendingWriteDeferred = deferred
+        writeRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+        return deferred.await()
+    }
+
+    override suspend fun requestReadMediaPermissions(permissions: Array<String>): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        pendingReadPermissionDeferred = deferred
+        readPermissionsLauncher.launch(permissions)
+        return deferred.await()
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val streamUri = getParcelableUri(intent, Intent.EXTRA_STREAM)
+                val clipUri = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                listOfNotNull(streamUri ?: clipUri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val extraUris = getParcelableUriList(intent, Intent.EXTRA_STREAM)
+                if (extraUris.isNotEmpty()) {
+                    extraUris
+                } else {
+                    val clip = intent.clipData
+                    buildList {
+                        if (clip != null) {
+                            for (i in 0 until clip.itemCount) {
+                                clip.getItemAt(i)?.uri?.let { add(it) }
+                            }
+                        }
+                    }
+                }
+            }
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) {
+            shareEventCounter += 1L
+            sharedImportState.value = SharedImportEvent(
+                eventId = shareEventCounter,
+                assets = uris.map { uriToAssetRef(it) },
+            )
+        }
+    }
+
+    private fun uriToAssetRef(uri: Uri): PhotoAssetRef {
+        val fileName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "photo.jpg"
+        val mimeType = contentResolver.getType(uri) ?: "image/jpeg"
+        val firstSeg = uri.pathSegments.firstOrNull()
+        val isWritableMediaStore = uri.scheme == ContentResolver.SCHEME_CONTENT &&
+            uri.authority == MediaStore.AUTHORITY &&
+            firstSeg != "picker" &&
+            firstSeg != "picker_get_content"
+        val canWrite = isWritableMediaStore && AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName)
+        return PhotoAssetRef(
+            id = uri.toString(),
+            uriOrPath = uri.toString(),
+            fileName = fileName,
+            mimeType = mimeType,
+            canModifyOriginal = canWrite,
+        )
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableUri(intent: Intent, key: String): Uri? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(key, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(key)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableUriList(intent: Intent, key: String): List<Uri> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(key, Uri::class.java).orEmpty()
+        } else {
+            intent.getParcelableArrayListExtra<Uri>(key).orEmpty()
+        }
+    }
+}
