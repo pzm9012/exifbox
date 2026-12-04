@@ -17,6 +17,10 @@ kotlin {
         }
         minSdk = 26
         withHostTest {}
+        compilerOptions {
+            // Compose / Miuix 1.13 的产物以 JVM 21 字节码编译，目标不一致会在内联时失败
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        }
     }
 
     listOf(
@@ -49,6 +53,31 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.exifinterface)
+        }
+    }
+
+    // 非 macOS 主机上 Apple target 被忽略，KGP 不会生成 cinterop 元数据索引；
+    // Android Studio Sync 读取这些文件时会抛 FileNotFoundException。
+    // 这里补空占位（仅当文件不存在），macOS 上仍由 transform*CInteropDependenciesMetadata 写入真实内容。
+    if (!System.getProperty("os.name").startsWith("Mac")) {
+        afterEvaluate {
+            val cinteropMetadataDir = rootProject.layout.projectDirectory
+                .dir(".kotlin/metadata/kotlinTransformedCInteropMetadataLibraries")
+                .asFile
+            if (!cinteropMetadataDir.exists()) {
+                cinteropMetadataDir.mkdirs()
+            }
+            // 缺少 cinterop 元数据的 source set（与 transform 任务的输出命名一致）
+            listOf("appleMain", "appleTest", "iosMain", "iosTest", "nativeMain", "nativeTest")
+                .forEach { sourceSetName ->
+                    val jsonFile = File(
+                        cinteropMetadataDir,
+                        ".${project.name}-$sourceSetName.cinteropLibraries.json",
+                    )
+                    if (!jsonFile.exists()) {
+                        jsonFile.writeText("[]\n")
+                    }
+                }
         }
     }
 }
