@@ -120,8 +120,23 @@ object ExifDateTimeUtils {
         return format(epochMillisToParts(epochMs, offsetMinutes))
     }
 
+    /**
+     * 在当前 EXIF 墙钟时间上加减秒数，用于批量「相对偏移」与「按序递增」。
+     * EXIF 时间是本地墙钟时间，秒数偏移与具体时区无关，因此按无时区算术处理。
+     */
+    fun addSeconds(exifDateTime: String?, deltaSeconds: Long): String? {
+        val parts = parse(exifDateTime) ?: return null
+        val totalSeconds = daysFromCivil(parts.year, parts.month, parts.day) * 86400L +
+            parts.hour * 3600L + parts.minute * 60L + parts.second + deltaSeconds
+        return format(partsFromEpochSeconds(totalSeconds))
+    }
+
     private fun epochMillisToParts(epochMs: Long, offsetMinutes: Int): ExifDateTimeParts {
         val totalSeconds = floorDiv(epochMs, 1000L) + offsetMinutes * 60L
+        return partsFromEpochSeconds(totalSeconds)
+    }
+
+    private fun partsFromEpochSeconds(totalSeconds: Long): ExifDateTimeParts {
         val days = floorDiv(totalSeconds, 86400L)
         val secOfDay = floorMod(totalSeconds, 86400L).toInt()
         val hour = secOfDay / 3600
@@ -148,6 +163,17 @@ object ExifDateTimeUtils {
             minute = minute,
             second = second,
         )
+    }
+
+    /** Howard Hinnant days_from_civil，返回 1970-01-01 起的天数。 */
+    private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
+        val y = (if (month <= 2) year - 1 else year).toLong()
+        val era = (if (y >= 0) y else y - 399) / 400
+        val yoe = y - era * 400
+        val mp = if (month > 2) month - 3 else month + 9
+        val doy = (153 * mp + 2) / 5 + day - 1
+        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
     }
 
     private fun floorDiv(a: Long, b: Long): Long {

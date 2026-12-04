@@ -46,4 +46,15 @@ class ExifDateTimeUtilsTest {
         assertEquals(480, ExifDateTimeUtils.parseOffsetMinutes("+08:00"))
         assertEquals(-300, ExifDateTimeUtils.parseOffsetMinutes("-05:00"))
     }
+
+    @Test
+    fun addSecondsHandlesDayMonthAndYearBoundaries() {
+        assertEquals("2024:02:29 00:00:00", ExifDateTimeUtils.addSeconds("2024:02:28 23:59:59", 1))
+        assertEquals("2023:03:01 00:00:00", ExifDateTimeUtils.addSeconds("2023:02:28 23:59:59", 1))
+        assertEquals("2022:12:31 23:59:59", ExifDateTimeUtils.addSeconds("2023:01:01 00:00:00", -1))
+        assertEquals("2024:03:01 00:00:00", ExifDateTimeUtils.addSeconds("2024:02:29 00:00:00", 86_400))
+        assertEquals("2025:01:01 00:00:00", ExifDateTimeUtils.addSeconds("2024:12:31 23:59:59", 1))
+        assertNull(ExifDateTimeUtils.addSeconds(null, 60))
+        assertNull(ExifDateTimeUtils.addSeconds("not-a-date", 60))
+    }
 }

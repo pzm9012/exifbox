@@ -109,6 +109,8 @@ import kotlin.math.roundToInt
 
 class IosExifRepository : PlatformExifRepository {
 
+    override val supportsInPlaceExifEdit: Boolean = false
+
     override suspend fun readMetadata(
         asset: PhotoAssetRef,
         onCloudDownloadProgress: ((Float) -> Unit)?,

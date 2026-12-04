@@ -10,12 +10,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.app.exif.domain.MetadataPatch
 import com.app.exif.domain.PhotoAssetRef
+import com.app.exif.domain.PhotoMetadataBundle
 import com.app.exif.domain.PlatformExifRepository
 import com.app.exif.domain.PlatformGallerySource
 import com.app.exif.domain.SaveMode
+import com.app.exif.domain.SaveResult
 import com.app.exif.domain.SharedImportEvent
-import com.app.exif.domain.usecase.ExifDateTimeUtils
-import com.app.exif.domain.usecase.FilenameTimeParser
+import com.app.exif.domain.usecase.BatchTimePlanner
 import com.app.exif.ui.history.HistoryScreen
 import com.app.exif.ui.picker.GalleryPickerScreen
 import com.app.exif.ui.rawtags.RawTagsScreen
@@ -84,6 +85,8 @@ fun ExifEditorApp(
                 state = state.copy(
                     selectedBundles = loaded,
                     pendingPatch = MetadataPatch(),
+                    batchTimePlan = null,
+                    batchTimeRetryTargets = emptyMap(),
                     isProcessing = false,
                     cloudDownloadProgress = null,
                     statusMessage = "已加载 ${loaded.size} 张照片",
@@ -282,24 +285,34 @@ fun ExifEditorApp(
                 ?: state.primaryBundle?.structured?.offsetTimeOriginal
                 ?: "+08:00",
             isBatchMode = state.isBatchMode,
+            initialPlan = state.batchTimePlan,
             onDismiss = { state = state.copy(showTimeSheet = false) },
             onApplySingleTime = { dateTime, offset ->
                 state = state.copy(
+                    batchTimePlan = null,
+                    batchTimeRetryTargets = emptyMap(),
+                    statusMessage = "已设置统一时间：$dateTime",
                     pendingPatch = state.pendingPatch.copy(
                         newDateTimeOriginal = dateTime.ifBlank { null },
                         newOffsetTime = offset.ifBlank { null },
                     ),
                 )
             },
-            onApplyBatchFilenameExtract = {
-                val sample = state.primaryBundle?.asset?.fileName.orEmpty()
-                val offsetMins = ExifDateTimeUtils.parseOffsetMinutes(
-                    state.pendingPatch.newOffsetTime ?: state.primaryBundle?.structured?.offsetTimeOriginal,
-                ) ?: 8 * 60
-                val parsed = FilenameTimeParser.extractExifDateTimeOrWechat(sample, offsetMins)
+            onApplyBatchPlan = { plan ->
+                val preview = BatchTimePlanner.compute(plan, state.selectedBundles)
                 state = state.copy(
-                    pendingPatch = state.pendingPatch.copy(newDateTimeOriginal = parsed),
-                    statusMessage = if (parsed != null) "已从文件名提取时间：$parsed" else "未能从当前文件名匹配到时间",
+                    batchTimePlan = plan,
+                    batchTimeRetryTargets = emptyMap(),
+                    statusMessage = buildString {
+                        append("已应用${plan.previewLabel()}")
+                        if (preview.skippedCount > 0) {
+                            append("，${preview.skippedCount} 张无法计算时间，仍会应用其他修改")
+                        }
+                    },
+                    pendingPatch = state.pendingPatch.copy(
+                        newDateTimeOriginal = null,
+                        newOffsetTime = plan.offsetTime,
+                    ),
                 )
             },
         )
@@ -337,35 +350,74 @@ fun ExifEditorApp(
 
         SaveModeBottomSheet(
             show = state.showSaveSheet,
-            canModifyOriginal = state.canModifyAllOriginals,
+            canModifyOriginal = state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit),
+            disabledReason = state.inPlaceDisableReason(repository.supportsInPlaceExifEdit),
             selectedMode = state.selectedSaveMode,
             onSelectMode = { mode -> state = state.copy(selectedSaveMode = mode) },
             onConfirmSave = { mode ->
                 scope.launch {
-                    val bundles = state.selectedBundles
-                    val assets = bundles.map { it.asset }
+                    val selected = state.selectedBundles
+                    val plan = state.batchTimePlan
+                    val planResult = plan?.let { BatchTimePlanner.compute(it, selected) }
+                    val retryTargets = state.batchTimeRetryTargets
+                    val basePatch = state.pendingPatch
+
+                    // 逐张组装：时间未匹配的照片仍应写入定位/隐私/Tag 等其他修改；
+                    // 完全没有变更的照片不进入写入队列。
+                    val writes = mutableListOf<Pair<PhotoMetadataBundle, MetadataPatch>>()
+                    val skipped = mutableListOf<PhotoMetadataBundle>()
+                    selected.forEach { bundle ->
+                        val plannedTime = retryTargets[bundle.asset.id]
+                            ?: planResult?.dateTimes?.get(bundle.asset.id)
+                        val patch = plan?.mergeInto(basePatch, plannedTime) ?: basePatch
+                        if (patch.hasWritableChanges()) {
+                            writes += bundle to patch
+                        } else {
+                            skipped += bundle
+                        }
+                    }
+
+                    if (writes.isEmpty()) {
+                        state = state.copy(
+                            isProcessing = false,
+                            statusMessage = buildString {
+                                append("没有可写入的变更")
+                                if (skipped.isNotEmpty()) {
+                                    append("：${skipped.size} 张未匹配到时间且无其他修改")
+                                }
+                            },
+                        )
+                        return@launch
+                    }
+
                     state = state.copy(isProcessing = true, statusMessage = "正在保存...")
 
                     if (mode == SaveMode.MODIFY_ORIGINAL) {
-                        val granted = repository.requestWritePermission(assets)
+                        val granted = repository.requestWritePermission(writes.map { it.first.asset })
                         if (!granted) {
                             state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
                             return@launch
                         }
                     }
 
-                    val results = bundles.map { bundle ->
-                        repository.applyMetadataPatch(bundle.asset, state.pendingPatch, mode)
+                    val results = writes.map { (bundle, patch) ->
+                        repository.applyMetadataPatch(bundle.asset, patch, mode)
                     }
-                    val succeededBundles = bundles.zip(results).filter { it.second.success }.map { it.first }
+                    val attempts = writes.zip(results)
+                    val succeededBundles = attempts.filter { it.second.success }.map { it.first.first }
+                    val failedBundles = attempts.filterNot { it.second.success }.map { it.first.first }
                     val successCount = succeededBundles.size
-                    val failCount = results.size - successCount
+                    val failCount = failedBundles.size
                     val firstError = results.firstOrNull { !it.success }?.errorMessage
 
                     val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
                         val newBatch = HistoryBatchSummary(
                             batchId = "batch_${state.historyBatches.size + 1}",
-                            title = if (bundles.size == 1) bundles.first().asset.fileName else "批量修改 ${successCount} 张照片",
+                            title = if (selected.size == 1) {
+                                selected.first().asset.fileName
+                            } else {
+                                "批量修改 $successCount 张照片"
+                            },
                             timestampLabel = "刚刚",
                             photoCount = successCount,
                             reverted = false,
@@ -376,24 +428,56 @@ fun ExifEditorApp(
                         state.historyBatches
                     }
 
-                    val refreshedBundles = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
-                        bundles.map { bundle ->
+                    // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
+                    // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
+                    val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
+                        selected.map { bundle ->
                             runCatching { repository.readMetadata(bundle.asset) }.getOrDefault(bundle)
                         }
                     } else {
-                        bundles
+                        selected
+                    }
+                    // 失败项保留在选区：下次重试只作用于它们，避免把已成功的修改重复写一遍。
+                    val nextSelection = if (failCount > 0) failedBundles else refreshed
+
+                    // 按序递增部分失败时冻结失败项的目标时间，重试不会从 0 重新编号而撞时间。
+                    val nextRetryTargets = if (failCount > 0 && plan != null && planResult != null) {
+                        if (retryTargets.isNotEmpty()) {
+                            retryTargets
+                        } else {
+                            BatchTimePlanner.retryTargetsFor(
+                                plan = plan,
+                                result = planResult,
+                                failedAssetIds = failedBundles.map { it.asset.id },
+                            )
+                        }
+                    } else {
+                        emptyMap()
+                    }
+
+                    val skippedResults = skipped.map {
+                        SaveResult(
+                            assetId = it.asset.id,
+                            success = false,
+                            errorCode = "SKIPPED",
+                            errorMessage = "未匹配到时间且无其他待写入修改",
+                        )
                     }
 
                     val resultMsg = buildString {
                         append("完成：成功 $successCount 张，失败 $failCount 张")
+                        if (skipped.isNotEmpty()) append("，跳过 ${skipped.size} 张")
+                        if (failCount > 0) append("；失败项已保留在选区，可直接重试")
                         if (!firstError.isNullOrBlank()) append("（$firstError）")
                     }
 
                     state = state.copy(
-                        selectedBundles = refreshedBundles,
+                        selectedBundles = nextSelection,
                         isProcessing = false,
-                        pendingPatch = if (failCount == 0) MetadataPatch() else state.pendingPatch,
-                        lastSaveResults = results,
+                        batchTimePlan = if (failCount > 0) plan else null,
+                        batchTimeRetryTargets = nextRetryTargets,
+                        pendingPatch = if (failCount > 0) basePatch else MetadataPatch(),
+                        lastSaveResults = results + skippedResults,
                         historyBatches = updatedHistory,
                         statusMessage = resultMsg,
                     )

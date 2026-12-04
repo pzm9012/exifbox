@@ -89,6 +89,20 @@ data class MetadataPatch(
             rawTagRemovals.isEmpty() &&
             (newDateTimeOriginal != null || clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null))
     }
+
+    /**
+     * 是否包含可写入的实际变更。
+     * 用于跳过「时间未匹配且没有其他编辑」的照片，避免空写。
+     */
+    fun hasWritableChanges(): Boolean {
+        return newDateTimeOriginal != null ||
+            newOffsetTime != null ||
+            clearLocation ||
+            (newLatitudeWgs84 != null && newLongitudeWgs84 != null) ||
+            privacyPreset != null ||
+            rawTagOverrides.isNotEmpty() ||
+            rawTagRemovals.isNotEmpty()
+    }
 }
 
 @Serializable
@@ -118,6 +132,12 @@ interface PlatformGallerySource {
  * 位于 commonMain，分别由 AndroidExifRepository 与 IosExifRepository 实现。
  */
 interface PlatformExifRepository {
+    /**
+     * 是否支持原地写回「非时间/定位」字段。
+     * Android 依赖 `ExifInterface` 可写任意支持的 EXIF；iOS 受 PhotoKit 限制只能原地改时间与定位。
+     */
+    val supportsInPlaceExifEdit: Boolean
+
     suspend fun readMetadata(
         asset: PhotoAssetRef,
         onCloudDownloadProgress: ((Float) -> Unit)? = null,

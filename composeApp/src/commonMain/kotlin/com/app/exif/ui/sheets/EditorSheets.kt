@@ -22,9 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.exif.domain.PrivacyCleanPreset
 import com.app.exif.domain.SaveMode
+import com.app.exif.domain.usecase.BatchTimeMode
+import com.app.exif.domain.usecase.BatchTimePlan
+import com.app.exif.domain.usecase.BatchTimePlanner
 import com.app.exif.domain.usecase.ExifDateTimeParts
 import com.app.exif.domain.usecase.ExifDateTimeUtils
-import com.app.exif.ui.workbench.TimeEditMode
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -43,14 +45,17 @@ fun TimeEditBottomSheet(
     initialDateTime: String,
     initialOffset: String,
     isBatchMode: Boolean,
+    initialPlan: BatchTimePlan?,
     onDismiss: () -> Unit,
     onApplySingleTime: (dateTime: String, offset: String) -> Unit,
-    onApplyBatchFilenameExtract: () -> Unit,
+    onApplyBatchPlan: (BatchTimePlan) -> Unit,
 ) {
     val parsedInitial = remember(show, initialDateTime) {
         ExifDateTimeUtils.parse(initialDateTime) ?: ExifDateTimeParts(2026, 1, 1, 12, 0, 0)
     }
-    var mode by remember(show) { mutableStateOf(TimeEditMode.SINGLE_SET) }
+    var mode by remember(show, isBatchMode, initialPlan) {
+        mutableStateOf(BatchTimePlanner.initialModeFor(initialPlan, isBatchMode))
+    }
     var year by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.year.coerceIn(1990, 2035)) }
     var month by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.month.coerceIn(1, 12)) }
     var day by remember(show, parsedInitial) {
@@ -65,6 +70,30 @@ fun TimeEditBottomSheet(
             ?: ExifDateTimeUtils.COMMON_OFFSETS.indexOf("+08:00").coerceAtLeast(0)
     }
     var offsetIndex by remember(show, initialOffsetIndex) { mutableIntStateOf(initialOffsetIndex) }
+
+    val initialOffsetSeconds = initialPlan?.takeIf { it.mode == BatchTimeMode.OFFSET }?.offsetSeconds ?: 0L
+    val initialAbs = if (initialOffsetSeconds < 0) -initialOffsetSeconds else initialOffsetSeconds
+    var offsetIsAdvance by remember(show, initialPlan) {
+        mutableStateOf(initialOffsetSeconds >= 0)
+    }
+    var offsetDays by remember(show, initialPlan) {
+        mutableIntStateOf((initialAbs / 86400).toInt())
+    }
+    var offsetHours by remember(show, initialPlan) {
+        mutableIntStateOf(((initialAbs % 86400) / 3600).toInt())
+    }
+    var offsetMinutesValue by remember(show, initialPlan) {
+        mutableIntStateOf(((initialAbs % 3600) / 60).toInt())
+    }
+    var offsetSecondsValue by remember(show, initialPlan) {
+        mutableIntStateOf((initialAbs % 60).toInt())
+    }
+    var stepSeconds by remember(show, initialPlan) {
+        mutableIntStateOf((initialPlan?.stepSeconds ?: 1).coerceIn(1, 60))
+    }
+    val absOffsetSeconds = ((offsetDays * 24L + offsetHours) * 60L + offsetMinutesValue) * 60L +
+        offsetSecondsValue
+    val totalOffsetSeconds = if (offsetIsAdvance) absOffsetSeconds else -absOffsetSeconds
 
     val maxDays = ExifDateTimeUtils.daysInMonth(year, month)
     val clampedDay = day.coerceIn(1, maxDays)
@@ -85,24 +114,36 @@ fun TimeEditBottomSheet(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (isBatchMode) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                RadioButtonPreference(
+                    title = "统一设置时间",
+                    summary = "为所选照片设置同一基准时间与时区",
+                    selected = mode == BatchTimeMode.UNIFORM,
+                    onClick = { mode = BatchTimeMode.UNIFORM },
+                )
+                RadioButtonPreference(
+                    title = "相对偏移",
+                    summary = "在原拍摄时间上统一提前或推后一段时间",
+                    selected = mode == BatchTimeMode.OFFSET,
+                    onClick = { mode = BatchTimeMode.OFFSET },
+                )
+                if (isBatchMode) {
                     RadioButtonPreference(
-                        title = "统一设时间",
-                        summary = "为所选照片统一设置基准时间与时区",
-                        selected = mode == TimeEditMode.SINGLE_SET || mode == TimeEditMode.SEQUENTIAL_INCREMENT,
-                        onClick = { mode = TimeEditMode.SINGLE_SET },
-                    )
-                    RadioButtonPreference(
-                        title = "从文件名自动提取时间",
-                        summary = "支持 IMG_YYYYMMDD_HHMMSS、截屏命名与微信时间戳",
-                        selected = mode == TimeEditMode.FROM_FILENAME,
-                        onClick = { mode = TimeEditMode.FROM_FILENAME },
+                        title = "按序递增",
+                        summary = "设定基准时间，按选中顺序每张递增 N 秒",
+                        selected = mode == BatchTimeMode.SEQUENTIAL,
+                        onClick = { mode = BatchTimeMode.SEQUENTIAL },
                     )
                 }
+                RadioButtonPreference(
+                    title = "从文件名提取",
+                    summary = "支持 IMG_YYYYMMDD_HHMMSS、截屏命名与微信时间戳",
+                    selected = mode == BatchTimeMode.FROM_FILENAME,
+                    onClick = { mode = BatchTimeMode.FROM_FILENAME },
+                )
             }
 
-            if (mode != TimeEditMode.FROM_FILENAME) {
+            if (mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -228,19 +269,198 @@ fun TimeEditBottomSheet(
                 }
             }
 
+            if (mode == BatchTimeMode.OFFSET) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    RadioButtonPreference(
+                        title = "推后（+）",
+                        summary = "每张照片的时间向后移动",
+                        selected = offsetIsAdvance,
+                        onClick = { offsetIsAdvance = true },
+                    )
+                    RadioButtonPreference(
+                        title = "提前（−）",
+                        summary = "每张照片的时间向前移动",
+                        selected = !offsetIsAdvance,
+                        onClick = { offsetIsAdvance = false },
+                    )
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NumberPicker(
+                            value = offsetDays,
+                            onValueChange = { offsetDays = it },
+                            range = 0..30,
+                            label = { "${it}天" },
+                            visibleItemCount = 3,
+                            wrapAround = true,
+                            textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1.1f),
+                        )
+                        NumberPicker(
+                            value = offsetHours,
+                            onValueChange = { offsetHours = it },
+                            range = 0..23,
+                            label = { "${it}时" },
+                            visibleItemCount = 3,
+                            wrapAround = true,
+                            textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
+                        )
+                        NumberPicker(
+                            value = offsetMinutesValue,
+                            onValueChange = { offsetMinutesValue = it },
+                            range = 0..59,
+                            label = { "${it}分" },
+                            visibleItemCount = 3,
+                            wrapAround = true,
+                            textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
+                        )
+                        NumberPicker(
+                            value = offsetSecondsValue,
+                            onValueChange = { offsetSecondsValue = it },
+                            range = 0..59,
+                            label = { "${it}秒" },
+                            visibleItemCount = 3,
+                            wrapAround = true,
+                            textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Text(
+                    text = if (absOffsetSeconds == 0L) {
+                        "偏移为 0，请调整天数/时间后再应用"
+                    } else {
+                        "偏移 ${BatchTimePlanner.formatOffsetSeconds(totalOffsetSeconds)}，分别作用于每张原拍摄时间"
+                    },
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+
+            if (mode == BatchTimeMode.SEQUENTIAL) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "每张递增",
+                            fontSize = 14.sp,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        NumberPicker(
+                            value = stepSeconds,
+                            onValueChange = { stepSeconds = it },
+                            range = 1..60,
+                            label = { "${it}秒" },
+                            visibleItemCount = 3,
+                            wrapAround = true,
+                            textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            if (mode == BatchTimeMode.FROM_FILENAME) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "逐张从文件名提取时间",
+                            fontSize = 14.sp,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "支持 IMG_YYYYMMDD_HHMMSS、Screenshot_…、mmexport / wx_camera 时间戳；无法匹配的照片会跳过并在保存结果中列出。",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NumberPicker(
+                            value = offsetIndex,
+                            onValueChange = { offsetIndex = it },
+                            range = 0..ExifDateTimeUtils.COMMON_OFFSETS.lastIndex,
+                            label = { ExifDateTimeUtils.COMMON_OFFSETS[it] },
+                            visibleItemCount = 3,
+                            textStyle = MiuixTheme.textStyles.body1.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
-                    if (mode == TimeEditMode.FROM_FILENAME) {
-                        onApplyBatchFilenameExtract()
-                    } else {
-                        onApplySingleTime(formattedPreview, selectedOffset)
+                    if (mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L) {
+                        return@Button
+                    }
+                    when {
+                        mode == BatchTimeMode.UNIFORM ->
+                            onApplySingleTime(formattedPreview, selectedOffset)
+
+                        mode == BatchTimeMode.OFFSET -> onApplyBatchPlan(
+                            BatchTimePlan(
+                                mode = BatchTimeMode.OFFSET,
+                                offsetSeconds = totalOffsetSeconds,
+                            ),
+                        )
+
+                        mode == BatchTimeMode.SEQUENTIAL -> onApplyBatchPlan(
+                            BatchTimePlan(
+                                mode = BatchTimeMode.SEQUENTIAL,
+                                baseDateTime = formattedPreview,
+                                offsetTime = selectedOffset,
+                                stepSeconds = stepSeconds,
+                            ),
+                        )
+
+                        else -> onApplyBatchPlan(
+                            BatchTimePlan(
+                                mode = BatchTimeMode.FROM_FILENAME,
+                                offsetTime = selectedOffset,
+                                filenameOffsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(selectedOffset)
+                                    ?: 8 * 60,
+                            ),
+                        )
                     }
                     onDismiss()
                 },
+                enabled = !(mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L),
                 colors = ButtonDefaults.buttonColorsPrimary(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(text = "应用到待保存变更")
+                Text(
+                    text = when {
+                        mode == BatchTimeMode.UNIFORM -> "应用到待保存变更"
+                        isBatchMode -> "应用批量时间规则"
+                        else -> "应用时间规则"
+                    },
+                )
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
@@ -312,6 +532,7 @@ fun PrivacyCleanBottomSheet(
 fun SaveModeBottomSheet(
     show: Boolean,
     canModifyOriginal: Boolean,
+    disabledReason: String?,
     selectedMode: SaveMode,
     onSelectMode: (SaveMode) -> Unit,
     onConfirmSave: (SaveMode) -> Unit,
@@ -334,7 +555,7 @@ fun SaveModeBottomSheet(
                     summary = if (canModifyOriginal) {
                         "自动记录元数据快照，支持在“历史”中一键撤销"
                     } else {
-                        "当前含只读分享来源或不支持原地写的格式，已禁用"
+                        disabledReason ?: "当前含只读分享来源或不支持原地写的格式，已禁用"
                     },
                     selected = canModifyOriginal && selectedMode == SaveMode.MODIFY_ORIGINAL,
                     enabled = canModifyOriginal,

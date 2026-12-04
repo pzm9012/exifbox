@@ -6,15 +6,9 @@ import com.app.exif.domain.PhotoMetadataBundle
 import com.app.exif.domain.PrivacyCleanPreset
 import com.app.exif.domain.SaveMode
 import com.app.exif.domain.SaveResult
+import com.app.exif.domain.usecase.BatchTimePlan
 import com.app.exif.domain.usecase.ExifDateTimeUtils
 import kotlin.math.roundToInt
-
-enum class TimeEditMode {
-    SINGLE_SET,
-    BATCH_OFFSET,
-    SEQUENTIAL_INCREMENT,
-    FROM_FILENAME,
-}
 
 data class HistoryBatchSummary(
     val batchId: String,
@@ -28,6 +22,8 @@ data class HistoryBatchSummary(
 data class WorkbenchUiState(
     val selectedBundles: List<PhotoMetadataBundle> = emptyList(),
     val pendingPatch: MetadataPatch = MetadataPatch(),
+    val batchTimePlan: BatchTimePlan? = null,
+    val batchTimeRetryTargets: Map<String, String> = emptyMap(),
     val showTimeSheet: Boolean = false,
     val showLocationDialog: Boolean = false,
     val showPrivacySheet: Boolean = false,
@@ -49,7 +45,37 @@ data class WorkbenchUiState(
         get() = pendingPatch.privacyPreset != null
 
     val hasPendingChanges: Boolean
-        get() = pendingPatch != MetadataPatch()
+        get() = pendingPatch.hasWritableChanges() || batchTimePlan != null
+
+    /**
+     * 「修改原图」被禁用的原因；返回 null 表示允许。
+     * 这里覆盖平台能力、来源/格式限制，以及 Android 动态照片全量清理这类写入前就会被拒绝的组合。
+     */
+    fun inPlaceDisableReason(platformSupportsExifInPlace: Boolean): String? {
+        if (selectedBundles.isEmpty()) return "请先选择照片"
+        if (!canModifyAllOriginals) {
+            return "当前含只读分享来源或不支持原地写的格式，已禁用"
+        }
+        if (pendingPatch.privacyPreset == PrivacyCleanPreset.ALL_METADATA &&
+            selectedBundles.any { it.asset.isLiveOrMotionPhoto }
+        ) {
+            return "动态照片清理全部元数据可能影响尾部视频流，请改用存为新图或分项清理"
+        }
+        if (!platformSupportsExifInPlace) {
+            val onlyTimeEdits = batchTimePlan != null || pendingPatch.isTimeOrLocationOnly()
+            val hasNonTimeEdits = pendingPatch.privacyPreset != null ||
+                pendingPatch.rawTagOverrides.isNotEmpty() ||
+                pendingPatch.rawTagRemovals.isNotEmpty()
+            if (!onlyTimeEdits || hasNonTimeEdits) {
+                return "iOS 仅支持原地修改时间与定位；修改其他 EXIF 或隐私清理请存为新图"
+            }
+        }
+        return null
+    }
+
+    fun canModifyOriginalForEdit(platformSupportsExifInPlace: Boolean): Boolean {
+        return inPlaceDisableReason(platformSupportsExifInPlace) == null
+    }
 
     fun summaryTitle(): String = when {
         selectedBundles.isEmpty() -> "未选择照片"
@@ -58,6 +84,7 @@ data class WorkbenchUiState(
     }
 
     fun displayDateTime(): String {
+        batchTimePlan?.let { return it.previewLabel() }
         pendingPatch.newDateTimeOriginal?.let { date ->
             val offset = pendingPatch.newOffsetTime ?: primaryBundle?.structured?.offsetTimeOriginal
             val suffix = offset?.let { " $it" }.orEmpty()

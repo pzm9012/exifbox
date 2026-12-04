@@ -40,6 +40,8 @@ class AndroidExifRepository(
     private val permissionHost: AndroidWritePermissionHost,
 ) : PlatformExifRepository {
 
+    override val supportsInPlaceExifEdit: Boolean = true
+
     private val contentResolver = context.contentResolver
 
     override suspend fun readMetadata(
@@ -162,6 +164,14 @@ class AndroidExifRepository(
                 }
 
                 SaveMode.SAVE_AS_NEW -> {
+                    if (isHeicFormat(asset.mimeType, asset.fileName)) {
+                        return@withContext SaveResult(
+                            assetId = asset.id,
+                            success = false,
+                            errorCode = "ANDROID_HEIC_WRITE_UNSUPPORTED",
+                            errorMessage = "Android 端暂不支持写入 HEIC/HEIF 容器（ExifInterface 限制），请改用 iOS 端或等待 Exiv2 支持",
+                        )
+                    }
                     if (!isSaveAsNewSupportedFormat(asset.mimeType, asset.fileName)) {
                         return@withContext SaveResult(
                             assetId = asset.id,
@@ -661,8 +671,8 @@ class AndroidExifRepository(
         }
 
         fun isSaveAsNewSupportedFormat(mimeType: String, fileName: String): Boolean {
-            if (isRawFormat(mimeType, fileName)) return false
-            return isInPlaceWritableFormat(mimeType, fileName) || isHeicFormat(mimeType, fileName)
+            if (isRawFormat(mimeType, fileName) || isHeicFormat(mimeType, fileName)) return false
+            return isInPlaceWritableFormat(mimeType, fileName)
         }
 
         private val PROTECTED_TAGS = setOf(
