@@ -3,12 +3,10 @@ package com.app.exif
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
-import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +26,7 @@ import kotlinx.coroutines.CompletableDeferred
 class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidReadPermissionHost {
 
     private var pendingWriteDeferred: CompletableDeferred<Boolean>? = null
+    private var pendingLegacyWriteDeferred: CompletableDeferred<Boolean>? = null
     private var pendingReadPermissionDeferred: CompletableDeferred<Boolean>? = null
     private var shareEventCounter = 0L
     private val sharedImportState = mutableStateOf<SharedImportEvent?>(null)
@@ -37,6 +36,13 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     ) { result ->
         pendingWriteDeferred?.complete(result.resultCode == Activity.RESULT_OK)
         pendingWriteDeferred = null
+    }
+
+    private val legacyWritePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        pendingLegacyWriteDeferred?.complete(granted)
+        pendingLegacyWriteDeferred = null
     }
 
     private val readPermissionsLauncher = registerForActivityResult(
@@ -90,6 +96,14 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         return deferred.await()
     }
 
+    override suspend fun requestLegacyWriteStoragePermission(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return true
+        val deferred = CompletableDeferred<Boolean>()
+        pendingLegacyWriteDeferred = deferred
+        legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        return deferred.await()
+    }
+
     override suspend fun requestReadMediaPermissions(permissions: Array<String>): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         pendingReadPermissionDeferred = deferred
@@ -134,12 +148,8 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private fun uriToAssetRef(uri: Uri): PhotoAssetRef {
         val fileName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "photo.jpg"
         val mimeType = contentResolver.getType(uri) ?: "image/jpeg"
-        val firstSeg = uri.pathSegments.firstOrNull()
-        val isWritableMediaStore = uri.scheme == ContentResolver.SCHEME_CONTENT &&
-            uri.authority == MediaStore.AUTHORITY &&
-            firstSeg != "picker" &&
-            firstSeg != "picker_get_content"
-        val canWrite = isWritableMediaStore && AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName)
+        val canWrite = AndroidExifRepository.isWritableMediaStoreUri(uri) &&
+            AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName)
         return PhotoAssetRef(
             id = uri.toString(),
             uriOrPath = uri.toString(),

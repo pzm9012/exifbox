@@ -68,14 +68,21 @@ fun GalleryPickerScreen(
     val scope = rememberCoroutineScope()
     var hasPermission by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var photos by remember { mutableStateOf<List<PhotoAssetRef>>(emptyList()) }
     var selectedAssets by remember { mutableStateOf<List<PhotoAssetRef>>(emptyList()) }
 
     suspend fun reloadPhotos() {
         isLoading = true
-        val granted = gallerySource.hasReadPermission()
-        hasPermission = granted
-        photos = if (granted) gallerySource.loadGalleryPhotos() else emptyList()
+        loadError = null
+        runCatching {
+            val granted = gallerySource.hasReadPermission()
+            hasPermission = granted
+            photos = if (granted) gallerySource.loadGalleryPhotos() else emptyList()
+        }.onFailure { throwable ->
+            photos = emptyList()
+            loadError = throwable.message ?: "相册读取失败"
+        }
         isLoading = false
     }
 
@@ -194,6 +201,38 @@ fun GalleryPickerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(text = "授予相册权限")
+                            }
+                        }
+                    }
+                }
+
+                loadError != null -> {
+                    Card(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 16.dp)
+                            .fillMaxWidth(),
+                        insideMargin = PaddingValues(20.dp),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "相册读取失败",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = loadError ?: "未知错误",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Button(
+                                onClick = { scope.launch { reloadPhotos() } },
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(text = "重试")
                             }
                         }
                     }

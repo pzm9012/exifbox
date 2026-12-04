@@ -60,35 +60,33 @@ class AndroidMediaStoreGallerySource(
         )
         val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
 
+        // 不在此吞异常：查询失败向上抛，由选图页展示明确的错误与重试入口
         val results = mutableListOf<PhotoAssetRef>()
-        try {
-            context.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                null,
-                null,
-                sortOrder,
-            )?.use { cursor ->
-                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+        context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            null,
+            null,
+            sortOrder,
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
 
-                while (cursor.moveToNext() && results.size < limit) {
-                    val id = cursor.getLong(idIdx)
-                    val fileName = cursor.getString(nameIdx) ?: "photo_$id.jpg"
-                    val mimeType = cursor.getString(mimeIdx) ?: "image/jpeg"
-                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+            while (cursor.moveToNext() && results.size < limit) {
+                val id = cursor.getLong(idIdx)
+                val fileName = cursor.getString(nameIdx) ?: "photo_$id.jpg"
+                val mimeType = cursor.getString(mimeIdx) ?: "image/jpeg"
+                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 
-                    results += PhotoAssetRef(
-                        id = uri.toString(),
-                        uriOrPath = uri.toString(),
-                        fileName = fileName,
-                        mimeType = mimeType,
-                        canModifyOriginal = AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName),
-                    )
-                }
+                results += PhotoAssetRef(
+                    id = uri.toString(),
+                    uriOrPath = uri.toString(),
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    canModifyOriginal = AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName),
+                )
             }
-        } catch (_: Throwable) {
         }
         results
     }

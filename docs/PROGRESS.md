@@ -97,5 +97,13 @@
 - 2026-12-04：本地验证通过——`:composeApp:testAndroidHostTest` 21/21、`:androidApp:assembleDebug` 成功（APK 约 13.3 MB）；构建目标提升到 JVM 21（需 JDK 21）。
 - 2026-12-04：修复批量时间保存语义问题——尊重「同步全部时间字段」开关、跳过项保留其他编辑、部分失败只保留失败项、补全禁用原因与跳过结果；时间弹窗支持单张偏移/文件名提取、偏移方向改为「提前/推后」并阻止 0 秒提交。单测 25/25 通过。
 - 2026-12-04：修复单张重开时间弹窗丢失模式、仅切换同步开关误点亮保存、按序递增部分失败重试撞时间；0 偏移按钮显式禁用，部分失败不再整批重读元数据。单测 28/28 通过。
+- 2026-12-04：全仓库代码审查修复（9 项）：
+  - **Android 撤销完整化**：`INSPECTED_TAGS` 补齐 XMP、SubSec*、ImageDescription、WhiteBalance、Metering、Subject、GPS 文本类辅助标签，XMP 快照改为可写——隐私清理后撤销不再永久丢失这些字段。MakerNote / GPSVersionID / GPSProcessingMethod / GPSAreaInformation 属二进制或未定义格式，字符串回写会破坏原始字节，明确不纳入快照（仍参与隐私清理）。
+  - **API 26-28 写权限**：清单补 `WRITE_EXTERNAL_STORAGE`（maxSdk 28），`AndroidWritePermissionHost` 新增 `requestLegacyWriteStoragePermission`，`requestWritePermission` 对 26-28 发起运行时申请，不再无条件返回 true。
+  - 可写 MediaStore URI 判定收敛为伴生对象单一实现（MainActivity 复用）；RAW/HEIC/MIME 映射收敛到 commonMain `ImageFormatCatalog`（同时修复导入桥缺 nef/raw 漂移）。
+  - 读路径错误可区分：选图页查询异常改为错误卡片 + 重试；`readMetadata` 回退流纳入 runCatching；加载失败张数与原因写入状态栏。
+  - iOS 仅时间/定位快速路径纳入 runCatching 统一返回 SaveResult；CIPA 扩展字段（LensModel 等）对齐 `exifEX:` 命名空间。
+  - 保存编排抽为 commonMain 纯函数 `SavePlanner`（逐张组装 + 重试冻结），新增 `SavePlannerTest`；时间弹窗年份范围放宽到 1900..2100 与解析层一致。
+  - 验证状态：已在本地验证 `:composeApp:testAndroidHostTest` 34/34、`:androidApp:assembleDebug` 成功（JDK 21）；API 26-28 写授权与撤销恢复范围仍需真机回归。
 - 2026-12-04：统一标题栏——Manifest 改用 NoActionBar 主题（含夜间），工作台/选图/原始数据/历史四页改用 Miuix `TopAppBar` 大标题 + `MiuixScrollBehavior`，展开时左上大标题、滚动收起为居中标题；Debug APK 构建通过。
 - 2026-12-04：修复非 macOS 主机 Android Studio Sync 的 cinterop 元数据索引缺失（`FileNotFoundException`）：配置阶段为 apple/ios/native source set 补 `[]` 占位文件，macOS 不写入、仍用 transform 生成的真实内容；单测 28/28、APK 构建通过。

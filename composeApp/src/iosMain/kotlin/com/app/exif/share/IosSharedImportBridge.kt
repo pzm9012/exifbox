@@ -4,6 +4,7 @@ package com.app.exif.share
 
 import com.app.exif.domain.PhotoAssetRef
 import com.app.exif.domain.SharedImportEvent
+import com.app.exif.domain.usecase.ImageFormatCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,16 +65,6 @@ object IosSharedImportBridge {
         }
     }
 
-    private fun guessMimeFromFileName(fileName: String): String {
-        return when (fileName.substringAfterLast('.', "").lowercase()) {
-            "heic", "heif" -> "image/heic"
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            "dng" -> "image/x-adobe-dng"
-            "arw" -> "image/x-sony-arw"
-            "cr2" -> "image/x-canon-cr2"
-            "cr3" -> "image/x-canon-cr3"
-            else -> "image/jpeg"
-        }
-    }
+    private fun guessMimeFromFileName(fileName: String): String =
+        ImageFormatCatalog.mimeFromExtension(fileName) ?: "image/jpeg"
 }

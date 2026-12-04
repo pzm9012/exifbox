@@ -12,6 +12,7 @@ import com.app.exif.domain.SaveMode
 import com.app.exif.domain.SaveResult
 import com.app.exif.domain.StructuredMetadata
 import com.app.exif.domain.usecase.ExifDateTimeUtils
+import com.app.exif.domain.usecase.ImageFormatCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
@@ -218,9 +219,10 @@ class IosExifRepository : PlatformExifRepository {
             )
         }
 
-        val phAsset = fetchPhAsset(asset.id)
+        val phAsset = runCatching { fetchPhAsset(asset.id) }.getOrNull()
 
-        // 1. 最优快速路径：修改原图且仅改动时间/定位 -> 直接走 PhotoKit 原地更新，100% 保留 Live Photo 与 iCloud
+        // 1. 最优快速路径：修改原图且仅改动时间/定位 -> 直接走 PhotoKit 原地更新，100% 保留 Live Photo 与 iCloud。
+        // 与 Android 端对齐：任何异常都转为 SaveResult，不冒泡进 UI。
         if (mode == SaveMode.MODIFY_ORIGINAL && patch.isTimeOrLocationOnly()) {
             if (phAsset == null) {
                 return@withContext SaveResult(
@@ -230,7 +232,16 @@ class IosExifRepository : PlatformExifRepository {
                     errorMessage = "当前分享来源未关联系统相册原图，仅支持存为新图",
                 )
             }
-            return@withContext updateAssetTimeAndLocationInPlace(asset.id, phAsset, patch, overrideCreationDate = null)
+            return@withContext runCatching {
+                updateAssetTimeAndLocationInPlace(asset.id, phAsset, patch, overrideCreationDate = null)
+            }.getOrElse { throwable ->
+                SaveResult(
+                    assetId = asset.id,
+                    success = false,
+                    errorCode = "IOS_WRITE_ERROR",
+                    errorMessage = throwable.message ?: "iOS 原地写入失败",
+                )
+            }
         }
 
         // 2. iOS 限制说明：修改任意 EXIF 字段或执行隐私清理时，PhotoKit 不允许直接篡改原字节流
@@ -592,6 +603,15 @@ class IosExifRepository : PlatformExifRepository {
         return signedLat to signedLon
     }
 
+    /** ImageIO EXIF 字典中归属 XMP exifEX 命名空间的 CIPA 扩展字段，与 removeDeviceMetadataPaths 的移除路径对齐。 */
+    private val exifExKeys = setOf(
+        "LensMake",
+        "LensModel",
+        "BodySerialNumber",
+        "LensSerialNumber",
+        "CameraOwnerName",
+    )
+
     private fun flattenPropertiesToRawTags(
         asset: PhotoAssetRef,
         structured: StructuredMetadata,
@@ -616,7 +636,9 @@ class IosExifRepository : PlatformExifRepository {
                 )
             }
         }
-        appendDict("EXIF", "exif", exifDict)
+        appendDict("EXIF", "exif", exifDict) { k ->
+            if (k in exifExKeys) "exifEX:$k" else "exif:$k"
+        }
         appendDict("TIFF", "tiff", tiffDict)
         appendDict("GPS", "exif", gpsDict) { k -> if (k.startsWith("GPS")) "exif:$k" else "exif:GPS$k" }
 
@@ -770,20 +792,6 @@ class IosExifRepository : PlatformExifRepository {
     }
 
     companion object {
-        private val RAW_EXTENSIONS = setOf("dng", "arw", "cr2", "cr3", "nef", "raf", "orf", "rw2", "raw")
-        private val RAW_MIMES = setOf(
-            "image/x-adobe-dng",
-            "image/dng",
-            "image/x-sony-arw",
-            "image/x-canon-cr2",
-            "image/x-canon-cr3",
-            "image/x-nikon-nef",
-            "image/x-fuji-raf",
-            "image/x-olympus-orf",
-            "image/x-panasonic-rw2",
-            "image/raw",
-        )
-
         private val PROTECTED_IOS_KEYS = setOf(
             "tiff:Orientation",
             "exif:ColorSpace",
@@ -793,10 +801,7 @@ class IosExifRepository : PlatformExifRepository {
             "tiff:ImageLength",
         )
 
-        fun isRawFormat(mimeType: String, fileName: String): Boolean {
-            val mime = mimeType.lowercase()
-            val ext = fileName.substringAfterLast('.', "").lowercase()
-            return mime in RAW_MIMES || ext in RAW_EXTENSIONS
-        }
+        fun isRawFormat(mimeType: String, fileName: String): Boolean =
+            ImageFormatCatalog.isRawFormat(mimeType, fileName)
     }
 }

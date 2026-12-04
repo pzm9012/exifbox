@@ -20,6 +20,7 @@ import com.app.exif.domain.RawMetadataTag
 import com.app.exif.domain.SaveMode
 import com.app.exif.domain.SaveResult
 import com.app.exif.domain.StructuredMetadata
+import com.app.exif.domain.usecase.ImageFormatCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,6 +34,12 @@ import kotlin.math.roundToInt
  */
 interface AndroidWritePermissionHost {
     suspend fun launchIntentSenderForResult(pendingIntent: PendingIntent): Boolean
+
+    /**
+     * API 26-28（传统存储）下申请 WRITE_EXTERNAL_STORAGE 运行时权限；
+     * API 29 由 RecoverableSecurityException、API 30+ 由 createWriteRequest 覆盖。
+     */
+    suspend fun requestLegacyWriteStoragePermission(): Boolean
 }
 
 class AndroidExifRepository(
@@ -53,7 +60,9 @@ class AndroidExifRepository(
         val exif = runCatching {
             contentResolver.openInputStream(readUri)?.use { stream -> ExifInterface(stream) }
         }.getOrNull()
-            ?: contentResolver.openInputStream(uri)?.use { stream -> ExifInterface(stream) }
+            ?: runCatching {
+                contentResolver.openInputStream(uri)?.use { stream -> ExifInterface(stream) }
+            }.getOrNull()
             ?: error("无法打开文件流: ${asset.uriOrPath}")
 
         val latLong = exif.latLong
@@ -124,14 +133,18 @@ class AndroidExifRepository(
     }
 
     override suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
-        val writableUris = assets
-            .map { Uri.parse(it.uriOrPath) }
-            .filter { isWritableMediaStoreUri(it) }
-        if (writableUris.isEmpty()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val writableUris = assets
+                .map { Uri.parse(it.uriOrPath) }
+                .filter { isWritableMediaStoreUri(it) }
+            if (writableUris.isEmpty()) return false
 
-        val pendingIntent = MediaStore.createWriteRequest(contentResolver, writableUris)
-        return permissionHost.launchIntentSenderForResult(pendingIntent)
+            val pendingIntent = MediaStore.createWriteRequest(contentResolver, writableUris)
+            return permissionHost.launchIntentSenderForResult(pendingIntent)
+        }
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) return true
+        // API 26-28（传统存储）：改写他人应用的照片需要 WRITE_EXTERNAL_STORAGE 运行时授权
+        return permissionHost.requestLegacyWriteStoragePermission()
     }
 
     override suspend fun applyMetadataPatch(
@@ -534,7 +547,8 @@ class AndroidExifRepository(
                 key = ExifInterface.TAG_XMP,
                 displayValue = truncated,
                 rawValue = xmpString,
-                isWritable = false,
+                // XMP 在 ALL_CLEANABLE_TAGS 中会被清理，必须可写才能在撤销时恢复
+                isWritable = canWrite,
             )
         }
 
@@ -590,16 +604,6 @@ class AndroidExifRepository(
         return tags
     }
 
-    private fun isMediaStoreUri(uri: Uri): Boolean {
-        return uri.scheme == ContentResolver.SCHEME_CONTENT && uri.authority == MediaStore.AUTHORITY
-    }
-
-    private fun isWritableMediaStoreUri(uri: Uri): Boolean {
-        if (!isMediaStoreUri(uri)) return false
-        val firstSegment = uri.pathSegments.firstOrNull()
-        return firstSegment != "picker" && firstSegment != "picker_get_content"
-    }
-
     private fun buildNewFileName(originalName: String): String {
         val dotIndex = originalName.lastIndexOf('.')
         return if (dotIndex > 0) {
@@ -622,53 +626,26 @@ class AndroidExifRepository(
     }
 
     companion object {
-        private val RAW_MIME_TYPES = setOf(
-            "image/x-adobe-dng",
-            "image/dng",
-            "image/x-sony-arw",
-            "image/x-canon-cr2",
-            "image/x-canon-cr3",
-            "image/x-nikon-nef",
-            "image/x-fuji-raf",
-            "image/x-olympus-orf",
-            "image/x-panasonic-rw2",
-            "image/raw",
-        )
 
-        private val RAW_EXTENSIONS = setOf("dng", "arw", "cr2", "cr3", "nef", "raf", "orf", "rw2", "raw")
-
-        private val HEIC_MIME_TYPES = setOf(
-            "image/heic",
-            "image/heif",
-            "image/heic-sequence",
-            "image/heif-sequence",
-        )
-
-        private val HEIC_EXTENSIONS = setOf("heic", "heif")
-
-        private val INPLACE_WRITABLE_MIMES = setOf(
-            "image/jpeg",
-            "image/jpg",
-            "image/png",
-            "image/webp",
-        )
-
-        fun isRawFormat(mimeType: String, fileName: String): Boolean {
-            val mime = mimeType.lowercase(Locale.ROOT)
-            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            return mime in RAW_MIME_TYPES || ext in RAW_EXTENSIONS
+        fun isMediaStoreUri(uri: Uri): Boolean {
+            return uri.scheme == ContentResolver.SCHEME_CONTENT && uri.authority == MediaStore.AUTHORITY
         }
 
-        fun isHeicFormat(mimeType: String, fileName: String): Boolean {
-            val mime = mimeType.lowercase(Locale.ROOT)
-            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            return mime in HEIC_MIME_TYPES || ext in HEIC_EXTENSIONS
+        /** 可原地写的 MediaStore URI：排除系统 Photo Picker 等只读代理段。 */
+        fun isWritableMediaStoreUri(uri: Uri): Boolean {
+            if (!isMediaStoreUri(uri)) return false
+            val firstSegment = uri.pathSegments.firstOrNull()
+            return firstSegment != "picker" && firstSegment != "picker_get_content"
         }
 
-        fun isInPlaceWritableFormat(mimeType: String, fileName: String): Boolean {
-            if (isRawFormat(mimeType, fileName) || isHeicFormat(mimeType, fileName)) return false
-            return mimeType.lowercase(Locale.ROOT) in INPLACE_WRITABLE_MIMES
-        }
+        fun isRawFormat(mimeType: String, fileName: String): Boolean =
+            ImageFormatCatalog.isRawFormat(mimeType, fileName)
+
+        fun isHeicFormat(mimeType: String, fileName: String): Boolean =
+            ImageFormatCatalog.isHeicFormat(mimeType, fileName)
+
+        fun isInPlaceWritableFormat(mimeType: String, fileName: String): Boolean =
+            ImageFormatCatalog.isInPlaceWritableFormat(mimeType, fileName)
 
         fun isSaveAsNewSupportedFormat(mimeType: String, fileName: String): Boolean {
             if (isRawFormat(mimeType, fileName) || isHeicFormat(mimeType, fileName)) return false
@@ -754,6 +731,13 @@ class AndroidExifRepository(
             ExifInterface.TAG_XMP,
         )).distinct()
 
+        /**
+         * 快照捕获集合。只收录能安全做「字符串 → 原字节」往返的标签
+         * （TAG_XMP 在 extractRawTags 单独捕获）。
+         * MakerNote / GPSVersionID / GPSProcessingMethod / GPSAreaInformation 是二进制或
+         * 未定义格式，ExifInterface 只能按字符串读写，放进快照会在撤销时破坏原始字节，
+         * 因此不纳入；它们仍保留在 ALL_CLEANABLE_TAGS 中用于隐私清理。
+         */
         private val INSPECTED_TAGS = listOf(
             "EXIF" to ExifInterface.TAG_DATETIME_ORIGINAL,
             "EXIF" to ExifInterface.TAG_DATETIME_DIGITIZED,
@@ -761,11 +745,15 @@ class AndroidExifRepository(
             "EXIF" to ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
             "EXIF" to ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
             "EXIF" to ExifInterface.TAG_OFFSET_TIME,
+            "EXIF" to ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+            "EXIF" to ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+            "EXIF" to ExifInterface.TAG_SUBSEC_TIME,
             "TIFF" to ExifInterface.TAG_MAKE,
             "TIFF" to ExifInterface.TAG_MODEL,
             "EXIF" to ExifInterface.TAG_LENS_MAKE,
             "EXIF" to ExifInterface.TAG_LENS_MODEL,
             "EXIF" to ExifInterface.TAG_BODY_SERIAL_NUMBER,
+            "EXIF" to ExifInterface.TAG_CAMERA_OWNER_NAME,
             "EXIF" to ExifInterface.TAG_LENS_SERIAL_NUMBER,
             "EXIF" to ExifInterface.TAG_FOCAL_LENGTH,
             "EXIF" to ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
@@ -773,6 +761,12 @@ class AndroidExifRepository(
             "EXIF" to ExifInterface.TAG_F_NUMBER,
             "EXIF" to ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
             "EXIF" to ExifInterface.TAG_FLASH,
+            "EXIF" to ExifInterface.TAG_WHITE_BALANCE,
+            "EXIF" to ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+            "EXIF" to ExifInterface.TAG_METERING_MODE,
+            "EXIF" to ExifInterface.TAG_SUBJECT_LOCATION,
+            "EXIF" to ExifInterface.TAG_SUBJECT_AREA,
+            "TIFF" to ExifInterface.TAG_IMAGE_DESCRIPTION,
             "TIFF" to ExifInterface.TAG_SOFTWARE,
             "TIFF" to ExifInterface.TAG_ARTIST,
             "TIFF" to ExifInterface.TAG_COPYRIGHT,
@@ -786,10 +780,24 @@ class AndroidExifRepository(
             "GPS" to ExifInterface.TAG_GPS_LONGITUDE,
             "GPS" to ExifInterface.TAG_GPS_LONGITUDE_REF,
             "GPS" to ExifInterface.TAG_GPS_ALTITUDE,
+            "GPS" to ExifInterface.TAG_GPS_ALTITUDE_REF,
             "GPS" to ExifInterface.TAG_GPS_TIMESTAMP,
             "GPS" to ExifInterface.TAG_GPS_DATESTAMP,
+            "GPS" to ExifInterface.TAG_GPS_SATELLITES,
+            "GPS" to ExifInterface.TAG_GPS_STATUS,
+            "GPS" to ExifInterface.TAG_GPS_MEASURE_MODE,
+            "GPS" to ExifInterface.TAG_GPS_DOP,
             "GPS" to ExifInterface.TAG_GPS_SPEED,
+            "GPS" to ExifInterface.TAG_GPS_SPEED_REF,
+            "GPS" to ExifInterface.TAG_GPS_TRACK,
+            "GPS" to ExifInterface.TAG_GPS_TRACK_REF,
             "GPS" to ExifInterface.TAG_GPS_IMG_DIRECTION,
+            "GPS" to ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+            "GPS" to ExifInterface.TAG_GPS_MAP_DATUM,
+            "GPS" to ExifInterface.TAG_GPS_DEST_LATITUDE,
+            "GPS" to ExifInterface.TAG_GPS_DEST_LATITUDE_REF,
+            "GPS" to ExifInterface.TAG_GPS_DEST_LONGITUDE,
+            "GPS" to ExifInterface.TAG_GPS_DEST_LONGITUDE_REF,
         )
     }
 }

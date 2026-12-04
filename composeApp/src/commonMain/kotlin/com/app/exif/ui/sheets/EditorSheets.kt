@@ -56,7 +56,8 @@ fun TimeEditBottomSheet(
     var mode by remember(show, isBatchMode, initialPlan) {
         mutableStateOf(BatchTimePlanner.initialModeFor(initialPlan, isBatchMode))
     }
-    var year by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.year.coerceIn(1990, 2035)) }
+    // 与 ExifDateTimeUtils.parse 的合法域（1900..2100）保持一致，避免老照片年份被静默钳制
+    var year by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.year.coerceIn(1900, 2100)) }
     var month by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.month.coerceIn(1, 12)) }
     var day by remember(show, parsedInitial) {
         mutableIntStateOf(parsedInitial.day.coerceIn(1, ExifDateTimeUtils.daysInMonth(year, month)))
@@ -185,7 +186,7 @@ fun TimeEditBottomSheet(
                                 year = newYear
                                 day = day.coerceIn(1, ExifDateTimeUtils.daysInMonth(newYear, month))
                             },
-                            range = 1990..2035,
+                            range = 1900..2100,
                             label = { "${it}年" },
                             visibleItemCount = 3,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),

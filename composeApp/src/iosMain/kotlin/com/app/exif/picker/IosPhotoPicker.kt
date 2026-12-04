@@ -3,6 +3,7 @@
 package com.app.exif.picker
 
 import com.app.exif.domain.PhotoAssetRef
+import com.app.exif.domain.usecase.ImageFormatCatalog
 import com.app.exif.platform.IosExifRepository
 import com.app.exif.ui.workbench.PlatformPhotoPicker
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -166,17 +167,7 @@ class IosPhotoPicker : PlatformPhotoPicker {
             "org.webmproject.webp" -> "image/webp"
             "com.adobe.raw-image", "public.camera-raw-image" -> "image/x-adobe-dng"
             "public.jpeg" -> "image/jpeg"
-            else -> when (fileName.substringAfterLast('.', "").lowercase()) {
-                "heic", "heif" -> "image/heic"
-                "png" -> "image/png"
-                "webp" -> "image/webp"
-                "dng" -> "image/x-adobe-dng"
-                "arw" -> "image/x-sony-arw"
-                "cr2" -> "image/x-canon-cr2"
-                "cr3" -> "image/x-canon-cr3"
-                "nef" -> "image/x-nikon-nef"
-                else -> "image/jpeg"
-            }
+            else -> ImageFormatCatalog.mimeFromExtension(fileName) ?: "image/jpeg"
         }
     }
 }

@@ -10,13 +10,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.app.exif.domain.MetadataPatch
 import com.app.exif.domain.PhotoAssetRef
-import com.app.exif.domain.PhotoMetadataBundle
 import com.app.exif.domain.PlatformExifRepository
 import com.app.exif.domain.PlatformGallerySource
 import com.app.exif.domain.SaveMode
 import com.app.exif.domain.SaveResult
 import com.app.exif.domain.SharedImportEvent
 import com.app.exif.domain.usecase.BatchTimePlanner
+import com.app.exif.domain.usecase.SavePlanner
 import com.app.exif.ui.history.HistoryScreen
 import com.app.exif.ui.picker.GalleryPickerScreen
 import com.app.exif.ui.rawtags.RawTagsScreen
@@ -75,12 +75,18 @@ fun ExifEditorApp(
             if (assets.isEmpty()) return
             scope.launch {
                 state = state.copy(isProcessing = true, statusMessage = "正在读取 ${assets.size} 张照片元数据...")
+                var failedCount = 0
+                var firstError: String? = null
                 val loaded = assets.mapNotNull { asset ->
                     runCatching {
                         repository.readMetadata(asset) { progress ->
                             state = state.copy(cloudDownloadProgress = progress)
                         }
-                    }.getOrNull()
+                    }.getOrElse { throwable ->
+                        failedCount += 1
+                        if (firstError == null) firstError = throwable.message
+                        null
+                    }
                 }
                 state = state.copy(
                     selectedBundles = loaded,
@@ -89,7 +95,13 @@ fun ExifEditorApp(
                     batchTimeRetryTargets = emptyMap(),
                     isProcessing = false,
                     cloudDownloadProgress = null,
-                    statusMessage = "已加载 ${loaded.size} 张照片",
+                    statusMessage = buildString {
+                        append("已加载 ${loaded.size} 张照片")
+                        if (failedCount > 0) {
+                            append("，失败 $failedCount 张")
+                            firstError?.let { append("（$it）") }
+                        }
+                    },
                 )
             }
         }
@@ -362,20 +374,11 @@ fun ExifEditorApp(
                     val retryTargets = state.batchTimeRetryTargets
                     val basePatch = state.pendingPatch
 
-                    // 逐张组装：时间未匹配的照片仍应写入定位/隐私/Tag 等其他修改；
-                    // 完全没有变更的照片不进入写入队列。
-                    val writes = mutableListOf<Pair<PhotoMetadataBundle, MetadataPatch>>()
-                    val skipped = mutableListOf<PhotoMetadataBundle>()
-                    selected.forEach { bundle ->
-                        val plannedTime = retryTargets[bundle.asset.id]
-                            ?: planResult?.dateTimes?.get(bundle.asset.id)
-                        val patch = plan?.mergeInto(basePatch, plannedTime) ?: basePatch
-                        if (patch.hasWritableChanges()) {
-                            writes += bundle to patch
-                        } else {
-                            skipped += bundle
-                        }
-                    }
+                    // 逐张组装（SavePlanner 纯函数，commonTest 可覆盖）：时间未匹配的照片仍写入
+                    // 定位/隐私/Tag 等其他修改；完全没有变更的照片不进入写入队列。
+                    val savePlan = SavePlanner.buildPlan(selected, basePatch, plan, planResult, retryTargets)
+                    val writes = savePlan.writes.map { it.bundle to it.patch }
+                    val skipped = savePlan.skipped
 
                     if (writes.isEmpty()) {
                         state = state.copy(
@@ -441,16 +444,13 @@ fun ExifEditorApp(
                     val nextSelection = if (failCount > 0) failedBundles else refreshed
 
                     // 按序递增部分失败时冻结失败项的目标时间，重试不会从 0 重新编号而撞时间。
-                    val nextRetryTargets = if (failCount > 0 && plan != null && planResult != null) {
-                        if (retryTargets.isNotEmpty()) {
-                            retryTargets
-                        } else {
-                            BatchTimePlanner.retryTargetsFor(
-                                plan = plan,
-                                result = planResult,
-                                failedAssetIds = failedBundles.map { it.asset.id },
-                            )
-                        }
+                    val nextRetryTargets = if (failCount > 0) {
+                        SavePlanner.nextRetryTargets(
+                            batchTimePlan = plan,
+                            planResult = planResult,
+                            retryTargets = retryTargets,
+                            failedAssetIds = failedBundles.map { it.asset.id },
+                        )
                     } else {
                         emptyMap()
                     }
