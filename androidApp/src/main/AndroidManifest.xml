@@ -10,7 +10,8 @@
     <application
         android:allowBackup="true"
         android:label="EXIF Editor"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@style/Theme.PhotoExifEditor">
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
