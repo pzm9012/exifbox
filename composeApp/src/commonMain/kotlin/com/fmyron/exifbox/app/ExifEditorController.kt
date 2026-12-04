@@ -39,8 +39,24 @@ class ExifEditorController(
     var showDiscardDialog by mutableStateOf(false)
         private set
 
+    private data class PendingSharedImport(
+        val assets: List<PhotoAssetRef>,
+        val onResetToRoot: () -> Unit,
+        val onLoaded: () -> Unit,
+    )
+
     private var appendNextSelection: Boolean = false
     private var batchIdCounter: Long = 0L
+    private var pendingSharedImport: PendingSharedImport? = null
+
+    private fun drainPendingSharedImport() {
+        val pending = pendingSharedImport ?: return
+        if (state.isProcessing) return
+        pendingSharedImport = null
+        pending.onResetToRoot()
+        appendNextSelection = false
+        loadAssets(pending.assets, append = false, onLoaded = pending.onLoaded)
+    }
 
     fun syncPickerMode(mode: PhotoPickerMode?) {
         if (mode != null) {
@@ -88,6 +104,7 @@ class ExifEditorController(
                         firstError?.let { append("：$it") }
                     },
                 )
+                drainPendingSharedImport()
                 return@launch
             }
 
@@ -115,6 +132,7 @@ class ExifEditorController(
                 },
             )
             onLoaded()
+            drainPendingSharedImport()
         }
     }
 
@@ -168,7 +186,16 @@ class ExifEditorController(
         onResetToRoot: () -> Unit,
         onLoaded: () -> Unit,
     ) {
-        if (assets.isEmpty() || state.isProcessing) return
+        if (assets.isEmpty()) return
+        if (state.isProcessing) {
+            pendingSharedImport = PendingSharedImport(
+                assets = assets,
+                onResetToRoot = onResetToRoot,
+                onLoaded = onLoaded,
+            )
+            return
+        }
+        pendingSharedImport = null
         onResetToRoot()
         appendNextSelection = false
         loadAssets(assets, append = false, onLoaded = onLoaded)
@@ -391,6 +418,7 @@ class ExifEditorController(
                 val granted = repository.requestWritePermission(writes.map { it.first.asset })
                 if (!granted) {
                     state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
+                    drainPendingSharedImport()
                     return@launch
                 }
             }
@@ -476,6 +504,7 @@ class ExifEditorController(
                 historyBatches = updatedHistory,
                 statusMessage = resultMsg,
             )
+            drainPendingSharedImport()
         }
     }
 
@@ -511,6 +540,7 @@ class ExifEditorController(
             } else {
                 state = state.copy(isProcessing = false, statusMessage = "未获得写入权限，撤销已取消")
             }
+            drainPendingSharedImport()
         }
     }
 }

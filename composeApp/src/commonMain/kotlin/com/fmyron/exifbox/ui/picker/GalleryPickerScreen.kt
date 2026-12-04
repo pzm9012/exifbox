@@ -97,10 +97,7 @@ fun GalleryPickerScreen(
                 largeTitle = "选择照片",
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 8.dp),
-                    ) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                             contentDescription = "返回",
@@ -113,7 +110,6 @@ fun GalleryPickerScreen(
                         TextButton(
                             text = "清空",
                             onClick = { selectedAssets = emptyList() },
-                            modifier = Modifier.padding(end = 10.dp),
                         )
                     }
                 },
@@ -152,7 +148,9 @@ fun GalleryPickerScreen(
                 .fillMaxSize()
                 .then(
                     if (isLoading || !hasPermission || loadError != null || photos.isEmpty()) {
-                        Modifier.padding(paddingValues)
+                        Modifier
+                            .padding(paddingValues)
+                            .navigationBarsPadding()
                     } else {
                         Modifier
                     },
@@ -177,21 +175,21 @@ fun GalleryPickerScreen(
                     Card(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 12.dp)
                             .fillMaxWidth(),
-                        insideMargin = PaddingValues(20.dp),
+                        insideMargin = PaddingValues(16.dp),
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
                                 text = "需要读取相册权限",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MiuixTheme.textStyles.title4,
+                                fontWeight = FontWeight.Medium,
                             )
                             Text(
                                 text = "为获取真实可写的 MediaStore 原图 URI 并读取 GPS 定位信息，请授予照片读取与媒体位置权限。",
-                                fontSize = 13.sp,
+                                style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                             Button(
@@ -217,21 +215,21 @@ fun GalleryPickerScreen(
                     Card(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 12.dp)
                             .fillMaxWidth(),
-                        insideMargin = PaddingValues(20.dp),
+                        insideMargin = PaddingValues(16.dp),
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
                                 text = "相册读取失败",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MiuixTheme.textStyles.title4,
+                                fontWeight = FontWeight.Medium,
                             )
                             Text(
                                 text = loadError ?: "未知错误",
-                                fontSize = 13.sp,
+                                style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                             Button(
@@ -249,12 +247,13 @@ fun GalleryPickerScreen(
                     Card(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 12.dp)
                             .fillMaxWidth(),
-                        insideMargin = PaddingValues(20.dp),
+                        insideMargin = PaddingValues(16.dp),
                     ) {
                         Text(
                             text = "相册中暂未找到图片文件",
+                            style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
@@ -269,8 +268,8 @@ fun GalleryPickerScreen(
                         contentPadding = PaddingValues(
                             start = 12.dp,
                             end = 12.dp,
-                            top = paddingValues.calculateTopPadding() + 12.dp,
-                            bottom = paddingValues.calculateBottomPadding() + 12.dp,
+                            top = paddingValues.calculateTopPadding() + 8.dp,
+                            bottom = paddingValues.calculateBottomPadding() + 8.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),

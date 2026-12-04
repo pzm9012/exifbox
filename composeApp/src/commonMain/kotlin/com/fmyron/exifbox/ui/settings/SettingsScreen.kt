@@ -46,10 +46,7 @@ fun SettingsScreen(
                 largeTitle = "设置",
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 8.dp),
-                    ) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                             contentDescription = "返回",
@@ -111,7 +108,8 @@ fun SettingsScreen(
                         endActions = {
                             Text(
                                 text = "v$appVersion",
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                             )
                         },
                         onClick = onOpenAbout,

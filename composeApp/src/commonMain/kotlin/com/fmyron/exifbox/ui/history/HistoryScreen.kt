@@ -1,6 +1,5 @@
 package com.fmyron.exifbox.ui.history
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,10 +47,7 @@ fun HistoryScreen(
                 largeTitle = "修改历史",
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 8.dp),
-                    ) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                             contentDescription = "返回",
@@ -68,28 +64,34 @@ fun HistoryScreen(
                 .navigationBarsPadding()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = paddingValues.calculateTopPadding() + 10.dp,
-                bottom = paddingValues.calculateBottomPadding() + 10.dp,
+                top = paddingValues.calculateTopPadding() + 8.dp,
+                bottom = paddingValues.calculateBottomPadding() + 8.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (batches.isEmpty()) {
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        insideMargin = PaddingValues(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                        insideMargin = PaddingValues(16.dp),
                     ) {
                         Text(
                             text = "暂无原图修改记录。每次执行“修改原图”前会自动保存元数据快照。",
+                            style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
                 }
             } else {
                 items(batches, key = { it.batchId }) { batch ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
                         BasicComponent(
                             title = batch.title,
                             summary = "${batch.timestampLabel} · 共 ${batch.photoCount} 张" +

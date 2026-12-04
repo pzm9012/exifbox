@@ -87,10 +87,7 @@ fun RawTagsScreen(
                 largeTitle = "原始 EXIF 数据",
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 8.dp),
-                    ) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                             contentDescription = "返回",
@@ -99,10 +96,7 @@ fun RawTagsScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { onlyModified = !onlyModified },
-                        modifier = Modifier.padding(end = 10.dp),
-                    ) {
+                    IconButton(onClick = { onlyModified = !onlyModified }) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Filter),
                             contentDescription = if (onlyModified) "显示全部 Tag" else "仅看已修改",
@@ -131,13 +125,13 @@ fun RawTagsScreen(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 12.dp).size(18.dp),
+                        modifier = Modifier.padding(start = 16.dp).size(18.dp),
                     )
                 },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
             )
 
             LazyColumn(
@@ -145,17 +139,20 @@ fun RawTagsScreen(
                     .fillMaxSize()
                     .navigationBarsPadding()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
             ) {
                 if (groupedTags.isEmpty()) {
                     item(key = "empty") {
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            insideMargin = PaddingValues(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 12.dp),
+                            insideMargin = PaddingValues(16.dp),
                         ) {
                             Text(
                                 text = if (onlyModified) "当前没有已修改的元数据字段" else "未匹配到符合条件的元数据字段",
+                                style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
@@ -176,7 +173,7 @@ fun RawTagsScreen(
                                         collapsedGroups + group
                                     }
                                 }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .padding(horizontal = 28.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -200,7 +197,12 @@ fun RawTagsScreen(
 
                     if (!isCollapsed) {
                         item(key = "card_$group") {
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 12.dp),
+                            ) {
                                 groupItems.forEach { tag ->
                                     val overrideVal = overrides[tag.key]
                                     val isRemoved = tag.key in removals
@@ -294,7 +296,7 @@ fun RawTagsScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     TextButton(
                         text = "取消",

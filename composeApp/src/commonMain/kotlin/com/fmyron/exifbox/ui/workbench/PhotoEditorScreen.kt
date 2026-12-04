@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -26,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
-import com.fmyron.exifbox.ui.components.SectionTitle
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -35,6 +33,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -150,12 +149,9 @@ fun PhotoEditorScreen(
                 .fillMaxSize()
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
                 top = paddingValues.calculateTopPadding() + 8.dp,
-                bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                bottom = paddingValues.calculateBottomPadding() + 8.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. 顶部紧凑信息条（仅选中照片后显示，空态只保留一个选择入口）
             if (state.selectedBundles.isNotEmpty()) {
@@ -168,8 +164,11 @@ fun PhotoEditorScreen(
                 item {
                     val progress = state.cloudDownloadProgress.coerceIn(0f, 1f)
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        insideMargin = PaddingValues(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                        insideMargin = PaddingValues(16.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -188,8 +187,13 @@ fun PhotoEditorScreen(
 
             // 2. 卡片一：时间与时区
             item {
-                SectionTitle("时间与相册排序")
-                Card(modifier = Modifier.fillMaxWidth()) {
+                SmallTitle(text = "时间与相册排序")
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
                     ArrowPreference(
                         title = if (state.isBatchMode) "批量时间调整" else "拍摄时间",
                         summary = state.displayDateTime(),
@@ -201,7 +205,7 @@ fun PhotoEditorScreen(
                             text = details,
                             style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                     SwitchPreference(
@@ -215,8 +219,13 @@ fun PhotoEditorScreen(
 
             // 3. 卡片二：位置信息（WGS-84）
             item {
-                SectionTitle("位置信息（WGS-84）")
-                Card(modifier = Modifier.fillMaxWidth()) {
+                SmallTitle(text = "位置信息（WGS-84）")
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
                     ArrowPreference(
                         title = "地理坐标",
                         summary = state.displayLocation(),
@@ -232,8 +241,13 @@ fun PhotoEditorScreen(
 
             // 4. 卡片三：拍摄参数与原始数据切换
             item {
-                SectionTitle("拍摄参数与原始数据")
-                Card(modifier = Modifier.fillMaxWidth()) {
+                SmallTitle(text = "拍摄参数与原始数据")
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
                     ArrowPreference(
                         title = "相机与曝光摘要",
                         summary = state.displayCameraSummary(),
@@ -245,7 +259,7 @@ fun PhotoEditorScreen(
                             text = details,
                             style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                     ArrowPreference(
@@ -258,8 +272,13 @@ fun PhotoEditorScreen(
 
             // 5. 卡片四：隐私清理
             item {
-                SectionTitle("隐私清理")
-                Card(modifier = Modifier.fillMaxWidth()) {
+                SmallTitle(text = "隐私清理")
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
                     ArrowPreference(
                         title = "隐私清理",
                         summary = state.privacyPresetLabel()?.let { "已选择：$it" }
@@ -275,12 +294,10 @@ fun PhotoEditorScreen(
                         text = msg,
                         style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
                     )
                 }
             }
-
-            item { Spacer(modifier = Modifier.height(8.dp)) }
         }
     }
 }
@@ -290,8 +307,11 @@ private fun CompactAssetHeaderCard(
     state: WorkbenchUiState,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
+        insideMargin = PaddingValues(16.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

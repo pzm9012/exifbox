@@ -1,8 +1,8 @@
 package com.fmyron.exifbox.ui.home
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
@@ -40,10 +40,7 @@ fun HomeScreen(
                 largeTitle = "ExifBox",
                 scrollBehavior = scrollBehavior,
                 actions = {
-                    IconButton(
-                        onClick = onOpenHistory,
-                        modifier = Modifier.padding(end = 4.dp),
-                    ) {
+                    IconButton(onClick = onOpenHistory) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.WorldClock),
                             contentDescription = "修改历史",
@@ -56,7 +53,6 @@ fun HomeScreen(
                                 DropdownItem(text = "设置", onClick = onOpenSettings),
                             ),
                         ),
-                        modifier = Modifier.padding(end = 10.dp),
                     ) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
@@ -71,17 +67,20 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = paddingValues.calculateTopPadding() + 16.dp,
-                bottom = paddingValues.calculateBottomPadding() + 16.dp,
+                top = paddingValues.calculateTopPadding() + 8.dp,
+                bottom = paddingValues.calculateBottomPadding() + 8.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                SelectPhotosCard(onPickPhotos = onPickPhotos)
+                SelectPhotosCard(
+                    onPickPhotos = onPickPhotos,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                )
             }
         }
     }

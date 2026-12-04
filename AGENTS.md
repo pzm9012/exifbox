@@ -19,7 +19,7 @@
 | --- | --- |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | **所有改动前必看**：现状、半成品边界与下一步待办的唯一事实源 |
 | [`docs/PROJECT.md`](docs/PROJECT.md) | 要改产品行为 / 架构前：功能规格、分层与数据流、数据模型、平台能力矩阵 |
-| [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | 新增文件 / 改 UI（Miuix、`TopAppBar`、`SectionTitle`、edge-to-edge）/ 写测试 / 提交前必读 |
+| [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | 新增文件 / 改 UI（Miuix、`TopAppBar`、`SmallTitle`、edge-to-edge）/ 写测试 / 提交前必读 |
 | [`docs/WORKFLOW.md`](docs/WORKFLOW.md) | 构建、跑测试、iOS 出包、按改动类型做验证、排障、升级依赖 |
 | [`docs/LEARNINGS.md`](docs/LEARNINGS.md) | 遇到平台怪问题先查：Miuix/AGP、PhotoKit、MediaStore、HEIC、HDR/ICC、坐标系等踩坑结论 |
 
@@ -40,7 +40,8 @@ docs/                           专题文档（见上表）
 - [`PlatformExifRepository.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/domain/PlatformExifRepository.kt)——全部领域模型与平台接口契约，**改协议先改这里**。
 - [`ImageFormatCatalog.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/domain/usecase/ImageFormatCatalog.kt)——格式判定与红线唯一来源（RAW / HEIC / 可原地写格式）。
 - [`SavePlanner.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/domain/usecase/SavePlanner.kt)——逐张组装保存计划与部分失败重试冻结（可单测）。
-- [`ExifEditorApp.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/app/ExifEditorApp.kt)——主题、`miuix-nav` 路由、保存/撤销编排。
+- [`ExifEditorApp.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/app/ExifEditorApp.kt)——主题、`miuix-nav` 路由与弹窗绑定。
+- [`ExifEditorController.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/app/ExifEditorController.kt)——工作台状态持有、加载/保存/回滚编排与并发守卫。
 - [`HomeScreen.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/ui/home/HomeScreen.kt)——ExifBox 首页与选图入口。
 - [`PhotoEditorScreen.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/ui/workbench/PhotoEditorScreen.kt)——照片编辑二级页（返回/撤销/恢复/保存）。
 - [`WorkbenchState.kt`](composeApp/src/commonMain/kotlin/com/fmyron/exifbox/ui/workbench/WorkbenchState.kt)——编辑状态机、撤销/重做栈、前置校验与展示逻辑（可单测）。

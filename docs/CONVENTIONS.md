@@ -57,9 +57,9 @@
 - 照片入口由 `PhotoPickerOptions` 控制：高版本 Android 默认系统照片选择器，设置页可切「系统文件选择器」或「应用内相册」；系统选择器返回只读 URI，能力位由 `canModifyOriginal` 决定，不要假设可原地写。
 - 照片选择器默认值/编解码统一走 `PhotoPickerDefaults`（commonMain，可单测），平台只负责持久化；`PhotoPickerOptions` 是 UI 配置，放在 `ui/settings`，不要放回 domain。
 - 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标，保存用 `MiuixIcons.Symbol.Save`。
-- 设置页按 Miuix 默认分组排版：`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp；其他列表页仍用 `SectionTitle`。
+- 所有列表页统一按 Miuix 默认分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp` 并调用 `navigationBarsPadding()`，`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp。
+- `TopAppBar` 按钮直接复用 `TopAppBarDefaults` 默认的 16dp 边距（不给子按钮额外叠 `padding(start/end)`）；`WindowBottomSheet` 根容器不额外加水平 padding，直接复用默认 24dp 内边距。
 - 设置页需要“当前值 + 二级选择”时用 `OverlayDropdownPreference(showValue = true)`，当前值会自动显示在右侧；普通设置项用 `ArrowPreference`，需要右侧附加信息时用 `endActions`（如关于页的 `v0.1.0`），不要塞进 summary。
-- `SmallTitle` 默认 `insideMargin = PaddingValues(28.dp, 8.dp)`，而页面内容边距通常是 12dp + 卡片内 16dp；统一用 `SectionTitle`（`ui/components`），不要在各页面重复传 `insideMargin`。
 - 弹窗/抽屉统一 `WindowBottomSheet` / `WindowDialog`，**始终组合、用 `show` 控制显隐**（保留退出动画与系统返回拦截），挂在 `NavDisplay` 同级，不要按条件销毁。
 - 图标用 `MiuixIcons.Symbol.*` + `rememberSymbolPainter`；圆角用 `squircleClip` / `squircleBorder`；页面留白与分组遵循现有卡片结构。
 - 数字（时间、坐标、曝光、Tag 值）统一加 `fontFeatureSettings = "tnum"`，保证纵向对齐。
