@@ -4,18 +4,22 @@ import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowInsetsControllerCompat
 import com.fmyron.exifbox.app.ExifEditorApp
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoPickerDefaults
@@ -25,7 +29,11 @@ import com.fmyron.exifbox.picker.AndroidMediaStoreGallerySource
 import com.fmyron.exifbox.picker.AndroidReadPermissionHost
 import com.fmyron.exifbox.platform.AndroidExifRepository
 import com.fmyron.exifbox.platform.AndroidWritePermissionHost
+import com.fmyron.exifbox.ui.settings.AppearanceConfig
+import com.fmyron.exifbox.ui.settings.AppearanceDefaults
+import com.fmyron.exifbox.ui.settings.AppearanceOptions
 import com.fmyron.exifbox.ui.settings.PhotoPickerOptions
+import com.fmyron.exifbox.ui.settings.ThemeMode
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.coroutines.CompletableDeferred
 
@@ -83,8 +91,12 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         pendingSystemPickDeferred = null
     }
 
+    private var lastAppearanceConfig = AppearanceConfig()
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val initialAppearance = loadAppearanceConfig()
+        lastAppearanceConfig = initialAppearance
+        updateEdgeToEdge(initialAppearance)
         super.onCreate(savedInstanceState)
 
         handleShareIntent(intent)
@@ -98,6 +110,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             permissionHost = this,
         )
         val pickerModeState = mutableStateOf(loadPickerMode())
+        val appearanceState = mutableStateOf(initialAppearance)
 
         setContent {
             ExifEditorApp(
@@ -112,9 +125,23 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                         savePickerMode(mode)
                     },
                 ),
+                appearanceOptions = AppearanceOptions(
+                    config = appearanceState.value,
+                    onConfigChange = { next ->
+                        appearanceState.value = next
+                        lastAppearanceConfig = next
+                        saveAppearanceConfig(next)
+                        updateEdgeToEdge(next)
+                    },
+                ),
                 appVersion = BuildConfig.VERSION_NAME,
             )
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateEdgeToEdge(lastAppearanceConfig)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -233,6 +260,17 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         }
     }
 
+    override fun openWithOtherApp(asset: PhotoAssetRef) {
+        val uri = Uri.parse(asset.uriOrPath)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, asset.mimeType.ifBlank { "image/*" })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(viewIntent, "用其他应用打开"))
+        }
+    }
+
     private fun loadPickerMode(): PhotoPickerMode {
         return PhotoPickerDefaults.decode(
             stored = settingsPrefs.getString(KEY_PICKER_MODE, null),
@@ -244,6 +282,51 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         settingsPrefs.edit()
             .putString(KEY_PICKER_MODE, PhotoPickerDefaults.encode(mode))
             .apply()
+    }
+
+    private fun loadAppearanceConfig(): AppearanceConfig {
+        return AppearanceConfig(
+            style = AppearanceDefaults.decodeStyle(settingsPrefs.getString(KEY_THEME_STYLE, null)),
+            mode = AppearanceDefaults.decodeMode(settingsPrefs.getString(KEY_THEME_MODE, null)),
+            enableBlur = settingsPrefs.getBoolean(KEY_ENABLE_BLUR, true),
+            enablePredictiveBack = settingsPrefs.getBoolean(KEY_ENABLE_PREDICTIVE_BACK, true),
+        )
+    }
+
+    private fun saveAppearanceConfig(config: AppearanceConfig) {
+        settingsPrefs.edit()
+            .putString(KEY_THEME_STYLE, AppearanceDefaults.encodeStyle(config.style))
+            .putString(KEY_THEME_MODE, AppearanceDefaults.encodeMode(config.mode))
+            .putBoolean(KEY_ENABLE_BLUR, config.enableBlur)
+            .putBoolean(KEY_ENABLE_PREDICTIVE_BACK, config.enablePredictiveBack)
+            .apply()
+    }
+
+    private fun updateEdgeToEdge(config: AppearanceConfig) {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val isDark = when (config.mode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> systemDark
+        }
+        val barStyle = when (config.mode) {
+            ThemeMode.LIGHT -> SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            ThemeMode.DARK -> SystemBarStyle.dark(Color.TRANSPARENT)
+            ThemeMode.SYSTEM -> SystemBarStyle.auto(
+                lightScrim = Color.TRANSPARENT,
+                darkScrim = Color.TRANSPARENT,
+            ) { res ->
+                (res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -373,5 +456,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private companion object {
         const val SETTINGS_PREFS = "exif_settings"
         const val KEY_PICKER_MODE = "photo_picker_mode"
+        const val KEY_THEME_STYLE = "theme_style"
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_ENABLE_BLUR = "enable_blur"
+        const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
     }
 }

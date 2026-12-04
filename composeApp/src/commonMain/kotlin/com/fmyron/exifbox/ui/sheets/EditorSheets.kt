@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
+import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.usecase.BatchTimeMode
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
@@ -32,6 +32,7 @@ import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
@@ -466,60 +467,67 @@ fun TimeEditBottomSheet(
 }
 
 @Composable
-fun PrivacyCleanBottomSheet(
+fun PrivacyCleanDialog(
     show: Boolean,
-    selectedPreset: PrivacyCleanPreset,
-    onSelectPreset: (PrivacyCleanPreset) -> Unit,
-    onConfirmClean: (PrivacyCleanPreset) -> Unit,
+    selectedOptions: Set<PrivacyCleanOption>,
+    onToggleOption: (PrivacyCleanOption, Boolean) -> Unit,
+    onConfirmClean: (Set<PrivacyCleanOption>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    WindowBottomSheet(
+    val allSelected = PrivacyCleanOption.ALL_METADATA in selectedOptions
+    WindowDialog(
         show = show,
         title = "隐私清理",
+        summary = "选择需要移除的元数据项",
         onDismissRequest = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                RadioButtonPreference(
-                    title = "仅清理位置信息",
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CheckboxPreference(
+                    title = "位置信息",
                     summary = "移除 GPS 经纬度、海拔与定位时间戳",
-                    selected = selectedPreset == PrivacyCleanPreset.LOCATION_ONLY,
-                    onClick = { onSelectPreset(PrivacyCleanPreset.LOCATION_ONLY) },
+                    checked = allSelected || PrivacyCleanOption.LOCATION in selectedOptions,
+                    onCheckedChange = { onToggleOption(PrivacyCleanOption.LOCATION, it) },
                 )
-                RadioButtonPreference(
-                    title = "仅清理时间信息",
-                    summary = "移除拍摄/创建/修改时间及子秒（系统相册可能会回退到文件导入时间）",
-                    selected = selectedPreset == PrivacyCleanPreset.TIME_ONLY,
-                    onClick = { onSelectPreset(PrivacyCleanPreset.TIME_ONLY) },
+                CheckboxPreference(
+                    title = "时间信息",
+                    summary = "移除拍摄、数字化与修改时间及子秒",
+                    checked = allSelected || PrivacyCleanOption.TIME in selectedOptions,
+                    onCheckedChange = { onToggleOption(PrivacyCleanOption.TIME, it) },
                 )
-                RadioButtonPreference(
-                    title = "位置 + 设备与软件信息",
-                    summary = "移除 GPS、机身/镜头型号、序列号及处理软件信息",
-                    selected = selectedPreset == PrivacyCleanPreset.LOCATION_AND_DEVICE,
-                    onClick = { onSelectPreset(PrivacyCleanPreset.LOCATION_AND_DEVICE) },
+                CheckboxPreference(
+                    title = "设备与软件信息",
+                    summary = "移除机身/镜头型号、序列号、作者与处理软件",
+                    checked = allSelected || PrivacyCleanOption.DEVICE in selectedOptions,
+                    onCheckedChange = { onToggleOption(PrivacyCleanOption.DEVICE, it) },
                 )
-                RadioButtonPreference(
-                    title = "清理全部元数据",
-                    summary = "强制保留图片方向（Orientation）、ICC 色彩配置与 HDR 增益图",
-                    selected = selectedPreset == PrivacyCleanPreset.ALL_METADATA,
-                    onClick = { onSelectPreset(PrivacyCleanPreset.ALL_METADATA) },
+                CheckboxPreference(
+                    title = "全部元数据",
+                    summary = "强制保留图片方向、ICC 色彩配置与 HDR 增益图",
+                    checked = allSelected,
+                    onCheckedChange = { onToggleOption(PrivacyCleanOption.ALL_METADATA, it) },
                 )
             }
 
-            Button(
-                onClick = {
-                    onConfirmClean(selectedPreset)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColorsPrimary(),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(text = "标记清理并继续保存")
+                TextButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "标记清理",
+                    enabled = selectedOptions.isNotEmpty(),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        onConfirmClean(selectedOptions)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -666,6 +674,69 @@ fun LocationEditDialog(
                                 onDismiss()
                             }
                         }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TextMetadataEditDialog(
+    show: Boolean,
+    title: String,
+    summary: String,
+    label: String,
+    initialValue: String,
+    onConfirm: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember(show, initialValue) { mutableStateOf(initialValue) }
+
+    WindowDialog(
+        show = show,
+        title = title,
+        summary = summary,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextField(
+                value = input,
+                onValueChange = { input = it },
+                label = label,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TextButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "清除",
+                    onClick = {
+                        onClear()
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "应用",
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        val trimmed = input.trim()
+                        if (trimmed.isEmpty()) {
+                            onClear()
+                        } else {
+                            onConfirm(trimmed)
+                        }
+                        onDismiss()
                     },
                     modifier = Modifier.weight(1f),
                 )

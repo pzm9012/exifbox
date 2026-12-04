@@ -1,9 +1,13 @@
 package com.fmyron.exifbox.ui.history
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
+import com.fmyron.exifbox.ui.components.BlurredTopBarBox
+import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
+import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.topBarContainerColor
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +31,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Undo
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 撤销修改页面：展示本地记录的原图修改批次，支持一键还原修改前的元数据快照。
@@ -39,30 +44,40 @@ fun HistoryScreen(
     isProcessing: Boolean = false,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
+    val backdrop = rememberTopBarBackdrop()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = "修改历史",
-                largeTitle = "修改历史",
-                scrollBehavior = scrollBehavior,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                            contentDescription = "返回",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-            )
+            BlurredTopBarBox(backdrop = backdrop) {
+                TopAppBar(
+                    title = "修改历史",
+                    largeTitle = "修改历史",
+                    color = topBarContainerColor(backdrop),
+                    scrollBehavior = scrollBehavior,
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                contentDescription = "返回",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .applyTopBarBackdrop(backdrop),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
+                .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
+            overscrollEffect = null,
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,
                 bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -116,6 +131,7 @@ fun HistoryScreen(
                     }
                 }
             }
+        }
         }
     }
 }

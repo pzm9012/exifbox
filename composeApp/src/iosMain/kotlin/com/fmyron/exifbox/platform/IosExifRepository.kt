@@ -6,7 +6,6 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
 import com.fmyron.exifbox.domain.RawMetadataTag
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
@@ -173,6 +172,8 @@ class IosExifRepository : PlatformExifRepository {
             height = (properties[kCGImagePropertyPixelHeight.toKotlinString()] as? NSNumber)?.intValue,
             fileSizeBytes = imageData.length.toLong(),
             orientation = (properties[kCGImagePropertyOrientation.toKotlinString()] as? NSNumber)?.intValue,
+            artist = (tiffDict?.objectForKey("Artist") as? String)?.takeIf { it.isNotBlank() },
+            software = (tiffDict?.objectForKey("Software") as? String)?.takeIf { it.isNotBlank() },
         )
 
         val resolvedAsset = asset.copy(
@@ -263,10 +264,7 @@ class IosExifRepository : PlatformExifRepository {
             } ?: error("无法读取原图数据")
 
             val outputData = rewriteMetadataLosslessly(sourceData, patch)
-            val isTimeCleared = patch.privacyPreset in setOf(
-                PrivacyCleanPreset.TIME_ONLY,
-                PrivacyCleanPreset.ALL_METADATA,
-            ) && patch.newDateTimeOriginal == null
+            val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
             val newCreationDate = when {
                 patch.newDateTimeOriginal != null ->
                     parseExifDateToNsDate(patch.newDateTimeOriginal, patch.newOffsetTime)
@@ -274,11 +272,7 @@ class IosExifRepository : PlatformExifRepository {
                 else -> phAsset?.creationDate
             }
             val newLocation = when {
-                patch.clearLocation || patch.privacyPreset in setOf(
-                    PrivacyCleanPreset.LOCATION_ONLY,
-                    PrivacyCleanPreset.LOCATION_AND_DEVICE,
-                    PrivacyCleanPreset.ALL_METADATA,
-                ) -> null
+                patch.clearLocation || patch.clearsLocationMetadata() -> null
                 patch.newLatitudeWgs84 != null && patch.newLongitudeWgs84 != null ->
                     CLLocation(latitude = patch.newLatitudeWgs84, longitude = patch.newLongitudeWgs84)
                 else -> phAsset?.location
@@ -394,7 +388,7 @@ class IosExifRepository : PlatformExifRepository {
                 }
             }
 
-            val isFullWipe = patch.privacyPreset == PrivacyCleanPreset.ALL_METADATA
+            val isFullWipe = patch.clearsAllMetadata()
             val mutableMetadata = when {
                 isFullWipe -> CGImageMetadataCreateMutable()
                 existingMetadata != null -> CGImageMetadataCreateMutableCopy(existingMetadata)
@@ -416,15 +410,9 @@ class IosExifRepository : PlatformExifRepository {
                         }
                     }
                 } else {
-                    when (patch.privacyPreset) {
-                        PrivacyCleanPreset.LOCATION_ONLY -> removeGpsMetadataPaths(mutableMetadata)
-                        PrivacyCleanPreset.TIME_ONLY -> removeTimeMetadataPaths(mutableMetadata)
-                        PrivacyCleanPreset.LOCATION_AND_DEVICE -> {
-                            removeGpsMetadataPaths(mutableMetadata)
-                            removeDeviceMetadataPaths(mutableMetadata)
-                        }
-                        else -> Unit
-                    }
+                    if (patch.clearsLocationMetadata()) removeGpsMetadataPaths(mutableMetadata)
+                    if (patch.clearsTimeMetadata()) removeTimeMetadataPaths(mutableMetadata)
+                    if (patch.clearsDeviceMetadata()) removeDeviceMetadataPaths(mutableMetadata)
                 }
 
                 patch.newDateTimeOriginal?.let { exifDate ->
@@ -452,6 +440,18 @@ class IosExifRepository : PlatformExifRepository {
                     setMetadataString(mutableMetadata, "exif:GPSLatitudeRef", latRef)
                     setMetadataString(mutableMetadata, "exif:GPSLongitude", lonCoord)
                     setMetadataString(mutableMetadata, "exif:GPSLongitudeRef", lonRef)
+                }
+
+                if (patch.clearArtist) {
+                    removeMetadataPath(mutableMetadata, "tiff:Artist")
+                } else if (patch.newArtist != null) {
+                    setMetadataString(mutableMetadata, "tiff:Artist", patch.newArtist)
+                }
+
+                if (patch.clearSoftware) {
+                    removeMetadataPath(mutableMetadata, "tiff:Software")
+                } else if (patch.newSoftware != null) {
+                    setMetadataString(mutableMetadata, "tiff:Software", patch.newSoftware)
                 }
 
                 patch.rawTagRemovals.forEach { path ->

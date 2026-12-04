@@ -3,6 +3,7 @@ package com.fmyron.exifbox.ui.workbench
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
+import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.PrivacyCleanPreset
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.BatchTimeMode
@@ -228,5 +229,62 @@ class WorkbenchStateTest {
         val same = base.applyEdit(base.copy(statusMessage = "没有实际修改"))
         assertFalse(same.canUndo)
         assertFalse(same.canRedo)
+    }
+
+    @Test
+    fun formatsReadableDateTimeShutterAndArtistSoftware() {
+        val bundle = PhotoMetadataBundle(
+            asset = PhotoAssetRef(
+                id = "1",
+                uriOrPath = "content://media/external/images/media/1",
+                fileName = "IMG_1.jpg",
+                mimeType = "image/jpeg",
+                canModifyOriginal = true,
+            ),
+            structured = StructuredMetadata(
+                dateTimeOriginal = "2026:05:01 12:30:00",
+                createDate = "2026:05:01 12:30:01",
+                modifyDate = "2026:05:02 09:00:00",
+                offsetTimeOriginal = "+08:00",
+                make = "Sony",
+                model = "A7M4",
+                fNumber = "1.80",
+                exposureTime = "0.004",
+                iso = 200,
+                artist = "Alice",
+                software = "Lightroom",
+            ),
+            rawTags = emptyList(),
+        )
+        val state = WorkbenchUiState(selectedBundles = listOf(bundle))
+
+        assertEquals("2026-05-01 12:30:00 +08:00", state.displayDateTime())
+        val details = state.displayTimeDetails()!!
+        assertTrue(details.contains("数字化时间：2026-05-01 12:30:01"))
+        assertTrue(details.contains("修改时间：2026-05-02 09:00:00"))
+        assertEquals("Sony A7M4 · f/1.8 · 1/250s · ISO 200", state.displayCameraSummary())
+        assertEquals("Alice", state.displayArtist())
+        assertEquals("Lightroom", state.displaySoftware())
+
+        val edited = state.copy(
+            pendingPatch = MetadataPatch(newArtist = "Bob", clearSoftware = true),
+        )
+        assertEquals("Bob (已修改)", edited.displayArtist())
+        assertEquals("已标记清除", edited.displaySoftware())
+        assertTrue(edited.hasPendingChanges)
+        assertFalse(edited.pendingPatch.isTimeOrLocationOnly())
+        assertFalse(edited.canModifyOriginalForEdit(platformSupportsExifInPlace = false))
+
+        val multiPrivacy = state.copy(
+            pendingPatch = MetadataPatch(
+                privacyOptions = setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.DEVICE),
+            ),
+        )
+        assertEquals("位置、设备与软件", multiPrivacy.privacyPresetLabel())
+        assertTrue(multiPrivacy.hasPrivacyPending)
+        assertTrue(multiPrivacy.pendingPatch.clearsLocationMetadata())
+        assertTrue(multiPrivacy.pendingPatch.clearsDeviceMetadata())
+        assertFalse(multiPrivacy.pendingPatch.clearsTimeMetadata())
+        assertFalse(multiPrivacy.pendingPatch.clearsAllMetadata())
     }
 }

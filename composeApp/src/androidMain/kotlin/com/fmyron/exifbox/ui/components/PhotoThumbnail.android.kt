@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -25,16 +26,19 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 actual fun PhotoThumbnail(
     asset: PhotoAssetRef,
     modifier: Modifier,
+    contentScale: ContentScale,
+    highResolution: Boolean,
 ) {
     var showPlaceholder by remember(asset.uriOrPath) { mutableStateOf(false) }
+    val bgColor = if (highResolution) Color.Transparent else MiuixTheme.colorScheme.secondaryContainer
     Box(
-        modifier = modifier.background(MiuixTheme.colorScheme.secondaryContainer),
+        modifier = modifier.background(bgColor),
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
             model = asset.uriOrPath,
             contentDescription = asset.fileName,
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             onLoading = { showPlaceholder = false },
             onSuccess = { showPlaceholder = false },
             onError = { showPlaceholder = true },

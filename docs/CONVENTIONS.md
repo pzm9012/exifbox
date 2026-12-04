@@ -53,11 +53,12 @@
 - 照片入口：设置页支持 `SYSTEM`（系统照片选择器）/ `DOCUMENTS`（系统文件选择器）/ `APPLICATION`（应用内相册）三种模式；系统选择器与文件选择器均返回只读 URI，只能存为新图。
 - 顶部标题统一用 Miuix `TopAppBar`（`largeTitle` + `MiuixScrollBehavior` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `androidApp/src/main/res/values/themes.xml`），禁止原生 ActionBar 与自绘标题叠加，也不再使用 `SmallTopAppBar`。
 - 顶部动作菜单用 `OverlayIconDropdownMenu` + `MiuixIcons.Symbol.More`；设置/关于等二级页沿用 `TopAppBar` 大标题与返回按钮，新页面路由加进 `EditorRoute`。
-- 底部操作栏与没有 `bottomBar` 的列表必须调用 `navigationBarsPadding()` 适配手势提示线；顶部安全区交给 `TopAppBar` 的默认 insets，不要重复加。
+- 底部操作栏调用 `navigationBarsPadding()` 延伸并避让手势提示线；没有 `bottomBar` 的滚动列表**禁止**在列表容器上加 `navigationBarsPadding()`（会截断视口导致手势提示线底部纯色），而是依赖 `Scaffold` 传入的 `paddingValues.calculateBottomPadding()` 写进 `contentPadding(bottom = ...)` 实现沉浸滚动。顶部安全区交给 `TopAppBar` 的默认 insets，不要重复加。
+- 列表滚动统一配合 `Modifier.overScrollVertical(...)` 与 `overscrollEffect = null`（带 `MiuixScrollBehavior` 时同步回传 `scrollBehavior.state.overscrollOffset = it`），保证短列表与长列表均具备一致的 Miuix 物理回弹。
 - 照片入口由 `PhotoPickerOptions` 控制：高版本 Android 默认系统照片选择器，设置页可切「系统文件选择器」或「应用内相册」；系统选择器返回只读 URI，能力位由 `canModifyOriginal` 决定，不要假设可原地写。
 - 照片选择器默认值/编解码统一走 `PhotoPickerDefaults`（commonMain，可单测），平台只负责持久化；`PhotoPickerOptions` 是 UI 配置，放在 `ui/settings`，不要放回 domain。
 - 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标，保存用 `MiuixIcons.Symbol.Save`。
-- 所有列表页统一按 Miuix 默认分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp` 并调用 `navigationBarsPadding()`，`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp。
+- 所有列表页统一按 Miuix 默认分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp`（基于 `paddingValues` 实现沉浸滚动），`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp。
 - `TopAppBar` 按钮直接复用 `TopAppBarDefaults` 默认的 16dp 边距（不给子按钮额外叠 `padding(start/end)`）；`WindowBottomSheet` 根容器不额外加水平 padding，直接复用默认 24dp 内边距。
 - 设置页需要“当前值 + 二级选择”时用 `OverlayDropdownPreference(showValue = true)`，当前值会自动显示在右侧；普通设置项用 `ArrowPreference`，需要右侧附加信息时用 `endActions`（如关于页的 `v0.1.0`），不要塞进 summary。
 - 弹窗/抽屉统一 `WindowBottomSheet` / `WindowDialog`，**始终组合、用 `show` 控制显隐**（保留退出动画与系统返回拦截），挂在 `NavDisplay` 同级，不要按条件销毁。

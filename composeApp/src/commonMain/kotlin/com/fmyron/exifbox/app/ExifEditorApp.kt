@@ -1,33 +1,42 @@
 package com.fmyron.exifbox.app
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.ui.about.AboutScreen
+import com.fmyron.exifbox.ui.components.LocalEnableTopBarBlur
 import com.fmyron.exifbox.ui.history.HistoryScreen
 import com.fmyron.exifbox.ui.home.HomeScreen
 import com.fmyron.exifbox.ui.picker.GalleryPickerScreen
 import com.fmyron.exifbox.ui.rawtags.RawTagsScreen
+import com.fmyron.exifbox.ui.settings.AppearanceConfig
+import com.fmyron.exifbox.ui.settings.AppearanceOptions
 import com.fmyron.exifbox.ui.settings.PhotoPickerOptions
 import com.fmyron.exifbox.ui.settings.SettingsScreen
 import com.fmyron.exifbox.ui.sheets.DiscardChangesDialog
 import com.fmyron.exifbox.ui.sheets.LocationEditDialog
-import com.fmyron.exifbox.ui.sheets.PrivacyCleanBottomSheet
+import com.fmyron.exifbox.ui.sheets.PrivacyCleanDialog
 import com.fmyron.exifbox.ui.sheets.SaveModeBottomSheet
+import com.fmyron.exifbox.ui.sheets.TextMetadataEditDialog
 import com.fmyron.exifbox.ui.sheets.TimeEditBottomSheet
+import com.fmyron.exifbox.ui.viewer.PhotoViewerScreen
 import com.fmyron.exifbox.ui.workbench.PhotoEditorScreen
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.nav.gesture.PredictiveBackHandler
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
@@ -38,6 +47,9 @@ sealed interface EditorRoute : NavKey {
 
     @Serializable
     data object PhotoEditor : EditorRoute
+
+    @Serializable
+    data object PhotoViewer : EditorRoute
 
     @Serializable
     data object GalleryPicker : EditorRoute
@@ -62,12 +74,16 @@ fun ExifEditorApp(
     gallerySource: PlatformGallerySource? = null,
     sharedImportEvent: SharedImportEvent? = null,
     photoPickerOptions: PhotoPickerOptions? = null,
+    appearanceOptions: AppearanceOptions? = null,
     appVersion: String,
 ) {
-    val themeController = remember {
-        // 默认跟随系统深浅色 + 蓝色主题色；动态取色可切换为 ColorSchemeMode.MonetSystem/MonetLight/MonetDark
+    var appearance by remember(appearanceOptions?.config) {
+        mutableStateOf(appearanceOptions?.config ?: AppearanceConfig())
+    }
+    val colorSchemeMode = appearance.toColorSchemeMode()
+    val themeController = remember(colorSchemeMode) {
         ThemeController(
-            colorSchemeMode = ColorSchemeMode.System,
+            colorSchemeMode = colorSchemeMode,
             keyColor = Color(0xFF3482FF),
         )
     }
@@ -75,6 +91,8 @@ fun ExifEditorApp(
     MiuixTheme(controller = themeController) {
         val scope = rememberCoroutineScope()
         val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
+        var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
+        var viewerInitialPage by remember { mutableStateOf(0) }
         val controller = remember(repository, scope) {
             ExifEditorController(
                 repository = repository,
@@ -112,6 +130,19 @@ fun ExifEditorApp(
             backStack.add(EditorRoute.PhotoEditor)
         }
 
+        fun handleBack() {
+            when {
+                backStack.lastOrNull() == EditorRoute.PhotoEditor -> {
+                    controller.requestExitEditor(onNavigateHome = ::popToRoot)
+                }
+                backStack.lastOrNull() == EditorRoute.GalleryPicker -> {
+                    controller.cancelGallerySelection()
+                    popOne()
+                }
+                else -> popOne()
+            }
+        }
+
         LaunchedEffect(sharedImportEvent?.eventId) {
             val event = sharedImportEvent ?: return@LaunchedEffect
             controller.handleSharedImport(
@@ -123,171 +154,273 @@ fun ExifEditorApp(
 
         val state = controller.state
 
-        NavDisplay(
-            backStack = backStack,
-            onBack = {
-                when {
-                    backStack.lastOrNull() == EditorRoute.PhotoEditor -> {
-                        controller.requestExitEditor(onNavigateHome = ::popToRoot)
-                    }
-                    backStack.lastOrNull() == EditorRoute.GalleryPicker -> {
-                        controller.cancelGallerySelection()
-                        popOne()
-                    }
-                    else -> popOne()
-                }
-            },
-        ) {
-            entry<EditorRoute.Workbench> {
-                HomeScreen(
-                    onPickPhotos = {
-                        controller.openPhotoPicker(
-                            append = false,
-                            photoPicker = photoPicker,
-                            hasGallerySource = gallerySource != null,
-                            onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
-                            onLoaded = ::showPhotoEditor,
-                        )
-                    },
-                    onOpenHistory = { pushUnique(EditorRoute.History) },
-                    onOpenSettings = { pushUnique(EditorRoute.Settings) },
-                )
-            }
-
-            entry<EditorRoute.PhotoEditor> {
-                PhotoEditorScreen(
-                    state = state,
-                    onBack = { controller.requestExitEditor(onNavigateHome = ::popToRoot) },
-                    onUndo = controller::undo,
-                    onRedo = controller::redo,
-                    onAddPhotos = {
-                        controller.openPhotoPicker(
-                            append = true,
-                            photoPicker = photoPicker,
-                            hasGallerySource = gallerySource != null,
-                            onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
-                            onLoaded = ::showPhotoEditor,
-                        )
-                    },
-                    onSave = controller::openSaveSheet,
-                    onOpenTimeSheet = controller::openTimeSheet,
-                    onToggleSyncAllTimes = controller::toggleSyncAllTimes,
-                    onOpenLocationDialog = controller::openLocationDialog,
-                    onClearLocation = controller::clearLocation,
-                    onOpenRawTags = { pushUnique(EditorRoute.RawTags) },
-                    onOpenPrivacySheet = controller::openPrivacySheet,
-                    onOpenSettings = { pushUnique(EditorRoute.Settings) },
-                )
-            }
-
-            entry<EditorRoute.GalleryPicker> {
-                val source = gallerySource
-                if (source != null) {
-                    GalleryPickerScreen(
-                        gallerySource = source,
-                        onConfirmSelection = { assets ->
-                            controller.consumeGallerySelection(
-                                assets = assets,
-                                onPopGallery = ::popOne,
+        CompositionLocalProvider(LocalEnableTopBarBlur provides appearance.enableBlur) {
+            NavDisplay(
+                backStack = backStack,
+                onBack = ::handleBack,
+            ) {
+                entry<EditorRoute.Workbench> {
+                    HomeScreen(
+                        onPickPhotos = {
+                            controller.openPhotoPicker(
+                                append = false,
+                                photoPicker = photoPicker,
+                                hasGallerySource = gallerySource != null,
+                                onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
                                 onLoaded = ::showPhotoEditor,
                             )
                         },
-                        onBack = {
-                            controller.cancelGallerySelection()
-                            popOne()
-                        },
+                        onOpenHistory = { pushUnique(EditorRoute.History) },
+                        onOpenSettings = { pushUnique(EditorRoute.Settings) },
                     )
+                }
+
+                entry<EditorRoute.PhotoEditor> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        PhotoEditorScreen(
+                            state = state,
+                            onBack = { controller.requestExitEditor(onNavigateHome = ::popToRoot) },
+                            onUndo = controller::undo,
+                            onRedo = controller::redo,
+                            onAddPhotos = {
+                                controller.openPhotoPicker(
+                                    append = true,
+                                    photoPicker = photoPicker,
+                                    hasGallerySource = gallerySource != null,
+                                    onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
+                                    onLoaded = ::showPhotoEditor,
+                                )
+                            },
+                            onSave = controller::openSaveSheet,
+                            onOpenTimeSheet = controller::openTimeSheet,
+                            onToggleSyncAllTimes = controller::toggleSyncAllTimes,
+                            onOpenLocationDialog = controller::openLocationDialog,
+                            onClearLocation = controller::clearLocation,
+                            onOpenArtistDialog = controller::openArtistDialog,
+                            onOpenSoftwareDialog = controller::openSoftwareDialog,
+                            onOpenRawTags = { pushUnique(EditorRoute.RawTags) },
+                            onOpenPrivacySheet = controller::openPrivacySheet,
+                            onOpenPhotoViewer = {
+                                viewerAssets = state.selectedBundles.map { it.asset }
+                                viewerInitialPage = 0
+                                pushUnique(EditorRoute.PhotoViewer)
+                            },
+                            onOpenWithOtherApp = {
+                                state.primaryBundle?.asset?.let { asset ->
+                                    photoPicker?.openWithOtherApp(asset)
+                                }
+                            },
+                            onOpenSettings = { pushUnique(EditorRoute.Settings) },
+                        )
+                    }
+                }
+
+                entry<EditorRoute.PhotoViewer> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        PhotoViewerScreen(
+                            assets = viewerAssets.ifEmpty { state.selectedBundles.map { it.asset } },
+                            initialPage = viewerInitialPage,
+                            onBack = ::popOne,
+                        )
+                    }
+                }
+
+                entry<EditorRoute.GalleryPicker> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        val source = gallerySource
+                        if (source != null) {
+                            GalleryPickerScreen(
+                                gallerySource = source,
+                                onPreviewPhoto = { assets, index ->
+                                    viewerAssets = assets
+                                    viewerInitialPage = index
+                                    pushUnique(EditorRoute.PhotoViewer)
+                                },
+                                onConfirmSelection = { assets ->
+                                    controller.consumeGallerySelection(
+                                        assets = assets,
+                                        onPopGallery = ::popOne,
+                                        onLoaded = ::showPhotoEditor,
+                                    )
+                                },
+                                onBack = {
+                                    controller.cancelGallerySelection()
+                                    popOne()
+                                },
+                            )
+                        }
+                    }
+                }
+
+                entry<EditorRoute.RawTags> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        RawTagsScreen(
+                            tags = state.primaryBundle?.rawTags.orEmpty(),
+                            overrides = state.pendingPatch.rawTagOverrides,
+                            removals = state.pendingPatch.rawTagRemovals.toSet(),
+                            onSetOverride = controller::setRawTagOverride,
+                            onMarkRemoval = controller::markRawTagRemoval,
+                            onRevertTag = controller::revertRawTag,
+                            onBack = ::popOne,
+                        )
+                    }
+                }
+
+                entry<EditorRoute.History> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        HistoryScreen(
+                            batches = state.historyBatches,
+                            isProcessing = state.isProcessing,
+                            onRestoreBatch = controller::restoreBatch,
+                            onBack = ::popOne,
+                        )
+                    }
+                }
+
+                entry<EditorRoute.Settings> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        SettingsScreen(
+                            appVersion = appVersion,
+                            onOpenAbout = { pushUnique(EditorRoute.About) },
+                            onBack = ::popOne,
+                            photoPickerMode = photoPickerOptions?.let { controller.pickerMode },
+                            onPhotoPickerModeChange = { mode ->
+                                controller.updatePickerMode(mode, photoPickerOptions?.onModeChange)
+                            },
+                            appearanceConfig = appearance,
+                            onAppearanceChange = { next ->
+                                appearance = next
+                                appearanceOptions?.onConfigChange?.invoke(next)
+                            },
+                        )
+                    }
+                }
+
+                entry<EditorRoute.About> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        AboutScreen(
+                            appVersion = appVersion,
+                            onBack = ::popOne,
+                        )
+                    }
                 }
             }
 
-            entry<EditorRoute.RawTags> {
-                RawTagsScreen(
-                    tags = state.primaryBundle?.rawTags.orEmpty(),
-                    overrides = state.pendingPatch.rawTagOverrides,
-                    removals = state.pendingPatch.rawTagRemovals.toSet(),
-                    onSetOverride = controller::setRawTagOverride,
-                    onMarkRemoval = controller::markRawTagRemoval,
-                    onRevertTag = controller::revertRawTag,
-                    onBack = ::popOne,
-                )
-            }
+            TimeEditBottomSheet(
+                show = state.showTimeSheet,
+                initialDateTime = state.pendingPatch.newDateTimeOriginal
+                    ?: state.primaryBundle?.structured?.dateTimeOriginal
+                    ?: "2026:01:01 12:00:00",
+                initialOffset = state.pendingPatch.newOffsetTime
+                    ?: state.primaryBundle?.structured?.offsetTimeOriginal
+                    ?: "+08:00",
+                isBatchMode = state.isBatchMode,
+                initialPlan = state.batchTimePlan,
+                onDismiss = controller::dismissTimeSheet,
+                onApplySingleTime = controller::applySingleTime,
+                onApplyBatchPlan = controller::applyBatchTimePlan,
+            )
 
-            entry<EditorRoute.History> {
-                HistoryScreen(
-                    batches = state.historyBatches,
-                    isProcessing = state.isProcessing,
-                    onRestoreBatch = controller::restoreBatch,
-                    onBack = ::popOne,
-                )
-            }
+            LocationEditDialog(
+                show = state.showLocationDialog,
+                initialLatitude = state.pendingPatch.newLatitudeWgs84
+                    ?: state.primaryBundle?.structured?.latitudeWgs84,
+                initialLongitude = state.pendingPatch.newLongitudeWgs84
+                    ?: state.primaryBundle?.structured?.longitudeWgs84,
+                onConfirm = controller::applyLocation,
+                onDismiss = controller::dismissLocationDialog,
+            )
 
-            entry<EditorRoute.Settings> {
-                SettingsScreen(
-                    appVersion = appVersion,
-                    onOpenAbout = { pushUnique(EditorRoute.About) },
-                    onBack = ::popOne,
-                    photoPickerMode = photoPickerOptions?.let { controller.pickerMode },
-                    onPhotoPickerModeChange = { mode ->
-                        controller.updatePickerMode(mode, photoPickerOptions?.onModeChange)
-                    },
-                )
-            }
+            TextMetadataEditDialog(
+                show = state.showArtistDialog,
+                title = "修改作者",
+                summary = "对应 EXIF / TIFF 的作者（Artist）字段，留空或点击清除可移除。",
+                label = "作者名称",
+                initialValue = if (state.pendingPatch.clearArtist) {
+                    ""
+                } else {
+                    state.pendingPatch.newArtist ?: state.primaryBundle?.structured?.artist.orEmpty()
+                },
+                onConfirm = controller::applyArtist,
+                onClear = controller::clearArtist,
+                onDismiss = controller::dismissArtistDialog,
+            )
 
-            entry<EditorRoute.About> {
-                AboutScreen(
-                    appVersion = appVersion,
-                    onBack = ::popOne,
-                )
-            }
+            TextMetadataEditDialog(
+                show = state.showSoftwareDialog,
+                title = "修改软件",
+                summary = "对应 EXIF / TIFF 的处理软件（Software）字段，留空或点击清除可移除。",
+                label = "软件名称",
+                initialValue = if (state.pendingPatch.clearSoftware) {
+                    ""
+                } else {
+                    state.pendingPatch.newSoftware ?: state.primaryBundle?.structured?.software.orEmpty()
+                },
+                onConfirm = controller::applySoftware,
+                onClear = controller::clearSoftware,
+                onDismiss = controller::dismissSoftwareDialog,
+            )
+
+            PrivacyCleanDialog(
+                show = state.showPrivacySheet,
+                selectedOptions = state.selectedPrivacyOptions,
+                onToggleOption = controller::togglePrivacyOption,
+                onConfirmClean = controller::confirmPrivacyClean,
+                onDismiss = controller::dismissPrivacySheet,
+            )
+
+            SaveModeBottomSheet(
+                show = state.showSaveSheet,
+                canModifyOriginal = state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit),
+                disabledReason = state.inPlaceDisableReason(repository.supportsInPlaceExifEdit),
+                selectedMode = state.selectedSaveMode,
+                onSelectMode = controller::selectSaveMode,
+                onConfirmSave = controller::confirmSave,
+                onDismiss = controller::dismissSaveSheet,
+            )
+
+            DiscardChangesDialog(
+                show = controller.showDiscardDialog,
+                onCancel = controller::dismissDiscardDialog,
+                onDiscard = { controller.discardEditorAndHome(onNavigateHome = ::popToRoot) },
+            )
         }
-
-        TimeEditBottomSheet(
-            show = state.showTimeSheet,
-            initialDateTime = state.pendingPatch.newDateTimeOriginal
-                ?: state.primaryBundle?.structured?.dateTimeOriginal
-                ?: "2026:01:01 12:00:00",
-            initialOffset = state.pendingPatch.newOffsetTime
-                ?: state.primaryBundle?.structured?.offsetTimeOriginal
-                ?: "+08:00",
-            isBatchMode = state.isBatchMode,
-            initialPlan = state.batchTimePlan,
-            onDismiss = controller::dismissTimeSheet,
-            onApplySingleTime = controller::applySingleTime,
-            onApplyBatchPlan = controller::applyBatchTimePlan,
-        )
-
-        LocationEditDialog(
-            show = state.showLocationDialog,
-            initialLatitude = state.pendingPatch.newLatitudeWgs84
-                ?: state.primaryBundle?.structured?.latitudeWgs84,
-            initialLongitude = state.pendingPatch.newLongitudeWgs84
-                ?: state.primaryBundle?.structured?.longitudeWgs84,
-            onConfirm = controller::applyLocation,
-            onDismiss = controller::dismissLocationDialog,
-        )
-
-        PrivacyCleanBottomSheet(
-            show = state.showPrivacySheet,
-            selectedPreset = state.selectedPrivacyPreset,
-            onSelectPreset = controller::selectPrivacyPreset,
-            onConfirmClean = controller::confirmPrivacyClean,
-            onDismiss = controller::dismissPrivacySheet,
-        )
-
-        SaveModeBottomSheet(
-            show = state.showSaveSheet,
-            canModifyOriginal = state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit),
-            disabledReason = state.inPlaceDisableReason(repository.supportsInPlaceExifEdit),
-            selectedMode = state.selectedSaveMode,
-            onSelectMode = controller::selectSaveMode,
-            onConfirmSave = controller::confirmSave,
-            onDismiss = controller::dismissSaveSheet,
-        )
-
-        DiscardChangesDialog(
-            show = controller.showDiscardDialog,
-            onCancel = controller::dismissDiscardDialog,
-            onDiscard = { controller.discardEditorAndHome(onNavigateHome = ::popToRoot) },
-        )
     }
+}
+
+/** 关闭预测性返回手势时在路由内部拦截系统返回，跳过跟手缩放动画直接退场。 */
+@Composable
+private fun PredictiveBackGuard(
+    enabled: Boolean,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    PredictiveBackHandler(
+        enabled = enabled,
+        onProgress = {},
+        onCommit = onBack,
+        onCancel = {},
+    )
+    content()
 }

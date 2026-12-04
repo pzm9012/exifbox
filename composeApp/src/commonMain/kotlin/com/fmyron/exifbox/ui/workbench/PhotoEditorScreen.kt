@@ -1,6 +1,7 @@
 package com.fmyron.exifbox.ui.workbench
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,7 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
+import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
+import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.topBarContainerColor
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -49,6 +53,7 @@ import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 照片编辑二级页：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存。
@@ -65,15 +70,23 @@ fun PhotoEditorScreen(
     onToggleSyncAllTimes: (Boolean) -> Unit,
     onOpenLocationDialog: () -> Unit,
     onClearLocation: () -> Unit,
+    onOpenArtistDialog: () -> Unit,
+    onOpenSoftwareDialog: () -> Unit,
     onOpenRawTags: () -> Unit,
     onOpenPrivacySheet: () -> Unit,
+    onOpenPhotoViewer: () -> Unit,
+    onOpenWithOtherApp: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val backdrop = rememberTopBarBackdrop()
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = "",
-                expandable = false,
+            BlurredTopBarBox(backdrop = backdrop) {
+                TopAppBar(
+                    title = "",
+                    expandable = false,
+                    color = topBarContainerColor(backdrop),
                 navigationIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
@@ -113,10 +126,13 @@ fun PhotoEditorScreen(
                 actions = {
                     OverlayIconDropdownMenu(
                         entry = DropdownEntry(
-                            items = listOf(
-                                DropdownItem(text = "添加照片", onClick = onAddPhotos),
-                                DropdownItem(text = "设置", onClick = onOpenSettings),
-                            ),
+                            items = buildList {
+                                add(DropdownItem(text = "添加照片", onClick = onAddPhotos))
+                                if (state.primaryBundle != null) {
+                                    add(DropdownItem(text = "用其他应用打开", onClick = onOpenWithOtherApp))
+                                }
+                                add(DropdownItem(text = "设置", onClick = onOpenSettings))
+                            },
                         ),
                         enabled = !state.isProcessing,
                     ) {
@@ -141,13 +157,20 @@ fun PhotoEditorScreen(
                         )
                     }
                 },
-            )
+                )
+            }
         },
     ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .applyTopBarBackdrop(backdrop),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding(),
+                .overScrollVertical(),
+            overscrollEffect = null,
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,
                 bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -156,7 +179,10 @@ fun PhotoEditorScreen(
             // 1. 顶部紧凑信息条（仅选中照片后显示，空态只保留一个选择入口）
             if (state.selectedBundles.isNotEmpty()) {
                 item {
-                    CompactAssetHeaderCard(state = state)
+                    CompactAssetHeaderCard(
+                        state = state,
+                        onThumbnailClick = onOpenPhotoViewer,
+                    )
                 }
             }
 
@@ -210,7 +236,7 @@ fun PhotoEditorScreen(
                     }
                     SwitchPreference(
                         title = "同步全部时间字段与时区",
-                        summary = "同时更新拍摄/创建/修改时间及 OffsetTime",
+                        summary = "同时更新拍摄、数字化、修改时间及所属时区",
                         checked = state.pendingPatch.syncAllTimeFields,
                         onCheckedChange = onToggleSyncAllTimes,
                     )
@@ -263,6 +289,16 @@ fun PhotoEditorScreen(
                         )
                     }
                     ArrowPreference(
+                        title = "作者",
+                        summary = state.displayArtist(),
+                        onClick = onOpenArtistDialog,
+                    )
+                    ArrowPreference(
+                        title = "软件",
+                        summary = state.displaySoftware(),
+                        onClick = onOpenSoftwareDialog,
+                    )
+                    ArrowPreference(
                         title = "查看与编辑原始数据",
                         summary = "EXIF / TIFF / GPS / XMP 分组列表、搜索与单条改写",
                         onClick = onOpenRawTags,
@@ -299,12 +335,14 @@ fun PhotoEditorScreen(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 private fun CompactAssetHeaderCard(
     state: WorkbenchUiState,
+    onThumbnailClick: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -323,13 +361,18 @@ private fun CompactAssetHeaderCard(
                         asset = state.selectedBundles.first().asset,
                         modifier = Modifier
                             .size(48.dp)
-                            .squircleClip(12.dp),
+                            .squircleClip(12.dp)
+                            .clickable(onClick = onThumbnailClick),
                     )
                 }
 
                 else -> {
                     val previewAssets = state.selectedBundles.take(3).map { it.asset }
-                    Box(modifier = Modifier.size(width = 64.dp, height = 48.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 64.dp, height = 48.dp)
+                            .clickable(onClick = onThumbnailClick),
+                    ) {
                         previewAssets.forEachIndexed { index, asset ->
                             PhotoThumbnail(
                                 asset = asset,
@@ -381,7 +424,7 @@ private fun CompactAssetHeaderCard(
                     when {
                         !state.canModifyAllOriginals -> append("含只读/受限格式 · 仅支持存为新图")
                         state.primaryBundle?.asset?.isLiveOrMotionPhoto == true -> append("实况/动态照片 · 改时间定位将无损保留")
-                        else -> append(state.primaryBundle?.asset?.mimeType.orEmpty().uppercase())
+                        else -> append(state.primaryBundle?.asset?.mimeType.orEmpty().substringAfter('/').uppercase())
                     }
                     if (state.hasPrivacyPending) append(" · 待隐私清理")
                 }

@@ -35,12 +35,24 @@ class AndroidMediaStoreGallerySource(
         return hasPrimaryRead || hasLimitedRead
     }
 
+    override suspend fun hasPartialReadPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val hasFullRead = context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasLimitedRead = context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+            PackageManager.PERMISSION_GRANTED
+        return !hasFullRead && hasLimitedRead
+    }
+
     override suspend fun requestReadPermission(): Boolean {
         val permissions = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_IMAGES)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(Manifest.permission.ACCESS_MEDIA_LOCATION)
@@ -57,6 +69,7 @@ class AndroidMediaStoreGallerySource(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
         )
         val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
 
@@ -72,11 +85,13 @@ class AndroidMediaStoreGallerySource(
             val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+            val bucketIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
 
             while (cursor.moveToNext() && results.size < limit) {
                 val id = cursor.getLong(idIdx)
                 val fileName = cursor.getString(nameIdx) ?: "photo_$id.jpg"
                 val mimeType = cursor.getString(mimeIdx) ?: "image/jpeg"
+                val bucketName = if (bucketIdx >= 0) cursor.getString(bucketIdx)?.takeIf { it.isNotBlank() } else null
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 
                 results += PhotoAssetRef(
@@ -85,6 +100,7 @@ class AndroidMediaStoreGallerySource(
                     fileName = fileName,
                     mimeType = mimeType,
                     canModifyOriginal = AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName),
+                    bucketName = bucketName,
                 )
             }
         }

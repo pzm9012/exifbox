@@ -1,0 +1,271 @@
+package com.fmyron.exifbox.ui.viewer
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.fmyron.exifbox.domain.PhotoAssetRef
+import com.fmyron.exifbox.ui.components.BlurredTopBarBox
+import com.fmyron.exifbox.ui.components.PhotoThumbnail
+import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
+import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.topBarContainerColor
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 照片查看二级页：支持双指缩放、双击放大还原，以及多图左右滑动与底部缩略图切换。
+ */
+@Composable
+fun PhotoViewerScreen(
+    assets: List<PhotoAssetRef>,
+    initialPage: Int = 0,
+    onBack: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val backdrop = rememberTopBarBackdrop()
+    val safeInitialPage = initialPage.coerceIn(0, (assets.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(
+        initialPage = safeInitialPage,
+        pageCount = { assets.size.coerceAtLeast(1) },
+    )
+    val thumbListState = rememberLazyListState()
+    var isCurrentZoomed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentZoomed = false
+        if (assets.size > 1) {
+            thumbListState.animateScrollToItem(pagerState.currentPage)
+        }
+    }
+
+    val currentAsset = assets.getOrNull(pagerState.currentPage)
+    val titleText = when {
+        currentAsset == null -> "查看照片"
+        assets.size > 1 -> "${pagerState.currentPage + 1} / ${assets.size}"
+        else -> currentAsset.fileName
+    }
+
+    Scaffold(
+        topBar = {
+            BlurredTopBarBox(backdrop = backdrop) {
+                TopAppBar(
+                    title = titleText,
+                    expandable = false,
+                    color = topBarContainerColor(backdrop),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                contentDescription = "返回",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                )
+            }
+        },
+        bottomBar = {
+            if (assets.size > 1) {
+                LazyRow(
+                    state = thumbListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.92f))
+                        .navigationBarsPadding()
+                        .padding(vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(assets, key = { _, item -> item.id }) { index, asset ->
+                        val isSelected = index == pagerState.currentPage
+                        PhotoThumbnail(
+                            asset = asset,
+                            modifier = Modifier
+                                .size(if (isSelected) 52.dp else 44.dp)
+                                .squircleClip(10.dp)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.squircleBorder(
+                                            width = 2.dp,
+                                            color = MiuixTheme.colorScheme.primary,
+                                            cornerRadius = 10.dp,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable {
+                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                },
+                        )
+                    }
+                }
+            }
+        },
+    ) { _ ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .applyTopBarBackdrop(backdrop),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (assets.isEmpty()) {
+                Text(
+                    text = "暂无可查看的照片",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isCurrentZoomed,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    ZoomablePhotoPage(
+                        asset = assets[page],
+                        isCurrentPage = page == pagerState.currentPage,
+                        onZoomStateChange = { zoomed ->
+                            if (page == pagerState.currentPage) {
+                                isCurrentZoomed = zoomed
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomablePhotoPage(
+    asset: PhotoAssetRef,
+    isCurrentPage: Boolean,
+    onZoomStateChange: (Boolean) -> Unit,
+) {
+    var scale by remember(asset.id) { mutableFloatStateOf(1f) }
+    var offset by remember(asset.id) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage && (scale != 1f || offset != Offset.Zero)) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+
+    LaunchedEffect(scale) {
+        onZoomStateChange(scale > 1.02f)
+    }
+
+    fun clampOffset(raw: Offset, currentScale: Float): Offset {
+        if (currentScale <= 1f || containerSize == IntSize.Zero) return Offset.Zero
+        val maxX = (containerSize.width * (currentScale - 1f)) / 2f
+        val maxY = (containerSize.height * (currentScale - 1f)) / 2f
+        return Offset(
+            x = raw.x.coerceIn(-maxX, maxX),
+            y = raw.y.coerceIn(-maxY, maxY),
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerSize = it }
+            .pointerInput(asset.id) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1.02f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                            offset = Offset.Zero
+                        }
+                    },
+                )
+            }
+            .pointerInput(asset.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+
+                        if (pointerCount >= 2 || scale > 1.02f) {
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            scale = newScale
+                            offset = clampOffset(offset + panChange, newScale)
+                            event.changes.forEach { change ->
+                                if (change.positionChanged()) {
+                                    change.consume()
+                                }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        PhotoThumbnail(
+            asset = asset,
+            contentScale = ContentScale.Fit,
+            highResolution = true,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+        )
+    }
+}

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
 import com.fmyron.exifbox.domain.RawMetadataTag
+import com.fmyron.exifbox.ui.components.BlurredTopBarBox
+import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
+import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.topBarContainerColor
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -42,6 +46,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
@@ -79,13 +84,16 @@ fun RawTagsScreen(
     }
 
     val scrollBehavior = MiuixScrollBehavior()
+    val backdrop = rememberTopBarBackdrop()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = "原始 EXIF 数据",
-                largeTitle = "原始 EXIF 数据",
-                scrollBehavior = scrollBehavior,
+            BlurredTopBarBox(backdrop = backdrop) {
+                TopAppBar(
+                    title = "原始 EXIF 数据",
+                    largeTitle = "原始 EXIF 数据",
+                    color = topBarContainerColor(backdrop),
+                    scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -108,18 +116,25 @@ fun RawTagsScreen(
                         )
                     }
                 },
-            )
+                )
+            }
         },
     ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .applyTopBarBackdrop(backdrop),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
+                .padding(top = paddingValues.calculateTopPadding()),
         ) {
             TextField(
                 value = query,
                 onValueChange = { query = it },
-                label = "搜索 Tag 名称或值（如 DateTime、GPS、ISO）",
+                label = "搜索字段名称或值",
+                useLabelAsPlaceholder = true,
                 leadingIcon = {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
@@ -137,9 +152,13 @@ fun RawTagsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
+                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                overscrollEffect = null,
+                contentPadding = PaddingValues(
+                    top = 4.dp,
+                    bottom = paddingValues.calculateBottomPadding() + 8.dp,
+                ),
             ) {
                 if (groupedTags.isEmpty()) {
                     item(key = "empty") {
@@ -274,6 +293,7 @@ fun RawTagsScreen(
                     }
                 }
             }
+        }
         }
     }
 

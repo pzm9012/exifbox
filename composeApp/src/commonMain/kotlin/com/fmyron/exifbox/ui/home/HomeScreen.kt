@@ -1,8 +1,12 @@
 package com.fmyron.exifbox.ui.home
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
+import com.fmyron.exifbox.ui.components.BlurredTopBarBox
+import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
+import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.topBarContainerColor
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
@@ -23,6 +27,7 @@ import top.yukonga.miuix.kmp.icon.symbol.WorldClock
 import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /** 首页：应用入口，只负责选图与二级入口。 */
 @Composable
@@ -32,13 +37,16 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
+    val backdrop = rememberTopBarBackdrop()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = "ExifBox",
-                largeTitle = "ExifBox",
-                scrollBehavior = scrollBehavior,
+            BlurredTopBarBox(backdrop = backdrop) {
+                TopAppBar(
+                    title = "ExifBox",
+                    largeTitle = "ExifBox",
+                    color = topBarContainerColor(backdrop),
+                    scrollBehavior = scrollBehavior,
                 actions = {
                     IconButton(onClick = onOpenHistory) {
                         Icon(
@@ -61,14 +69,21 @@ fun HomeScreen(
                         )
                     }
                 },
-            )
+                )
+            }
         },
     ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .applyTopBarBackdrop(backdrop),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
+                .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
+            overscrollEffect = null,
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,
                 bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -82,6 +97,7 @@ fun HomeScreen(
                         .padding(bottom = 12.dp),
                 )
             }
+        }
         }
     }
 }

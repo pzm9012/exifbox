@@ -3,7 +3,7 @@ package com.fmyron.exifbox.ui.workbench
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
+import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
@@ -34,9 +34,11 @@ data class WorkbenchUiState(
     val redoStack: List<PendingEditSnapshot> = emptyList(),
     val showTimeSheet: Boolean = false,
     val showLocationDialog: Boolean = false,
+    val showArtistDialog: Boolean = false,
+    val showSoftwareDialog: Boolean = false,
     val showPrivacySheet: Boolean = false,
     val showSaveSheet: Boolean = false,
-    val selectedPrivacyPreset: PrivacyCleanPreset = PrivacyCleanPreset.LOCATION_ONLY,
+    val selectedPrivacyOptions: Set<PrivacyCleanOption> = setOf(PrivacyCleanOption.LOCATION),
     val selectedSaveMode: SaveMode = SaveMode.MODIFY_ORIGINAL,
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,
@@ -50,7 +52,7 @@ data class WorkbenchUiState(
         get() = selectedBundles.isNotEmpty() && selectedBundles.all { it.asset.canModifyOriginal }
 
     val hasPrivacyPending: Boolean
-        get() = pendingPatch.privacyPreset != null
+        get() = pendingPatch.hasPrivacyCleanup()
 
     val hasPendingChanges: Boolean
         get() = pendingPatch.hasWritableChanges() || batchTimePlan != null
@@ -98,12 +100,15 @@ data class WorkbenchUiState(
         )
     }
 
-    fun privacyPresetLabel(): String? = when (pendingPatch.privacyPreset) {
-        PrivacyCleanPreset.LOCATION_ONLY -> "仅清理位置"
-        PrivacyCleanPreset.TIME_ONLY -> "仅清理时间"
-        PrivacyCleanPreset.LOCATION_AND_DEVICE -> "位置 + 设备信息"
-        PrivacyCleanPreset.ALL_METADATA -> "全部元数据"
-        null -> null
+    fun privacyPresetLabel(): String? {
+        val opts = pendingPatch.effectivePrivacyOptions()
+        if (opts.isEmpty()) return null
+        if (PrivacyCleanOption.ALL_METADATA in opts) return "全部元数据"
+        return buildList {
+            if (PrivacyCleanOption.LOCATION in opts) add("位置")
+            if (PrivacyCleanOption.TIME in opts) add("时间")
+            if (PrivacyCleanOption.DEVICE in opts) add("设备与软件")
+        }.joinToString("、")
     }
 
     /**
@@ -115,14 +120,18 @@ data class WorkbenchUiState(
         if (!canModifyAllOriginals) {
             return "当前含只读分享来源或不支持原地写的格式，已禁用"
         }
-        if (pendingPatch.privacyPreset == PrivacyCleanPreset.ALL_METADATA &&
+        if (pendingPatch.clearsAllMetadata() &&
             selectedBundles.any { it.asset.isLiveOrMotionPhoto }
         ) {
             return "动态照片清理全部元数据可能影响尾部视频流，请改用存为新图或分项清理"
         }
         if (!platformSupportsExifInPlace) {
             val onlyTimeEdits = batchTimePlan != null || pendingPatch.isTimeOrLocationOnly()
-            val hasNonTimeEdits = pendingPatch.privacyPreset != null ||
+            val hasNonTimeEdits = pendingPatch.hasPrivacyCleanup() ||
+                pendingPatch.newArtist != null ||
+                pendingPatch.clearArtist ||
+                pendingPatch.newSoftware != null ||
+                pendingPatch.clearSoftware ||
                 pendingPatch.rawTagOverrides.isNotEmpty() ||
                 pendingPatch.rawTagRemovals.isNotEmpty()
             if (!onlyTimeEdits || hasNonTimeEdits) {
@@ -147,15 +156,16 @@ data class WorkbenchUiState(
         pendingPatch.newDateTimeOriginal?.let { date ->
             val offset = pendingPatch.newOffsetTime ?: primaryBundle?.structured?.offsetTimeOriginal
             val suffix = offset?.let { " $it" }.orEmpty()
-            return "$date$suffix (已修改)"
+            return "${formatExifDateTimeReadable(date)}$suffix (已修改)"
         }
         val distinctDates = selectedBundles.mapNotNull { it.structured.dateTimeOriginal }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
             distinctDates.isEmpty() -> "无拍摄时间"
             distinctDates.size == 1 -> {
+                val formatted = formatExifDateTimeReadable(distinctDates.first())
                 val offset = selectedBundles.firstOrNull()?.structured?.offsetTimeOriginal
-                if (!offset.isNullOrBlank()) "${distinctDates.first()} $offset" else distinctDates.first()
+                if (!offset.isNullOrBlank()) "$formatted $offset" else formatted
             }
             else -> "多个值"
         }
@@ -164,22 +174,22 @@ data class WorkbenchUiState(
     fun displayTimeDetails(): String? {
         val s = primaryBundle?.structured ?: return null
         if (isBatchMode) {
-            return "批量模式：默认同步更新 DateTimeOriginal / CreateDate / ModifyDate 及 OffsetTime"
+            return "批量模式：默认同步更新拍摄时间、数字化时间、修改时间及所属时区"
         }
         val parts = buildList {
-            s.createDate?.let { add("CreateDate $it") }
-            s.modifyDate?.let { add("ModifyDate $it") }
+            s.createDate?.let { add("数字化时间：${formatExifDateTimeReadable(it)}") }
+            s.modifyDate?.let { add("修改时间：${formatExifDateTimeReadable(it)}") }
             s.assetCreationEpochMs?.let { epoch ->
                 val mins = ExifDateTimeUtils.parseOffsetMinutes(
                     pendingPatch.newOffsetTime ?: s.offsetTimeOriginal,
                 ) ?: 8 * 60
-                add("相册显示 ${ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, mins)}")
+                add("相册显示时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, mins))}")
             }
             s.fileModifiedEpochMs?.let { epoch ->
                 val mins = ExifDateTimeUtils.parseOffsetMinutes(
                     pendingPatch.newOffsetTime ?: s.offsetTimeOriginal,
                 ) ?: 8 * 60
-                add("文件修改 ${ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, mins)}")
+                add("文件修改时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, mins))}")
             }
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -213,8 +223,8 @@ data class WorkbenchUiState(
                 val device = listOfNotNull(s.make, s.model).distinct().joinToString(" ")
                 listOfNotNull(
                     device.takeIf { it.isNotBlank() },
-                    s.fNumber?.let { "f/$it" },
-                    s.exposureTime?.let { "${it}s" },
+                    s.fNumber?.let { "f/${formatAperture(it)}" },
+                    s.exposureTime?.let { formatExposureTime(it) },
                     s.iso?.let { "ISO $it" },
                 ).joinToString(" · ")
             }
@@ -245,6 +255,55 @@ data class WorkbenchUiState(
         return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
+    fun displayArtist(): String {
+        if (pendingPatch.clearArtist) return "已标记清除"
+        pendingPatch.newArtist?.let { return "$it (已修改)" }
+        val distinct = selectedBundles.mapNotNull { it.structured.artist?.takeIf(String::isNotBlank) }.distinct()
+        return when {
+            selectedBundles.isEmpty() -> "--"
+            distinct.isEmpty() -> "未设置"
+            distinct.size == 1 && selectedBundles.all { it.structured.artist == distinct.first() } -> distinct.first()
+            else -> "多个值"
+        }
+    }
+
+    fun displaySoftware(): String {
+        if (pendingPatch.clearSoftware) return "已标记清除"
+        pendingPatch.newSoftware?.let { return "$it (已修改)" }
+        val distinct = selectedBundles.mapNotNull { it.structured.software?.takeIf(String::isNotBlank) }.distinct()
+        return when {
+            selectedBundles.isEmpty() -> "--"
+            distinct.isEmpty() -> "未设置"
+            distinct.size == 1 && selectedBundles.all { it.structured.software == distinct.first() } -> distinct.first()
+            else -> "多个值"
+        }
+    }
+
+    private fun formatExifDateTimeReadable(raw: String): String {
+        val parts = raw.trim().split(' ', limit = 2)
+        if (parts.isEmpty()) return raw
+        val datePart = parts[0].replace(':', '-')
+        return if (parts.size == 2) "$datePart ${parts[1]}" else datePart
+    }
+
+    private fun formatAperture(raw: String): String {
+        val v = raw.toDoubleOrNull() ?: return raw
+        val rounded = (v * 10.0).roundToInt() / 10.0
+        return if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+    }
+
+    private fun formatExposureTime(raw: String): String {
+        val v = raw.toDoubleOrNull() ?: return "${raw}s"
+        if (v <= 0.0) return "${raw}s"
+        return if (v < 1.0) {
+            val denom = (1.0 / v).roundToInt().coerceAtLeast(1)
+            "1/${denom}s"
+        } else {
+            val rounded = (v * 10.0).roundToInt() / 10.0
+            if (rounded % 1.0 == 0.0) "${rounded.toInt()}s" else "${rounded}s"
+        }
+    }
+
     private fun formatCoord(value: Double): String {
         val scaled = (value * 1_000_000.0).roundToInt() / 1_000_000.0
         return scaled.toString()
@@ -264,4 +323,7 @@ interface PlatformPhotoPicker {
 
     /** 系统文件选择器入口；不支持的平台默认回落到照片选择器。 */
     suspend fun pickDocuments(): List<PhotoAssetRef> = pickPhotos()
+
+    /** 调起系统「用其他应用打开」弹窗查看当前照片。 */
+    fun openWithOtherApp(asset: PhotoAssetRef) = Unit
 }

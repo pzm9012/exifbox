@@ -16,6 +16,15 @@ enum class PrivacyCleanPreset {
     ALL_METADATA,
 }
 
+/** 隐私清理多选项。 */
+@Serializable
+enum class PrivacyCleanOption {
+    LOCATION,
+    TIME,
+    DEVICE,
+    ALL_METADATA,
+}
+
 @Serializable
 data class PhotoAssetRef(
     val id: String,
@@ -25,6 +34,7 @@ data class PhotoAssetRef(
     val canModifyOriginal: Boolean,
     val isLiveOrMotionPhoto: Boolean = false,
     val isCloudAsset: Boolean = false,
+    val bucketName: String? = null,
 )
 
 @Serializable
@@ -49,6 +59,8 @@ data class StructuredMetadata(
     val height: Int? = null,
     val fileSizeBytes: Long? = null,
     val orientation: Int? = null,
+    val artist: String? = null,
+    val software: String? = null,
 )
 
 @Serializable
@@ -75,16 +87,56 @@ data class MetadataPatch(
     val clearLocation: Boolean = false,
     val newLatitudeWgs84: Double? = null,
     val newLongitudeWgs84: Double? = null,
+    val newArtist: String? = null,
+    val clearArtist: Boolean = false,
+    val newSoftware: String? = null,
+    val clearSoftware: Boolean = false,
     val privacyPreset: PrivacyCleanPreset? = null,
+    val privacyOptions: Set<PrivacyCleanOption> = emptySet(),
     val rawTagOverrides: Map<String, String> = emptyMap(),
     val rawTagRemovals: List<String> = emptyList(),
 ) {
+    /** 兼容单选预设与多选集合的统一清理项。 */
+    fun effectivePrivacyOptions(): Set<PrivacyCleanOption> {
+        if (privacyOptions.isNotEmpty()) return privacyOptions
+        return when (privacyPreset) {
+            PrivacyCleanPreset.LOCATION_ONLY -> setOf(PrivacyCleanOption.LOCATION)
+            PrivacyCleanPreset.TIME_ONLY -> setOf(PrivacyCleanOption.TIME)
+            PrivacyCleanPreset.LOCATION_AND_DEVICE -> setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.DEVICE)
+            PrivacyCleanPreset.ALL_METADATA -> setOf(PrivacyCleanOption.ALL_METADATA)
+            null -> emptySet()
+        }
+    }
+
+    fun hasPrivacyCleanup(): Boolean = effectivePrivacyOptions().isNotEmpty()
+
+    fun clearsAllMetadata(): Boolean = PrivacyCleanOption.ALL_METADATA in effectivePrivacyOptions()
+
+    fun clearsLocationMetadata(): Boolean {
+        val opts = effectivePrivacyOptions()
+        return PrivacyCleanOption.ALL_METADATA in opts || PrivacyCleanOption.LOCATION in opts
+    }
+
+    fun clearsTimeMetadata(): Boolean {
+        val opts = effectivePrivacyOptions()
+        return PrivacyCleanOption.ALL_METADATA in opts || PrivacyCleanOption.TIME in opts
+    }
+
+    fun clearsDeviceMetadata(): Boolean {
+        val opts = effectivePrivacyOptions()
+        return PrivacyCleanOption.ALL_METADATA in opts || PrivacyCleanOption.DEVICE in opts
+    }
+
     /**
      * 判断本次补丁是否仅涉及拍摄时间与定位修改。
      * iOS 端可借此走 PHAssetChangeRequest 零重编码快速路径，完整保留 Live Photo 与 iCloud 状态。
      */
     fun isTimeOrLocationOnly(): Boolean {
-        return privacyPreset == null &&
+        return !hasPrivacyCleanup() &&
+            newArtist == null &&
+            !clearArtist &&
+            newSoftware == null &&
+            !clearSoftware &&
             rawTagOverrides.isEmpty() &&
             rawTagRemovals.isEmpty() &&
             (newDateTimeOriginal != null || clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null))
@@ -99,7 +151,11 @@ data class MetadataPatch(
             newOffsetTime != null ||
             clearLocation ||
             (newLatitudeWgs84 != null && newLongitudeWgs84 != null) ||
-            privacyPreset != null ||
+            newArtist != null ||
+            clearArtist ||
+            newSoftware != null ||
+            clearSoftware ||
+            hasPrivacyCleanup() ||
             rawTagOverrides.isNotEmpty() ||
             rawTagRemovals.isNotEmpty()
     }
@@ -121,6 +177,9 @@ data class SharedImportEvent(
 
 interface PlatformGallerySource {
     suspend fun hasReadPermission(): Boolean
+
+    /** Android 14+ 仅授予了部分照片/视频访问权限时返回 true。 */
+    suspend fun hasPartialReadPermission(): Boolean = false
 
     suspend fun requestReadPermission(): Boolean
 

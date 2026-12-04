@@ -8,7 +8,7 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.PlatformExifRepository
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
+import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
@@ -247,6 +247,22 @@ class ExifEditorController(
         state = state.copy(showLocationDialog = false)
     }
 
+    fun openArtistDialog() {
+        state = state.copy(showArtistDialog = true)
+    }
+
+    fun dismissArtistDialog() {
+        state = state.copy(showArtistDialog = false)
+    }
+
+    fun openSoftwareDialog() {
+        state = state.copy(showSoftwareDialog = true)
+    }
+
+    fun dismissSoftwareDialog() {
+        state = state.copy(showSoftwareDialog = false)
+    }
+
     fun openPrivacySheet() {
         state = state.copy(showPrivacySheet = true)
     }
@@ -329,6 +345,50 @@ class ExifEditorController(
         )
     }
 
+    fun applyArtist(artist: String) {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    clearArtist = false,
+                    newArtist = artist,
+                ),
+            ),
+        )
+    }
+
+    fun clearArtist() {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    clearArtist = true,
+                    newArtist = null,
+                ),
+            ),
+        )
+    }
+
+    fun applySoftware(software: String) {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    clearSoftware = false,
+                    newSoftware = software,
+                ),
+            ),
+        )
+    }
+
+    fun clearSoftware() {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    clearSoftware = true,
+                    newSoftware = null,
+                ),
+            ),
+        )
+    }
+
     fun setRawTagOverride(key: String, newValue: String) {
         val updatedOverrides = state.pendingPatch.rawTagOverrides + (key to newValue)
         val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
@@ -368,14 +428,35 @@ class ExifEditorController(
         )
     }
 
-    fun selectPrivacyPreset(preset: PrivacyCleanPreset) {
-        state = state.copy(selectedPrivacyPreset = preset)
+    fun togglePrivacyOption(option: PrivacyCleanOption, checked: Boolean) {
+        val current = state.selectedPrivacyOptions
+        val updated = when {
+            option == PrivacyCleanOption.ALL_METADATA && checked -> setOf(
+                PrivacyCleanOption.LOCATION,
+                PrivacyCleanOption.TIME,
+                PrivacyCleanOption.DEVICE,
+                PrivacyCleanOption.ALL_METADATA,
+            )
+            option == PrivacyCleanOption.ALL_METADATA && !checked -> emptySet()
+            checked -> current + option
+            else -> current - option - PrivacyCleanOption.ALL_METADATA
+        }
+        state = state.copy(selectedPrivacyOptions = updated)
     }
 
-    fun confirmPrivacyClean(preset: PrivacyCleanPreset) {
+    fun confirmPrivacyClean(options: Set<PrivacyCleanOption>) {
+        if (options.isEmpty()) return
+        val normalized = if (PrivacyCleanOption.ALL_METADATA in options) {
+            setOf(PrivacyCleanOption.ALL_METADATA)
+        } else {
+            options
+        }
         state = state.applyEdit(
             state.copy(
-                pendingPatch = state.pendingPatch.copy(privacyPreset = preset),
+                pendingPatch = state.pendingPatch.copy(
+                    privacyPreset = null,
+                    privacyOptions = normalized,
+                ),
                 showSaveSheet = true,
             ),
         )

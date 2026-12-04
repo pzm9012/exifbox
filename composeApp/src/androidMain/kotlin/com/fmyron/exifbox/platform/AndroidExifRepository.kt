@@ -15,7 +15,6 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
 import com.fmyron.exifbox.domain.RawMetadataTag
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
@@ -110,6 +109,8 @@ class AndroidExifRepository(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_UNDEFINED,
             ).takeIf { it != ExifInterface.ORIENTATION_UNDEFINED },
+            artist = exif.getAttribute(ExifInterface.TAG_ARTIST)?.takeIf { it.isNotBlank() },
+            software = exif.getAttribute(ExifInterface.TAG_SOFTWARE)?.takeIf { it.isNotBlank() },
         )
 
         val inPlaceWritable = isInPlaceWritableFormat(asset.mimeType, asset.fileName)
@@ -249,7 +250,7 @@ class AndroidExifRepository(
                 errorMessage = "当前来源为只读 URI，仅支持存为新图",
             )
         }
-        if (asset.isLiveOrMotionPhoto && patch.privacyPreset == PrivacyCleanPreset.ALL_METADATA) {
+        if (asset.isLiveOrMotionPhoto && patch.clearsAllMetadata()) {
             return SaveResult(
                 assetId = asset.id,
                 success = false,
@@ -312,10 +313,7 @@ class AndroidExifRepository(
 
             // 3. 通过 MediaStore IS_PENDING 原子写入新图
             val sourceInfo = queryMediaStoreInfo(sourceUri)
-            val isTimeCleared = patch.privacyPreset in setOf(
-                PrivacyCleanPreset.TIME_ONLY,
-                PrivacyCleanPreset.ALL_METADATA,
-            ) && patch.newDateTimeOriginal == null
+            val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
             val epochMs = when {
                 patch.newDateTimeOriginal != null ->
                     parseExifDateToEpochMs(patch.newDateTimeOriginal, patch.newOffsetTime)
@@ -374,18 +372,12 @@ class AndroidExifRepository(
         val savedOrientation = exif.getAttribute(ExifInterface.TAG_ORIENTATION)
         val savedColorSpace = exif.getAttribute(ExifInterface.TAG_COLOR_SPACE)
 
-        patch.privacyPreset?.let { preset ->
-            when (preset) {
-                PrivacyCleanPreset.LOCATION_ONLY -> clearGpsTags(exif)
-                PrivacyCleanPreset.TIME_ONLY -> clearTimeTags(exif)
-                PrivacyCleanPreset.LOCATION_AND_DEVICE -> {
-                    clearGpsTags(exif)
-                    clearDeviceTags(exif)
-                }
-                PrivacyCleanPreset.ALL_METADATA -> {
-                    ALL_CLEANABLE_TAGS.forEach { tag -> exif.setAttribute(tag, null) }
-                }
-            }
+        if (patch.clearsAllMetadata()) {
+            ALL_CLEANABLE_TAGS.forEach { tag -> exif.setAttribute(tag, null) }
+        } else {
+            if (patch.clearsLocationMetadata()) clearGpsTags(exif)
+            if (patch.clearsTimeMetadata()) clearTimeTags(exif)
+            if (patch.clearsDeviceMetadata()) clearDeviceTags(exif)
         }
 
         patch.newDateTimeOriginal?.let { exifDate ->
@@ -408,6 +400,18 @@ class AndroidExifRepository(
             clearGpsTags(exif)
         } else if (patch.newLatitudeWgs84 != null && patch.newLongitudeWgs84 != null) {
             exif.setLatLong(patch.newLatitudeWgs84, patch.newLongitudeWgs84)
+        }
+
+        if (patch.clearArtist) {
+            exif.setAttribute(ExifInterface.TAG_ARTIST, null)
+        } else if (patch.newArtist != null) {
+            exif.setAttribute(ExifInterface.TAG_ARTIST, patch.newArtist)
+        }
+
+        if (patch.clearSoftware) {
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, null)
+        } else if (patch.newSoftware != null) {
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, patch.newSoftware)
         }
 
         patch.rawTagRemovals.forEach { tag ->
