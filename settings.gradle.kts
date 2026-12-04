@@ -1,4 +1,4 @@
-rootProject.name = "photo-exif-editor"
+rootProject.name = "exifbox"
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 pluginManagement {

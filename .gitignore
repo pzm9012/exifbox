@@ -13,3 +13,4 @@ captures/
 *.apk
 *.aab
 *.ipa
+gradle/gradle-daemon-jvm.properties

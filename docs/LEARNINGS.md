@@ -13,7 +13,7 @@
 **A2. AGP 9 的 KMP 工程必须拆「入口」与「共享库」**
 现象：共享模块用 `com.android.application` 会与 KMP 冲突；反过来入口也拿不到 APK。
 原因：AGP 9 推荐 `com.android.kotlin.multiplatform.library` 承载 KMP，应用入口单独建 `com.android.application` 模块。
-做法：`composeApp` 用 KMP 库插件（namespace `com.app.exif.shared`、`withHostTest {}`），`androidApp` 用应用插件并依赖 `projects.composeApp`。host 单测任务因此是 `:composeApp:testAndroidHostTest`。
+做法：`composeApp` 用 KMP 库插件（namespace `com.fmyron.exifbox.shared`、`withHostTest {}`），`androidApp` 用应用插件并依赖 `projects.composeApp`。host 单测任务因此是 `:composeApp:testAndroidHostTest`。
 
 **A3. Linux / Windows 上不能编 Apple target**
 现象：非 macOS 机器直接构建会因缺 Xcode 工具链失败。
@@ -44,6 +44,24 @@
 现象：Windows 上 Sync 报 `FileNotFoundException`，指向 `.kotlin/metadata/kotlinTransformedCInteropMetadataLibraries/.composeApp-appleMain.cinteropLibraries.json`。
 原因：Apple target 在非 macOS 上被 `kotlin.native.ignoreDisabledTargets=true` 跳过，IDE 解析时仍会读取该索引；而生成索引的 transform 任务不一定在 Sync 前执行。
 做法：在 `composeApp/build.gradle.kts` 的非 macOS 分支里于 `afterEvaluate` 补空占位（`[]`）。注意此时 `kotlin.sourceSets` 仍是空的（source set 要到任务创建阶段才填充），所以不能遍历 `sourceSets`，要按 `appleMain/appleTest/iosMain/iosTest/nativeMain/nativeTest` 显式列出；macOS 上不写占位，保留 transform 生成的真实内容。
+
+**A9. edge-to-edge 后手势提示线会压住底部内容**
+现象：`enableEdgeToEdge()` + 透明导航栏后，底部按钮或列表最后一项被手势提示线遮挡。
+原因：Compose 不会自动避让系统栏；`Scaffold` 的 `paddingValues` 只包含 topBar/bottomBar，不包含系统栏 insets。
+做法：底部操作栏加 `Modifier.navigationBarsPadding()`；没有 bottomBar 的列表也要加（或把 `WindowInsets.navigationBars` 并入 contentPadding）。顶部交给 Miuix `TopAppBar` 的默认 insets，避免双重留白。
+
+**A10. Android 系统照片选择器返回只读 URI**
+现象：从系统照片选择器进入后「修改原图」被禁用，保存只能另存新图。
+原因：URI 形如 `content://media/picker/...`，应用没有写权限；`isWritableMediaStoreUri` 判定为只读。
+做法：保持 `canModifyOriginal=false`，在保存方式里自动落到「存为新图」；需要原地修改时提示用户切到「应用内相册」（设置 → 照片选择器）。另外系统选择器可能剥离 GPS，需要位置编辑时应引导使用应用内相册。
+
+**A11. 改 Bundle ID 时必须同步 URL Scheme**
+现象：App 改包名后新旧版本可共存，但分享扩展通过旧 Scheme 拉起主 App 时可能命中旧版本，导致导入无反应。
+做法：Bundle ID / App Group / URL Scheme 一起改（如 `exifbox://import`），并同步 Share Extension、Kotlin 桥接与文档；改完在装有旧版本的设备上验证。
+
+**A12. Photo Picker 的 DISPLAY_NAME 可能是数字 ID**
+现象：Android 13+ 系统照片选择器返回的 URI 用 `OpenableColumns.DISPLAY_NAME` 查询，有时拿到的是数字 ID，界面只剩「10000」这类名称。
+做法：优先把 picker URI 转成 `MediaStore.getMediaUri` 的底层 URI，再依次查 `PickerMediaColumns.DISPLAY_NAME`、`PickerMediaColumns.DATA`、`OpenableColumns.DISPLAY_NAME`；按 basename 拒绝纯数字短名称，最后兜底 `照片.<ext>`。不要用 URI 的 `lastPathSegment` 当文件名。SAF 文件选择器仍用 `OpenableColumns`。
 
 ## B. 写回与元数据保真
 

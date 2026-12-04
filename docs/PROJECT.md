@@ -22,12 +22,14 @@
 
 ## 2. 功能规格
 
-### 2.1 两种打开方式
+### 2.1 四种打开方式
 
 | 入口 | Android | iOS | 写回能力 |
 | --- | --- | --- | --- |
-| 应用内照片选择器 | 自建 Miuix 三列相册网格，直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | 系统 `PHPickerViewController`，取 `assetIdentifier` | 持有真实引用；能力取决于格式（见 4.1） |
-| 系统照片分享菜单 | `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`image/*`），`MainActivity` 接收 URI 列表 | 轻量 Swift `Share Extension` 拷入 App Group，`exifedit://import` 拉起主 App | 来源无相册关联时 `canModifyOriginal=false`，**只允许存为新图** |
+| 系统照片选择器 | Android Photo Picker（13+ 默认，设置可切换） | 系统 `PHPickerViewController`，取 `assetIdentifier` | 只读 URI，**只允许存为新图** |
+| 系统文件选择器 | SAF `OpenMultipleDocuments`（设置可选） | 不支持 | 只读 URI，**只允许存为新图** |
+| 应用内相册 | 自建 Miuix 三列相册网格，直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | —（iOS 仅 PHPicker） | 持有真实引用；能力取决于格式（见 4.1） |
+| 系统照片分享菜单 | `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`image/*`），`MainActivity` 接收 URI 列表 | 轻量 Swift `Share Extension` 拷入 App Group，`exifbox://import` 拉起主 App | 来源无相册关联时 `canModifyOriginal=false`，**只允许存为新图** |
 
 iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/Skiko 渲染**，只做文件中转（见 `iosApp/project.yml` 注释与 `ShareViewController.swift`）。
 
@@ -76,8 +78,8 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 
 ```text
 ┌──────────────────────── commonMain（KMP + Compose）────────────────────────┐
-│  UI: Workbench / GalleryPicker / RawTags / History / Sheets                │
-│       ↕ 单向状态（WorkbenchUiState + pendingPatch）                        │
+│  UI: Home / PhotoEditor / GalleryPicker / RawTags / History / Settings / About│
+│       ↕ 单向状态（WorkbenchUiState + pendingPatch + undo/redo 栈）           │
 │  domain: 模型、PlatformExifRepository / PlatformGallerySource 契约、        │
 │          usecase（CoordTransform / ExifDateTimeUtils / FilenameTimeParser）│
 └───────────────────────────────────┬────────────────────────────────────────┘
@@ -103,27 +105,27 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 ### 3.2 模块与源码地图
 
 ```text
-photo-exif-editor/
+exifbox/
 ├── androidApp/                       # com.android.application（AGP 9.5）
 │   ├── build.gradle.kts
 │   └── src/main/
 │       ├── AndroidManifest.xml       # READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE(≤32) /
 │       │                             # ACCESS_MEDIA_LOCATION + MAIN/SEND/SEND_MULTIPLE
-│       └── kotlin/com/app/exif/MainActivity.kt
+│       └── kotlin/com/fmyron/exifbox/MainActivity.kt
 ├── composeApp/                       # com.android.kotlin.multiplatform.library（withHostTest）
 │   ├── build.gradle.kts
 │   └── src/
-│       ├── commonMain/kotlin/com/app/exif/
+│       ├── commonMain/kotlin/com/fmyron/exifbox/
 │       │   ├── app/ExifEditorApp.kt            # 主题、路由、保存/撤销编排
 │       │   ├── domain/PlatformExifRepository.kt# 模型 + 平台接口
 │       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser
-│       │   └── ui/                             # components / picker / workbench / sheets / rawtags / history
-│       ├── commonTest/kotlin/com/app/exif/     # 4 个测试类 / 11 用例
-│       ├── androidMain/kotlin/com/app/exif/    # platform / picker / ui/components
-│       └── iosMain/kotlin/com/app/exif/        # MainViewController / platform / picker / share
+│       │   └── ui/                             # components / home / picker / workbench / sheets / rawtags / history / settings / about
+│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 7 个测试类 / 43 用例
+│       ├── androidMain/kotlin/com/fmyron/exifbox/    # platform / picker / ui/components
+│       └── iosMain/kotlin/com/fmyron/exifbox/        # MainViewController / platform / picker / share
 ├── iosApp/
 │   ├── project.yml                   # XcodeGen 唯一事实源
-│   ├── iosApp/                       # SwiftUI 宿主（App Group + exifedit://）
+│   ├── iosApp/                       # SwiftUI 宿主（App Group + exifbox://）
 │   └── ShareExtension/               # 纯 Swift 扩展（不链接 ComposeApp）
 ├── gradle/libs.versions.toml         # 版本唯一来源
 └── docs/                             # 本套文档
@@ -131,7 +133,7 @@ photo-exif-editor/
 
 ### 3.3 核心模型与接口
 
-字段定义以 [`PlatformExifRepository.kt`](../composeApp/src/commonMain/kotlin/com/app/exif/domain/PlatformExifRepository.kt) 为准，这里只记语义：
+字段定义以 [`PlatformExifRepository.kt`](../composeApp/src/commonMain/kotlin/com/fmyron/exifbox/domain/PlatformExifRepository.kt) 为准，这里只记语义：
 
 | 类型 | 作用 |
 | --- | --- |
@@ -247,4 +249,4 @@ EXIF 规定 `GPSLatitude` / `GPSLongitude` 以 **WGS-84** 存储。若地图使�
 2. `ALL_METADATA` 后：竖拍仍竖直，Display P3 / HDR 不发灰。
 3. 修改原图后撤销：原时间、定位、相册排序完整恢复。
 4. 100+ 张批量处理中途切后台：保活正常、失败明细可汇总。
-5. 从系统相册、微信等第三方 App 分享拉起：直接进入工作台，只读来源正确降级。
+5. 从系统相册、微信等第三方 App 分享拉起：直接进入照片编辑二级页，只读来源正确降级。

@@ -1,6 +1,6 @@
-name: PhotoExifEditor
+name: ExifBox
 options:
-  bundleIdPrefix: com.app.exif
+  bundleIdPrefix: com.fmyron
   deploymentTarget:
     iOS: "16.0"
 settings:
@@ -15,14 +15,14 @@ targets:
     sources:
       - path: iosApp
     entitlements:
-      path: iosApp/PhotoExifEditor.entitlements
+      path: iosApp/ExifBox.entitlements
     info:
       path: iosApp/Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.app.exif.editor
+        PRODUCT_BUNDLE_IDENTIFIER: com.fmyron.exifbox
         INFOPLIST_FILE: iosApp/Info.plist
-        CODE_SIGN_ENTITLEMENTS: iosApp/PhotoExifEditor.entitlements
+        CODE_SIGN_ENTITLEMENTS: iosApp/ExifBox.entitlements
         FRAMEWORK_SEARCH_PATHS:
           - "$(inherited)"
           - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
@@ -50,7 +50,7 @@ targets:
       path: ShareExtension/Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.app.exif.editor.ShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.fmyron.exifbox.ShareExtension
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES

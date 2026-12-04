@@ -9,7 +9,10 @@ dependencies {
 }
 
 android {
-    namespace = "com.app.exif"
+    namespace = "com.fmyron.exifbox"
+    buildFeatures {
+        buildConfig = true
+    }
     buildToolsVersion = "37.0.0"
     compileSdk {
         version = release(37) {
@@ -18,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.app.exif.editor"
+        applicationId = "com.fmyron.exifbox"
         minSdk = 26
         targetSdk = 37
         versionCode = 1

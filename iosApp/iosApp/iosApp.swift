@@ -2,7 +2,7 @@ import SwiftUI
 import ComposeApp
 
 @main
-struct PhotoExifEditorApp: App {
+struct ExifBoxApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

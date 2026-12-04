@@ -47,7 +47,7 @@
   - `PHPickerViewController` 选图与 `PHImageManager` 缩略图。
   - 双写回路径：仅时间/定位走 `PHAssetChangeRequest`；其他改动走 `CGImageDestinationCopyImageSource` + `PHAssetCreationRequest`；全清时显式保留 `tiff:Orientation`。
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
-  - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifedit://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
+  - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间与时区、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
 - **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(5) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(6) / `BatchTimePlannerTest`(12)，共 28 例。
 
@@ -107,3 +107,12 @@
   - 验证状态：已在本地验证 `:composeApp:testAndroidHostTest` 34/34、`:androidApp:assembleDebug` 成功（JDK 21）；API 26-28 写授权与撤销恢复范围仍需真机回归。
 - 2026-12-04：统一标题栏——Manifest 改用 NoActionBar 主题（含夜间），工作台/选图/原始数据/历史四页改用 Miuix `TopAppBar` 大标题 + `MiuixScrollBehavior`，展开时左上大标题、滚动收起为居中标题；Debug APK 构建通过。
 - 2026-12-04：修复非 macOS 主机 Android Studio Sync 的 cinterop 元数据索引缺失（`FileNotFoundException`）：配置阶段为 apple/ios/native source set 补 `[]` 占位文件，macOS 不写入、仍用 transform 生成的真实内容；单测 28/28、APK 构建通过。
+- 2026-12-04：主界面精简与设置入口——空态只保留一张选图卡片；右上角移除选图按钮，改为「更多」菜单（设置 → 关于）；默认主题改为跟随系统深浅色 + 蓝色（动态取色保留为候选）；新增 `AppInfo`、设置页/关于页路由。单测 34/34、APK 构建通过。
+- 2026-12-04：适配 edge-to-edge 手势提示线（底部操作栏与各页列表补 `navigationBarsPadding`）；Android 13+ 默认系统照片选择器，设置页新增「照片选择器：系统/应用」并持久化（SharedPreferences），低版本默认应用内相册。单测 34/34、APK 构建通过。
+- 2026-12-04：UI 细节调整——列表小标题内边距与卡片文字左对齐（`insideMargin` start 16dp）；设置页照片选择器改为二级下拉菜单；底部操作栏去掉实底背景、按钮改透明镂空。单测 34/34、APK 构建通过。
+- 2026-12-04：品牌与包名迁移——应用显示名改为 ExifBox（Android label、iOS CFBundleDisplayName、分享扩展、关于页），Android applicationId / iOS Bundle / App Group 统一为 `com.fmyron.exifbox`，Kotlin 源码包同步迁移为 `com.fmyron.exifbox`。单测 34/34、APK 构建通过。
+- 2026-12-04：质量审查修复——iOS URL Scheme 改为 `exifbox://import`，避免新旧版本抢同一 Scheme；系统选择器启动失败回落到系统文件选择器；选择器默认值与编解码抽到 `PhotoPickerDefaults` 并补 5 个单测；`PhotoPickerOptions` 移到 ui/settings 并删除未用能力位；Android label 改用 `@string/app_name`；Android 主题、iOS 工程/entitlements/Swift 入口统一为 ExifBox；SmallTitle 收敛为 `SectionTitle`；版本号改由平台构建配置注入（Android `BuildConfig.VERSION_NAME` / iOS `NSBundle`），删除 `AppInfo.VERSION` 重复源。单测 39/39、APK 构建通过。
+- 2026-12-04：导航与编辑流程重构——首页标题改为 ExifBox，选图后进入照片编辑二级页；编辑页左上返回、右侧撤销/恢复，菜单含「添加照片 / 设置」，保存按钮在右上角；返回时若有未保存修改弹出「取消 / 放弃」灰色按钮确认框；`WorkbenchUiState` 增加撤销/重做栈（编辑操作统一走 `applyEdit`）；设置新增「系统文件选择器」模式（`PhotoPickerMode.DOCUMENTS`）；编辑页底部操作栏移除，隐私清理改为卡片入口。单测 43/43、APK 构建通过。
+- 2026-12-04：设置页排版——照片选择器改用 `OverlayDropdownPreference(showValue = true)`，当前值显示在右侧；关于行去掉副标题，仅保留右侧 `v0.1.0` 版本号。单测 43/43、APK 构建通过。
+- 2026-12-04：照片编辑页顶栏调整——删除页面标题、按钮间距改为 8dp、保存改为统一保存图标；修复系统照片选择器/文件选择器文件名显示为数字 ID 的问题（优先 `PickerMediaColumns.DISPLAY_NAME`，数字 ID 不再作为文件名）。单测 43/43、APK 构建通过。
+- 2026-12-04：设置页恢复 Miuix 默认分组排版（`SmallTitle` 默认 28/8 边距 + 卡片 horizontal 12 / bottom 12，不再用等宽的自定义 `SectionTitle`）；照片选择器文件名继续加固：尝试 `MediaStore.getMediaUri` 与 `PickerMediaColumns.DATA`，按 basename 拒绝数字 ID。单测 43/43、APK 构建通过。

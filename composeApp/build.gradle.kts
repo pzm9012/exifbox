@@ -8,7 +8,7 @@ plugins {
 
 kotlin {
     android {
-        namespace = "com.app.exif.shared"
+        namespace = "com.fmyron.exifbox.shared"
         buildToolsVersion = "37.0.0"
         compileSdk {
             version = release(37) {

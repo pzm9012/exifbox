@@ -1,4 +1,4 @@
-# Photo EXIF Editor
+# ExifBox
 
 基于 **Kotlin Multiplatform (KMP) + Compose Multiplatform + [Miuix](https://github.com/compose-miuix-ui/miuix)** 的手机端本地照片时间与 EXIF 元数据管理工具，支持 Android 与 iOS。所有读写都在设备本地完成，不上传照片。
 

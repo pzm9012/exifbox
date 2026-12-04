@@ -5,9 +5,9 @@ import UniformTypeIdentifiers
 /// 仅将分享进来的图片拷贝到 App Group 共享目录，再通过 URL Scheme 拉起主 App 进行编辑。
 final class ShareViewController: UIViewController {
 
-    private let appGroupId = "group.com.app.exif.editor"
-    private let hostUrlScheme = "exifedit://import"
-    private let syncQueue = DispatchQueue(label: "com.app.exif.share.sync")
+    private let appGroupId = "group.com.fmyron.exifbox"
+    private let hostUrlScheme = "exifbox://import"
+    private let syncQueue = DispatchQueue(label: "com.fmyron.exifbox.share.sync")
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

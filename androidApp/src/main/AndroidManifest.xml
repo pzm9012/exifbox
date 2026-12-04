@@ -13,9 +13,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="EXIF Editor"
+        android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.PhotoExifEditor">
+        android:theme="@style/Theme.ExifBox">
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"

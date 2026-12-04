@@ -45,14 +45,14 @@ APK 产物：`androidApp/build/outputs/apk/debug/androidApp-debug.apk`。
 ```bash
 cd iosApp
 xcodegen generate        # 以 project.yml 为唯一事实源，不要手改 .xcodeproj
-open PhotoExifEditor.xcodeproj
+open ExifBox.xcodeproj
 ```
 
 - Xcode 的 preBuild 脚本会自动执行 `./gradlew :composeApp:embedAndSignAppleFrameworkForXcode` 产出 `ComposeApp.framework`；因此构建机需要能跑 Gradle 与 JDK。
 - 如需先单独验证 Kotlin 侧编译，可跑 `./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64`。
-- 签名三处必须一致：宿主 `com.app.exif.editor`、扩展 `com.app.exif.editor.ShareExtension`、App Group `group.com.app.exif.editor`（两个 target 的 entitlements 都要开）。
+- 签名三处必须一致：宿主 `com.fmyron.exifbox`、扩展 `com.fmyron.exifbox.ShareExtension`、App Group `group.com.fmyron.exifbox`（两个 target 的 entitlements 都要开）。
 - 扩展 target 有 `APPLICATION_EXTENSION_API_ONLY = YES`，且**不得链接 ComposeApp**（内存红线）。
-- URL Scheme `exifedit` 已注册在 `iosApp/iosApp/Info.plist`；扩展通过 `exifedit://import?files=...` 拉起主 App。
+- URL Scheme `exifbox` 已注册在 `iosApp/iosApp/Info.plist`；扩展通过 `exifbox://import?files=...` 拉起主 App。
 
 ## 5. 按改动类型的验证清单
 
