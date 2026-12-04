@@ -1,0 +1,250 @@
+# PROJECT.md — 产品与架构
+
+本文回答「做什么、长什么样、为什么这样设计」。
+具体怎么写代码见 [`CONVENTIONS.md`](./CONVENTIONS.md)，怎么构建验证见 [`WORKFLOW.md`](./WORKFLOW.md)，当前完成度见 [`PROGRESS.md`](./PROGRESS.md)。
+
+## 1. 定位
+
+面向 Android / iOS 的**本地化照片时间与 EXIF 元数据管理工具**。所有文件读写都在设备本地完成，不上传任何照片。
+
+解决三类高频问题：
+
+1. **相册时间线错乱**：相机忘记调时区/夏令时，或跨时区拍摄导致系统相册排序错误。
+2. **批量整理**：成百上千张照片需要统一时间、按文件名修复、去重排序。
+3. **隐私与专业查改**：分享前清理定位/设备信息，同时不破坏照片方向、色彩与 HDR；专业用户逐个 Tag 查看与修改。
+
+### 非目标（当前不做）
+
+- 不做云端同步、账号体系、服务端处理。
+- 不做像素级修图/滤镜（只改元数据，不改像素）。
+- 不写 RAW（防损坏厂商 MakerNote），不处理视频（选择器只筛图片）。
+- 不做跨设备传输 / NAS 集成。
+
+## 2. 功能规格
+
+### 2.1 两种打开方式
+
+| 入口 | Android | iOS | 写回能力 |
+| --- | --- | --- | --- |
+| 应用内照片选择器 | 自建 Miuix 三列相册网格，直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | 系统 `PHPickerViewController`，取 `assetIdentifier` | 持有真实引用；能力取决于格式（见 4.1） |
+| 系统照片分享菜单 | `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`image/*`），`MainActivity` 接收 URI 列表 | 轻量 Swift `Share Extension` 拷入 App Group，`exifedit://import` 拉起主 App | 来源无相册关联时 `canModifyOriginal=false`，**只允许存为新图** |
+
+iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/Skiko 渲染**，只做文件中转（见 `iosApp/project.yml` 注释与 `ShareViewController.swift`）。
+
+### 2.2 两种查看与编辑模式
+
+平台层读取单张照片时一次性组装「结构化摘要 + 原始扁平字典」，切换视图不重复读盘。
+
+1. **可视化视图（日常整理）**
+   - 时间面板：`DateTimeOriginal` / `CreateDate` / `ModifyDate` / `OffsetTimeOriginal`，以及相册显示时间与文件修改时间；默认「联动同步全部时间字段 + 写入时区」。
+   - 位置面板：经纬度 + 逆地理名称（可选）+ 地图选点/清空（地图待实现，见 PROGRESS）。
+   - 拍摄与文件摘要：机身/镜头、焦距、光圈、快门、ISO、闪光灯、分辨率、格式、体积、是否实况/动态。
+2. **原始数据列表（专业用户）**
+   - 按 `EXIF` / `TIFF` / `GPS` / `XMP` / `File/Asset` 分组折叠。
+   - 支持关键词搜索、仅看已改、修改项 diff 高亮。
+   - 每条 Tag 带 `isWritable`，只读字段置灰，避免无效写入。
+
+### 2.3 批量处理场景
+
+1. **相对时间偏移**：统一加/减天、时、分、秒（修时区、夏令时）。
+2. **统一设置时间 + 按序递增**：基准时间 + 每张递增 N 秒（默认 1 秒），保证系统相册排序不变。
+3. **文件名自动提取时间**：内置标准相机命名（`IMG_20230501_143022.jpg`）、微信（`mmexport1682922622000.jpg` / `wx_camera_...`）、截屏（`Screenshot_2023-05-01-14-30-22`）与自定义正则；失败项单独标红跳过。
+4. **多选差异态编辑**：值相同正常展示，不同显示「多个值」；保存时**只下发用户显式改过的字段 diff**，不覆盖其他照片独立的曝光/镜头/定位。
+
+### 2.4 隐私清理
+
+独立入口，单张与批量均可，分四档：
+
+| 预设 | 清理内容 | 备注 |
+| --- | --- | --- |
+| `LOCATION_ONLY` | 全部 `GPS*` 标签 + 相册资产关联定位 | |
+| `TIME_ONLY` | 拍摄/创建/修改时间与子秒、时区标签 | 提示：系统相册可能回退到导入时间 |
+| `LOCATION_AND_DEVICE` | GPS + 品牌/机型/镜头/序列号/`Software`/作者/版权 | |
+| `ALL_METADATA` | 所有非必要 EXIF/IPTC/XMP/GPS | Motion Photo 禁止原地执行 |
+
+**安全红线**：任何预设都必须保留 `Orientation`、`ICC Profile`（色彩空间）、HDR 增益图辅助信息；实现方式是写入前备份、写后恢复（两端均已实现）。
+
+### 2.5 两种保存模式与撤销修改
+
+- **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。
+- **存为新图**：字节拷贝 + 容器级元数据改写，`IS_PENDING` 原子入库（Android）/ `PHAssetCreationRequest` 入库（iOS）；可选「删除原图」二次确认（未实现）。
+- **撤销修改**：每次「修改原图」前保存完整原始元数据快照（JSON，数 KB），按批次展示 Before/After，支持单张与整批撤销；原图被删则标记失效。目标策略：保留最近 100 批次或 30 天。当前为**内存态**，详见 PROGRESS。
+
+## 3. 架构
+
+### 3.1 分层与数据流
+
+```text
+┌──────────────────────── commonMain（KMP + Compose）────────────────────────┐
+│  UI: Workbench / GalleryPicker / RawTags / History / Sheets                │
+│       ↕ 单向状态（WorkbenchUiState + pendingPatch）                        │
+│  domain: 模型、PlatformExifRepository / PlatformGallerySource 契约、        │
+│          usecase（CoordTransform / ExifDateTimeUtils / FilenameTimeParser）│
+└───────────────────────────────────┬────────────────────────────────────────┘
+                                    │ expect/actual 或直接接口实现
+        ┌───────────────────────────┴───────────────────────────┐
+        ▼                                                       ▼
+┌─ androidMain ────────────────────┐        ┌─ iosMain ─────────────────────────┐
+│ AndroidExifRepository            │        │ IosExifRepository                 │
+│  MediaStore + ExifInterface      │        │  PhotoKit + ImageIO               │
+│ AndroidMediaStoreGallerySource   │        │ IosPhotoPicker / ImportBridge     │
+└──────────────────────────────────┘        └───────────────────────────────────┘
+        │                                                       │
+        ▼                                                       ▼
+  系统 MediaStore / 文件系统                            系统相册 / iCloud
+```
+
+约定：
+
+- 读 → `PhotoMetadataBundle`（结构化 + 原始 Tag）；改 → `MetadataPatch`（只装 diff）；写 → `SaveResult`。
+- UI 不直接调用平台 API，也不做权限判断；能力位由 `PhotoAssetRef.canModifyOriginal` 携带。
+- 保存成功才清空 `pendingPatch`，失败保留供重试；原地保存成功后重新读一次元数据刷新界面。
+
+### 3.2 模块与源码地图
+
+```text
+photo-exif-editor/
+├── androidApp/                       # com.android.application（AGP 9.5）
+│   ├── build.gradle.kts
+│   └── src/main/
+│       ├── AndroidManifest.xml       # READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE(≤32) /
+│       │                             # ACCESS_MEDIA_LOCATION + MAIN/SEND/SEND_MULTIPLE
+│       └── kotlin/com/app/exif/MainActivity.kt
+├── composeApp/                       # com.android.kotlin.multiplatform.library（withHostTest）
+│   ├── build.gradle.kts
+│   └── src/
+│       ├── commonMain/kotlin/com/app/exif/
+│       │   ├── app/ExifEditorApp.kt            # 主题、路由、保存/撤销编排
+│       │   ├── domain/PlatformExifRepository.kt# 模型 + 平台接口
+│       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser
+│       │   └── ui/                             # components / picker / workbench / sheets / rawtags / history
+│       ├── commonTest/kotlin/com/app/exif/     # 4 个测试类 / 11 用例
+│       ├── androidMain/kotlin/com/app/exif/    # platform / picker / ui/components
+│       └── iosMain/kotlin/com/app/exif/        # MainViewController / platform / picker / share
+├── iosApp/
+│   ├── project.yml                   # XcodeGen 唯一事实源
+│   ├── iosApp/                       # SwiftUI 宿主（App Group + exifedit://）
+│   └── ShareExtension/               # 纯 Swift 扩展（不链接 ComposeApp）
+├── gradle/libs.versions.toml         # 版本唯一来源
+└── docs/                             # 本套文档
+```
+
+### 3.3 核心模型与接口
+
+字段定义以 [`PlatformExifRepository.kt`](../composeApp/src/commonMain/kotlin/com/app/exif/domain/PlatformExifRepository.kt) 为准，这里只记语义：
+
+| 类型 | 作用 |
+| --- | --- |
+| `PhotoAssetRef` | 照片引用：`id` / `uriOrPath` / `fileName` / `mimeType` / `canModifyOriginal` / `isLiveOrMotionPhoto` / `isCloudAsset` |
+| `StructuredMetadata` | 结构化摘要（时间、时区、WGS-84 经纬度、相机/镜头/曝光/尺寸/体积/方向） |
+| `RawMetadataTag` | 原始 Tag（`group` / `key` / `displayValue` / `rawValue` / `isWritable`） |
+| `PhotoMetadataBundle` | 上述两者的组合，界面与撤销快照的基本单位 |
+| `MetadataPatch` | 待写入 diff：时间/时区/是否同步全部时间/清定位/新坐标/隐私预设/Tag 覆盖与删除；`isTimeOrLocationOnly()` 供 iOS 走快速路径 |
+| `SaveResult` | 写回结果：`success` / `newAssetId` / `errorCode` / `errorMessage`（中文、面向用户） |
+| `SharedImportEvent` | 分享入口事件（`eventId` + `assets`），Android 用自增计数、iOS 用 StateFlow |
+
+接口语义：
+
+| 方法 | 约定 |
+| --- | --- |
+| `supportsInPlaceExifEdit` | 平台是否支持原地写「非时间/定位」字段：Android `true`、iOS `false`；供保存方式前置校验 |
+| `readMetadata(asset, onCloudDownloadProgress)` | 一次读全量；iOS 仅在需要下载 iCloud 原图时回调进度；读取失败抛异常，由 `ExifEditorApp` 的 `runCatching` 兜底 |
+| `requestWritePermission(assets)` | 批量一次授权：Android `MediaStore.createWriteRequest`（API 30+）/ `RecoverableSecurityException`（API 29，写回时再处理）；iOS `PHPhotoLibrary.requestAuthorization` |
+| `applyMetadataPatch(asset, patch, mode)` | 单张写回，**不抛业务异常**，失败用 `SaveResult.errorCode` 表达；批量由 UI 逐张调用并汇总 |
+| `restoreSnapshot(asset, beforeBundle)` | 用快照 bundle 构造回滚 patch 并写回 |
+| `PlatformGallerySource` | `hasReadPermission` / `requestReadPermission` / `loadGalleryPhotos(limit = 500)` |
+
+### 3.4 两端实现要点
+
+- **Android**：`MediaStore` 查询真实可写 URI → `ExifInterface` 读；原地写用 `openFileDescriptor(uri, "rw")`；另存走「字节拷贝临时文件 → 改元数据 → `IS_PENDING` 入库」；写后同步 `DATE_TAKEN` / `DATE_MODIFIED` / 文件 `lastModified`。
+- **iOS**：仅改时间/定位 → `PHAssetChangeRequest`（保留 Live Photo、iCloud 状态）；其他改动 → `CGImageSource` + `CGImageDestinationCopyImageSource` 零重编码改写后 `PHAssetCreationRequest` 入库；`ALL_METADATA` 时显式保留 `tiff:Orientation`。
+
+## 4. 平台边界
+
+### 4.1 格式能力矩阵
+
+| 格式 | 查看 | Android 原地写 | Android 另存 | iOS 原地写（时间/定位） | iOS 另存 |
+| --- | --- | --- | --- | --- | --- |
+| JPEG / JPG | 完整 | 支持 | 支持 | 支持 | 支持 |
+| HEIC / HEIF | 完整 | 不支持（`ExifInterface` 限制） | 不支持（返回 `ANDROID_HEIC_WRITE_UNSUPPORTED`，待 Exiv2/Rust） | 支持 | 支持 |
+| PNG / WebP | 支持 | 支持（PNG 依赖 `eXIf` chunk 兼容性） | 支持 | 支持 | 支持 |
+| RAW（DNG/ARW/CR2/CR3/NEF/RAF/ORF/RW2） | 只读 | 禁用（防损坏 MakerNote） | 禁用 | 禁用 | 禁用 |
+| iOS Live Photo | 完整 | — | — | 完整保留实况 | 仅导出静态帧（需提示） |
+| Android Motion Photo | 完整 | 仅分项清理；禁止原地 `ALL_METADATA` | 支持（字节拷贝，尾部视频流完整性待真机确认） | — | — |
+| 视频（MP4/MOV） | 一期过滤 | — | — | — | — |
+
+> 代码中 `isSaveAsNewSupportedFormat` 目前对 HEIC 放行，但随后 `ExifInterface` 对 HEIC 必然失败，这是已知缺口，处理方式见 PROGRESS。
+
+### 4.2 系统时间戳限制
+
+- **Android（非 Root）**：文件系统 `birthtime`/`ctime`（inode 创建时间）无标准 API 可改。能改的是 **EXIF 时间 + `MediaStore.DATE_TAKEN` + 文件 `lastModified`**。
+- **iOS**：应用无法碰相册文件底层时间戳，系统相册依赖 **`PHAsset.creationDate` + 文件内 EXIF**。
+- **文案**：统一用「拍摄时间 / 相册显示时间 / 文件修改时间」，不承诺修改系统不可写的创建时间。
+
+### 4.3 iCloud 与弱网
+
+iOS 开启「优化 iPhone 储存空间」后本地只有低清缩略图：
+
+- 仅改时间/定位无需下载原图；
+- 读取完整 EXIF 或 ImageIO 写回时必须 `PHImageRequestOptions.isNetworkAccessAllowed = true`，通过 `progressHandler` 上报进度，支持取消与无网报错兜底。
+
+### 4.4 HDR 与色彩空间
+
+旗舰机直出普遍带 Display P3（ICC Profile）与 HDR 增益图（Apple HDR / Android Ultra HDR）。所有修改与另存都不得走解码重压缩，必须基于容器级元数据改写，确保辅助图与色彩配置零丢失。
+
+### 4.5 坐标系
+
+EXIF 规定 `GPSLatitude` / `GPSLongitude` 以 **WGS-84** 存储。若地图使用国内图源（高德/腾讯，GCJ-02）：展示前 `WGS-84 → GCJ-02`，拖拽回写前 `GCJ-02 → WGS-84`，并做中国大陆边界判断，境外直通。实现见 `domain/usecase/CoordTransform.kt`（当前尚无调用方）。
+
+### 4.6 批量容错与后台保活（目标态）
+
+- 逐张独立处理：单张失败记录原因并继续，结束后汇总「成功 N / 失败 M + 明细 + 一键重试」。
+- Android 大批量（> 20 张）启前台服务展示进度；iOS 用 `UIApplication.beginBackgroundTask`，时间不足时安全暂停并提示回前台。
+- 当前两端均未实现，见 PROGRESS。
+
+## 5. 持久化设计（目标态）
+
+撤销修改快照库（Room KMP 或 SQLDelight，二选一未定）：
+
+**`edit_batches`**
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `batch_id` | TEXT PK | 批次 ID |
+| `created_at` | INTEGER | 时间戳 |
+| `operation_type` | TEXT | `single_edit` / `batch_offset` / `privacy_clean` |
+| `summary` | TEXT | 展示用摘要 |
+| `total_count` | INTEGER | 张数 |
+| `reverted` | INTEGER | 是否已撤销 |
+
+**`edit_snapshots`**
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `snapshot_id` | TEXT PK | 快照 ID |
+| `batch_id` | TEXT FK | 所属批次 |
+| `asset_id` | TEXT | 照片 ID（Android URI / iOS localIdentifier） |
+| `uri_or_path` | TEXT | 回滚定位 |
+| `file_name` | TEXT | 文件名 |
+| `before_metadata_json` | TEXT | 修改前完整元数据 |
+| `after_metadata_json` | TEXT | 修改后元数据（用于 Before/After） |
+| `status` | TEXT | `applied` / `reverted` / `asset_missing` |
+
+## 6. 里程碑与验收范围
+
+> 这里是**范围定义**，完成情况以 [`PROGRESS.md`](./PROGRESS.md) 为准。
+
+| 里程碑 | 范围 | 验收 |
+| --- | --- | --- |
+| M1 工程骨架与单图闭环 | KMP + Miuix 工程、双端选图、单页工作台、时间/坐标/原始 Tag 编辑、隐私清理、双保存模式 | 双端 JPEG/HEIC 改时间后系统相册排序同步生效；Android Debug APK 可装 |
+| M2 批量、隐私清理与撤销修改 | 多选差异态、批量偏移/按序递增/文件名提取（含预览）、隐私清理四档、快照库 + 历史页 + 撤销 | 真机验证方向与 ICC 保留；撤销后时间/定位/排序完整恢复 |
+| M3 平台边界加固 | iCloud 下载进度、格式矩阵与策略分流、地图选点 + 坐标系、逐张容错汇总、后台保活 | 断网/云图/RAW/Motion Photo 场景都有明确提示或降级；100+ 张批量切后台不中断 |
+| M4 分享入口与真机回归 | Android `ACTION_SEND(_MULTIPLE)`、iOS Share Extension 全链路、回归矩阵 | 第三方 App 分享拉起后正确降级为「存为新图」；回归矩阵全绿 |
+
+### 真机回归矩阵
+
+1. 改时间后：系统相册、Google 相册/iCloud 同步后的排序与时区一致。
+2. `ALL_METADATA` 后：竖拍仍竖直，Display P3 / HDR 不发灰。
+3. 修改原图后撤销：原时间、定位、相册排序完整恢复。
+4. 100+ 张批量处理中途切后台：保活正常、失败明细可汇总。
+5. 从系统相册、微信等第三方 App 分享拉起：直接进入工作台，只读来源正确降级。

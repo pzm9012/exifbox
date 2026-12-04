@@ -1,0 +1,140 @@
+# WORKFLOW.md — 开发、构建与验证流程
+
+目标：拿到仓库后能在一个回合内跑通测试与 Debug APK，并且清楚「改了哪类东西要验证什么」。
+产品与架构见 [`PROJECT.md`](./PROJECT.md)，写法约定见 [`CONVENTIONS.md`](./CONVENTIONS.md)。
+
+## 1. 环境要求
+
+| 项 | 要求 |
+| --- | --- |
+| JDK | **21+**（`jvmTarget = 21`，Compose/Miuix 1.13 字节码要求；用 17 能编译主代码但跑不了单测） |
+| Android SDK | Platform 37.2、Build-Tools 37.0.0；配好 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` |
+| Gradle | 只用 wrapper（`gradle-wrapper.properties` 锁定 9.9.3），不要用系统 Gradle |
+| iOS | macOS + Xcode 16+、`xcodegen`（`brew install xcodegen`） |
+| 网络 | 首次构建需下载 Gradle 发行版与 Maven 依赖 |
+
+Linux / Windows 上 Apple target 会自动跳过（`gradle.properties` 里 `kotlin.native.ignoreDisabledTargets=true`），因此本机只能验证 Android 与共享逻辑。
+
+## 2. 命令速查
+
+> Windows 把 `./gradlew` 换成 `.\gradlew.bat`；其余平台用 `./gradlew`。在仓库根目录执行。
+
+| 目的 | 命令 |
+| --- | --- |
+| 共享逻辑单测（`commonTest`） | `./gradlew :composeApp:testAndroidHostTest --console=plain` |
+| 构建 Debug APK | `./gradlew :androidApp:assembleDebug --console=plain` |
+| 只编译共享模块 | `./gradlew :composeApp:assemble --console=plain` |
+| 清理 | `./gradlew clean` |
+| 查看可用任务 | `./gradlew :composeApp:tasks --all`（任务名会随 AGP 版本变化，找不到 test 任务时先跑这个） |
+
+APK 产物：`androidApp/build/outputs/apk/debug/androidApp-debug.apk`。
+单测报告：`composeApp/build/reports/tests/`。
+
+## 3. 日常改动循环
+
+1. 从 [`PROGRESS.md`](./PROGRESS.md) 的「下一步」或用户需求挑一件，确认它没被做过。
+2. 读相关源码 + 对应文档（改行为读 PROJECT，改写法读 CONVENTIONS）。
+3. 能在 `commonMain` 解决的先写共享层；需要平台能力时先改接口，再同时补两端实现。
+4. 纯逻辑补 `commonTest`；跑单测。
+5. 跑 `assembleDebug`，按第 5 节的清单做验证。
+6. 更新 `PROGRESS.md`（完成/推迟/发现问题），必要时补 `LEARNINGS.md`。
+7. 提交：`<type>: <祈使句描述>`。
+
+## 4. iOS 流程（仅 macOS）
+
+```bash
+cd iosApp
+xcodegen generate        # 以 project.yml 为唯一事实源，不要手改 .xcodeproj
+open PhotoExifEditor.xcodeproj
+```
+
+- Xcode 的 preBuild 脚本会自动执行 `./gradlew :composeApp:embedAndSignAppleFrameworkForXcode` 产出 `ComposeApp.framework`；因此构建机需要能跑 Gradle 与 JDK。
+- 如需先单独验证 Kotlin 侧编译，可跑 `./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64`。
+- 签名三处必须一致：宿主 `com.app.exif.editor`、扩展 `com.app.exif.editor.ShareExtension`、App Group `group.com.app.exif.editor`（两个 target 的 entitlements 都要开）。
+- 扩展 target 有 `APPLICATION_EXTENSION_API_ONLY = YES`，且**不得链接 ComposeApp**（内存红线）。
+- URL Scheme `exifedit` 已注册在 `iosApp/iosApp/Info.plist`；扩展通过 `exifedit://import?files=...` 拉起主 App。
+
+## 5. 按改动类型的验证清单
+
+### 5.1 纯逻辑 / 领域层
+
+- 跑 `:composeApp:testAndroidHostTest`，新增用例必须覆盖边界（闰年、月末、非法文件名、负数/极值坐标、批量差异判断）。
+
+### 5.2 共享 UI（`commonMain`）
+
+- Android 模拟器或真机：深浅色切换、字体放大、横竖屏、系统返回手势。
+- 底部 sheet / dialog：能点外部或返回键关闭；快速连点不崩；`show` 切换时有退出动画。
+- 批量模式：多选后差异字段显示「多个值」，保存成功后 `pendingPatch` 被清空。
+
+### 5.3 Android 写回与权限（**必须真机**，模拟器 MediaStore 行为不可靠）
+
+- 原地改时间（JPEG）：系统相册排序与 `DATE_TAKEN` 同步变化；文件 `lastModified` 更新；界面重新读出的时间与写入一致。
+- 另存新图：新文件名带 `_edited` 后缀，入库不残留空条目（失败时会删除占位记录）。
+- 权限：拒绝 `createWriteRequest` 后提示「用户取消了原图修改授权」，不崩溃；API 29 的 `RecoverableSecurityException` 重试路径需在 Android 10 设备上走一遍。
+- 红线：RAW 返回「只读查看」；HEIC 原地返回「不支持原地写入」；HEIC 另存返回明确格式说明；Motion Photo 原地 `ALL_METADATA` 被拦截。
+- 只读来源：用系统 Photo Picker 或第三方 App 分享一个 `picker` 类 URI，确认只能另存。
+- GPS：确认能读到经纬度（`ACCESS_MEDIA_LOCATION` + `setRequireOriginal` 生效）；清定位后系统相册地图不再显示。
+
+### 5.4 iOS 写回（真机）
+
+- 仅改时间/定位：走 PhotoKit 快速路径；Live Photo 仍能播放、iCloud 状态不变。
+- 改其他 EXIF / 隐私清理：只能另存；新图在相册里的时间与定位正确。
+- `ALL_METADATA`：竖拍照片仍竖直，P3 / HDR 不发灰。
+- iCloud 原图（开启「优化 iPhone 储存空间」）：断网时给出网络提示；联网时能看到进度回调（UI 展示待做）。
+- 分享导入：扩展 → 主 App 收到文件，`canModifyOriginal=false`，只能另存。
+
+### 5.5 分享入口
+
+- Android：相册/文件管理器/微信分别用单张与多张分享，确认 `ACTION_SEND` 与 `ACTION_SEND_MULTIPLE` 都能进入工作台。
+- iOS：扩展最多接收 50 张（`NSExtensionActivationSupportsImageWithMaxCount`），多张时主 App 能收到全部文件名。
+
+### 5.6 撤销修改
+
+- 原地修改后进入历史页，撤销该批次：时间、定位、相册排序恢复；原图被删后撤销要提示失效而不是崩溃。
+- 注意当前历史只存在内存（见 PROGRESS），重启 App 后为空属预期。
+
+### 5.7 批量时间
+
+- 统一设置：多选后每张写入同一时间与时区；保存后相册按新时间排序。
+- 相对偏移：用「提前 / 推后」方向 + 非负天/时/分/秒组合，分别试 `+1 天`、`-30 分钟`、`+90 秒`；0 偏移应被阻止提交。
+- 按序递增：基准 + 每张 1 秒，保存后相册保持选中顺序；刻意跨午夜、跨月各跑一次，确认日期不串。
+- 文件名提取：标准命名、截屏、`mmexport` / `wx_camera` 各测一张；不匹配的照片跳过且不写时间。
+- 组合场景：先设「从文件名提取」，再对同一批照片勾选隐私清理或改位置；未匹配到时间的照片仍应执行其他修改，且结果里单独列出跳过项。
+- 部分失败：人为让一张失败（如只读来源），确认重试只作用于失败项，不会把已成功照片的修改再写一遍；按序递增下重试不得与已成功照片撞时间（目标时间已冻结）。
+
+## 6. 真机回归矩阵（里程碑验收用）
+
+1. 改时间后，系统相册、Google 相册/iCloud 同步后的排序与时区一致。
+2. `ALL_METADATA` 后竖拍仍竖直，Display P3 / HDR 照片不发灰。
+3. 修改原图后执行撤销，原时间、定位、排序完整恢复。
+4. 100+ 张批量处理中途切后台，保活与失败明细正常（保活待实现）。
+5. 从系统相册、微信等第三方 App 分享拉起，直接进入工作台并正确降级为「存为新图」。
+
+## 7. 排障
+
+| 现象 | 处理 |
+| --- | --- |
+| `Unsupported class file major version` / 编译 JDK 报错 | 确认 `java -version` 为 21+，IDE 的 Gradle JDK 也要对齐 |
+| 单测报 `UnsupportedClassVersionError: class file version 65.0` | Gradle 跑在 JDK 17；把 `JAVA_HOME` 指向 JDK 21 后重跑 |
+| 编译报 `Cannot inline bytecode built with JVM target 21 ... 17` | 模块 `jvmTarget` 没对齐 21，检查 `composeApp/build.gradle.kts` 的 `compilerOptions` |
+| 首次构建卡在下载 | 检查网络/代理；不要修改 wrapper 的 distributionUrl 或仓库地址 |
+| iOS 报找不到 `ComposeApp` 模块 | 先手动跑一次 `:composeApp:embedAndSignAppleFrameworkForXcode`，再检查 Xcode 的 `FRAMEWORK_SEARCH_PATHS` 指向 `composeApp/build/xcode-frameworks/...` |
+| Share Extension 收不到图 | App Group 是否在两个 target 都开启且证书支持；URL Scheme 是否在 Info.plist；扩展是否误链接了 ComposeApp |
+| Android 读不到 GPS | 运行时是否授予 `ACCESS_MEDIA_LOCATION`；只读来源无法拿原图 |
+| `SecurityException` 写原图 | API 29 会走 `RecoverableSecurityException` 重试；API 30+ 必须先 `requestWritePermission`，用户取消后需重新发起 |
+| 单测任务不存在 | `./gradlew :composeApp:tasks --all` 查实际任务名；本仓库预期为 `testAndroidHostTest` |
+| wrapper 报 `Could not create parent directory for lock file` | `~/.gradle`（或 `GRADLE_USER_HOME` 指向的目录）不可写，常见于受限沙箱；改用可写目录或提升权限后重跑 |
+| `xcodegen: command not found` | `brew install xcodegen`；生成的 `.xcodeproj` 不要提交 |
+
+## 8. 依赖与工具链升级
+
+1. 一次只升一个（Kotlin / Compose / AGP / Miuix 分开提交），先读 release notes。
+2. Miuix 处于 rc 阶段，`WindowBottomSheet`、`NavDisplay`、`NumberPicker` 等 API 变动概率高，升级后逐屏点一遍。
+3. 升级后完整跑：`clean` → `testAndroidHostTest` → `assembleDebug` → 双端真机核心路径（改时间 / 隐私清理 / 另存 / 撤销）。
+4. 同步更新 [`AGENTS.md`](../AGENTS.md) 的技术栈表与本文件的环境要求。
+
+## 9. 产物与发布
+
+- 当前只有 Debug 构建，没有 release 签名、混淆与 CI 配置；不要擅自添加签名配置或提交密钥。
+- iOS 仅本机构建，无 TestFlight/App Store 流程。
+- 生成物（`build/`、`.gradle/`、`.kotlin/`、`*.apk`、`xcuserdata/`）已在 `.gitignore` 中，不要提交。

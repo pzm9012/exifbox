@@ -1,0 +1,83 @@
+# CONVENTIONS.md — 编码与协作约定
+
+本文件约束「怎么写」。产品范围见 [`PROJECT.md`](./PROJECT.md)，构建与验证见 [`WORKFLOW.md`](./WORKFLOW.md)。
+若代码与本文冲突，先判断是代码该改，还是本文过时——两者都要在同一个提交里对齐。
+
+## 1. 通用
+
+- 注释、KDoc、UI 文案、提交正文用**中文**；标识符、包名、commit type 用英文。
+- 包名固定 `com.app.exif`；共享库 Android namespace 为 `com.app.exif.shared`。新增代码按职责归包：
+  `app`（应用装配/导航）、`domain`（模型与接口）、`domain/usecase`（纯逻辑）、`ui/<screen>`、`platform`、`picker`、`share`。
+- 一个文件一个主职责。可复用的 UI 原子组件放 `ui/components`，页面级组件放 `ui/<screen>`。
+- 平台无关的新逻辑优先放 `commonMain`；只有真正依赖平台 API 才进 `androidMain` / `iosMain`。
+- 不引入未经确认的新依赖；版本只在 `gradle/libs.versions.toml` 增加，模块里用 `libs.*` 别名引用。
+- 公共 API（接口、领域模型、公共 Composable）写清用途与平台差异；内部实现不写「显而易见」的注释。
+
+## 2. Kotlin 与领域模型
+
+- 领域模型用 `@Serializable data class` + 默认值，保证 iOS/Android 共享与序列化一致。
+- 时间统一为 EXIF 字符串 `yyyy:MM:dd HH:mm:ss` + 独立的 `OffsetTime*` 时区偏移（如 `+08:00`）；**不要**把 `java.time` / `Instant` 引入 `commonMain`。
+- 坐标统一以 WGS-84 存储（`latitudeWgs84` / `longitudeWgs84`），GCJ-02 只存在于展示层。
+- 时间解析、闰年校验、文件名提取、坐标转换一律复用 `domain/usecase`（`ExifDateTimeUtils`、`FilenameTimeParser`、`CoordTransform`），禁止各端各写一套。
+- 写回结果用 `SaveResult` 表达失败（`errorCode` + 面向用户的中文 `errorMessage`）；仓库实现不把业务异常抛给 UI。读取失败可以抛，由上层 `runCatching` 兜底。
+- 金额/坐标/尺寸等展示格式化放在 state 或工具函数里，不散落在 Composable 中。
+
+## 3. 状态管理与数据流
+
+- 状态是不可变 `data class`；UI 只通过 `state = state.copy(...)` 更新，不持有可变集合。
+- 派生显示逻辑写成计算属性或 `fun displayXxx()`（参考 [`WorkbenchState.kt`](../composeApp/src/commonMain/kotlin/com/app/exif/ui/workbench/WorkbenchState.kt)），这样可以在 `commonTest` 里直接测。
+- 用户编辑先落 `pendingPatch`（只装 diff），**保存成功才清空**；失败保留 patch 供重试。
+- 批量：值相同直接展示，不同展示「多个值」；提交时只下发被显式改过的字段，绝不整包覆盖。
+- 批量时间由 UI 产出 `BatchTimePlan`，逐张换算统一走 `domain/usecase/BatchTimePlanner`；不要在 Composable 或平台层各自算时间。
+- 批量保存必须逐张组装 patch：时间未匹配不能丢弃其他编辑；部分失败时只保留失败项重试，避免重复写入已成功的照片。
+- 副作用（读图、写回、权限）在 `rememberCoroutineScope().launch` 或 `LaunchedEffect` 中执行，Composable 主体保持无副作用。
+- 分享/外部事件用 `eventId` 区分同一份数据的重复投递（避免同一个 Intent 被重复加载）。
+
+## 4. 平台层
+
+- 平台能力通过 `PlatformExifRepository` / `PlatformGallerySource` 暴露，Android、iOS 各一个实现；新增能力先改 common 接口，两端当次一起实现（可返回明确错误码，不留空 TODO）。
+- 需要 Activity/UI 上下文的异步操作（权限、`IntentSender`）用 host 接口 + `suspend`：
+  `AndroidWritePermissionHost` / `AndroidReadPermissionHost` 由 `MainActivity` 用 `CompletableDeferred` + `registerForActivityResult` 实现。仓库层**不得**持有 Activity。
+- Android：权限申请、`MediaStore` 查询与写入只出现在 `MainActivity` / `platform` / `picker`；UI 层不做权限判断，能力位由 `PhotoAssetRef.canModifyOriginal` 携带。
+- Android 原图原地写必须用可写文件描述符（`openFileDescriptor(uri, "rw")` + `ExifInterface(fd)`）；只读流构造的 `ExifInterface` 不能保存。
+- iOS：Kotlin/Native 互操作遵守内存规则——`CFBridgingRetain` 与 `CFRelease` 配对，`CFBridgingRelease` 转移所有权后不再释放；ImageIO 每条失败路径都要释放中间对象，避免泄漏或过度释放崩溃。
+- iOS 能力差异（PhotoKit 不能改原字节流等）在仓库层返回带 `errorCode` 的结果，由 UI 决定置灰或提示，不要把错误留给用户点击后才发现。
+- 平台相关常量（RAW 扩展名、受保护 Tag、App Group ID、URL Scheme）集中在对应文件的 `companion object` / 常量里，不要散落魔法字符串。
+
+## 5. UI 与 Miuix
+
+- 主题只创建一个 `ThemeController(ColorSchemeMode.MonetSystem, keyColor = ...)`（现为 `0xFF3482FF`）；页面颜色一律取 `MiuixTheme.colorScheme.*`，文字取 `MiuixTheme.textStyles.*`，不写死色值。
+- 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` / `GalleryPicker` / `RawTags` / `History`），用 `rememberNavBackStack` + `NavDisplay`；返回统一走 `onBack`。
+- 顶部标题统一用 Miuix `TopAppBar`（`largeTitle` + `MiuixScrollBehavior` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `androidApp/src/main/res/values/themes.xml`），禁止原生 ActionBar 与自绘标题叠加，也不再使用 `SmallTopAppBar`。
+- 弹窗/抽屉统一 `WindowBottomSheet` / `WindowDialog`，**始终组合、用 `show` 控制显隐**（保留退出动画与系统返回拦截），挂在 `NavDisplay` 同级，不要按条件销毁。
+- 图标用 `MiuixIcons.Symbol.*` + `rememberSymbolPainter`；圆角用 `squircleClip` / `squircleBorder`；页面留白与分组遵循现有卡片结构。
+- 数字（时间、坐标、曝光、Tag 值）统一加 `fontFeatureSettings = "tnum"`，保证纵向对齐。
+- 文案规范：用「拍摄时间 / 相册显示时间 / 文件修改时间」区分，**不得承诺修改系统底层创建时间**；格式受限时说明原因与替代路径（如「请选择存为新图」）。
+- 可用性：跟随系统深浅色；列表与输入框要能接受字体缩放；主操作按钮不用纯色硬编码；破坏性操作（清空定位、撤销批次）保留二次确认或明确反馈。
+- 列表页（原始 Tag、相册网格、历史）用 `LazyColumn` / `LazyVerticalGrid` + `remember` 做过滤缓存，不在 Composable 里做重计算。
+
+## 6. 图片与缩略图
+
+- 缩略图只走 `PhotoThumbnail` 的 expect/actual：Android 用 Coil 3，iOS 用 `PHImageManager` 转 `ImageBitmap`。
+- 禁止为了展示缩略图而解码全尺寸原图；也禁止把解码后的位图交给写回路径（写回只允许字节级/容器级操作）。
+
+## 7. 测试
+
+- 必须覆盖：时间解析与闰年、时区偏移、文件名规则、坐标转换、状态展示逻辑与批量差异判断。
+- 测试类名 `<被测类>Test`，方法名用英文小驼峰描述行为（现有风格：`parsesWechatTimestampIntoExifDateTime`）。
+- 平台仓库、权限流程、真实文件写回**不写假 mock 充当验收**——这类项进 [`WORKFLOW.md`](./WORKFLOW.md) 的真机清单。
+- 修 bug 时先补一条能复现的用例（可行时），再修。
+
+## 8. 提交与评审
+
+- 提交标题：`<type>: <祈使句描述>`，type 取 `feat` / `fix` / `refactor` / `test` / `docs` / `build` / `chore`。
+  例：`fix: 修复 iOS 仅改时间时仍走另存新图`。
+- 一次提交只做一件事；格式化、重排不要夹带逻辑改动。
+- 提交前确认 `:composeApp:testAndroidHostTest` 与 `:androidApp:assembleDebug` 通过；iOS 改动需在 macOS 侧确认编译。
+- 文档更新与代码放在同一提交，方便评审时对照。
+
+## 9. 文档维护
+
+- 代码细节不复制进文档，用路径引用（例如 `composeApp/src/.../AndroidExifRepository.kt`），避免双份事实源漂移。
+- 推进状态写 [`PROGRESS.md`](./PROGRESS.md)；可复用的平台结论写 [`LEARNINGS.md`](./LEARNINGS.md)；不要新建散落的 md 文件。
+- 判断一条经验是否值得进 LEARNINGS：换个任务还会复用到吗？只写「现象 → 原因 → 做法」，一次性调试过程不写。
