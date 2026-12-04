@@ -27,7 +27,7 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 设置页：目前只有「关于」入口，后续主题、默认保存方式等设置项加在这里。
+ * 设置页：照片选择器模式与「关于」入口，后续主题、默认保存方式等设置项加在这里。
  */
 @Composable
 fun SettingsScreen(

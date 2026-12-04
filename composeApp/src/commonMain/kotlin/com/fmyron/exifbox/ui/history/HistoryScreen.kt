@@ -37,6 +37,7 @@ fun HistoryScreen(
     batches: List<HistoryBatchSummary>,
     onRestoreBatch: (HistoryBatchSummary) -> Unit,
     onBack: () -> Unit,
+    isProcessing: Boolean = false,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -97,6 +98,7 @@ fun HistoryScreen(
                                 if (!batch.reverted) {
                                     TextButton(
                                         text = "撤销",
+                                        enabled = !isProcessing,
                                         onClick = { onRestoreBatch(batch) },
                                     )
                                 } else {

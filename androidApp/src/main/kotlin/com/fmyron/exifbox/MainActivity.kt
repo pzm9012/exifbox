@@ -123,26 +123,71 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         handleShareIntent(intent)
     }
 
+    override fun onDestroy() {
+        pendingWriteDeferred?.complete(false)
+        pendingWriteDeferred = null
+        pendingLegacyWriteDeferred?.complete(false)
+        pendingLegacyWriteDeferred = null
+        pendingReadPermissionDeferred?.complete(false)
+        pendingReadPermissionDeferred = null
+        pendingSystemPickDeferred?.complete(emptyList())
+        pendingSystemPickDeferred = null
+        super.onDestroy()
+    }
+
     override suspend fun launchIntentSenderForResult(pendingIntent: PendingIntent): Boolean {
+        if (pendingWriteDeferred != null) return false
         val deferred = CompletableDeferred<Boolean>()
         pendingWriteDeferred = deferred
-        writeRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
-        return deferred.await()
+        val launched = runCatching {
+            writeRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+        }.isSuccess
+        if (!launched) {
+            if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
+            return false
+        }
+        return try {
+            deferred.await()
+        } finally {
+            if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
+        }
     }
 
     override suspend fun requestLegacyWriteStoragePermission(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return true
+        if (pendingLegacyWriteDeferred != null) return false
         val deferred = CompletableDeferred<Boolean>()
         pendingLegacyWriteDeferred = deferred
-        legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        return deferred.await()
+        val launched = runCatching {
+            legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }.isSuccess
+        if (!launched) {
+            if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
+            return false
+        }
+        return try {
+            deferred.await()
+        } finally {
+            if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
+        }
     }
 
     override suspend fun requestReadMediaPermissions(permissions: Array<String>): Boolean {
+        if (pendingReadPermissionDeferred != null) return false
         val deferred = CompletableDeferred<Boolean>()
         pendingReadPermissionDeferred = deferred
-        readPermissionsLauncher.launch(permissions)
-        return deferred.await()
+        val launched = runCatching {
+            readPermissionsLauncher.launch(permissions)
+        }.isSuccess
+        if (!launched) {
+            if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
+            return false
+        }
+        return try {
+            deferred.await()
+        } finally {
+            if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
+        }
     }
 
     override suspend fun pickPhotos(): List<PhotoAssetRef> {
@@ -159,11 +204,15 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 documentsPickerLauncher.launch(arrayOf("image/*"))
             }.isSuccess
             if (!fallbackLaunched) {
-                pendingSystemPickDeferred = null
-                deferred.complete(emptyList())
+                if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+                return emptyList()
             }
         }
-        return deferred.await().map { uriToAssetRef(it) }
+        return try {
+            deferred.await().map { uriToAssetRef(it) }
+        } finally {
+            if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+        }
     }
 
     override suspend fun pickDocuments(): List<PhotoAssetRef> {
@@ -174,10 +223,14 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             documentsPickerLauncher.launch(arrayOf("image/*"))
         }.isSuccess
         if (!launched) {
-            pendingSystemPickDeferred = null
-            deferred.complete(emptyList())
+            if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+            return emptyList()
         }
-        return deferred.await().map { uriToAssetRef(it) }
+        return try {
+            deferred.await().map { uriToAssetRef(it) }
+        } finally {
+            if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+        }
     }
 
     private fun loadPickerMode(): PhotoPickerMode {

@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -151,7 +149,14 @@ fun GalleryPickerScreen(
     ) { paddingValues ->
         Box(
             modifier = Modifier
-                .fillMaxSize(),
+                .fillMaxSize()
+                .then(
+                    if (isLoading || !hasPermission || loadError != null || photos.isEmpty()) {
+                        Modifier.padding(paddingValues)
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             when {
                 isLoading -> {
@@ -285,7 +290,6 @@ fun GalleryPickerScreen(
                                 },
                             )
                         }
-                        item { Spacer(modifier = Modifier.height(64.dp)) }
                     }
                 }
             }

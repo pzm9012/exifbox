@@ -46,22 +46,20 @@
 
 ## 5. UI 与 Miuix
 
-- 主题只创建一个 `ThemeController(ColorSchemeMode.MonetSystem, keyColor = ...)`（现为 `0xFF3482FF`）；页面颜色一律取 `MiuixTheme.colorScheme.*`，文字取 `MiuixTheme.textStyles.*`，不写死色值。
+- 主题只创建一个 `ThemeController(ColorSchemeMode.System, keyColor = ...)`（跟随系统深浅色，蓝色 `keyColor` 现为 `0xFF3482FF`；动态取色 `MonetSystem/MonetLight/MonetDark` 保留为候选）；页面颜色一律取 `MiuixTheme.colorScheme.*`，文字取 `MiuixTheme.textStyles.*`，不写死色值。
 - 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` 首页 / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），用 `rememberNavBackStack` + `NavDisplay`；首页只负责选图与二级入口，编辑相关界面全部放 `PhotoEditor`。
 - 编辑页返回：有未保存修改时先弹 `DiscardChangesDialog`（取消 / 放弃，灰色按钮）；无修改直接清空选区回首页。保存中禁止返回、撤销与恢复。
 - 编辑状态：所有 `pendingPatch` / `batchTimePlan` 修改必须走 `WorkbenchUiState.applyEdit`，以便撤销/重做栈生效；新编辑清空 redo 栈，保存结束清空两栈。
 - 照片入口：设置页支持 `SYSTEM`（系统照片选择器）/ `DOCUMENTS`（系统文件选择器）/ `APPLICATION`（应用内相册）三种模式；系统选择器与文件选择器均返回只读 URI，只能存为新图。
 - 顶部标题统一用 Miuix `TopAppBar`（`largeTitle` + `MiuixScrollBehavior` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `androidApp/src/main/res/values/themes.xml`），禁止原生 ActionBar 与自绘标题叠加，也不再使用 `SmallTopAppBar`。
 - 顶部动作菜单用 `OverlayIconDropdownMenu` + `MiuixIcons.Symbol.More`；设置/关于等二级页沿用 `TopAppBar` 大标题与返回按钮，新页面路由加进 `EditorRoute`。
-- 主题默认 `ColorSchemeMode.System` + 蓝色 `keyColor`（跟随系统深浅色）；动态取色（`MonetSystem/MonetLight/MonetDark`）保留为候选，不要在页面里写死颜色。
 - 底部操作栏与没有 `bottomBar` 的列表必须调用 `navigationBarsPadding()` 适配手势提示线；顶部安全区交给 `TopAppBar` 的默认 insets，不要重复加。
 - 照片入口由 `PhotoPickerOptions` 控制：高版本 Android 默认系统照片选择器，设置页可切「系统文件选择器」或「应用内相册」；系统选择器返回只读 URI，能力位由 `canModifyOriginal` 决定，不要假设可原地写。
 - 照片选择器默认值/编解码统一走 `PhotoPickerDefaults`（commonMain，可单测），平台只负责持久化；`PhotoPickerOptions` 是 UI 配置，放在 `ui/settings`，不要放回 domain。
-- 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标；图标按钮之间留 8dp 间距，保存用 `MiuixIcons.Symbol.Save`。
+- 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标，保存用 `MiuixIcons.Symbol.Save`。
 - 设置页按 Miuix 默认分组排版：`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp；其他列表页仍用 `SectionTitle`。
 - 设置页需要“当前值 + 二级选择”时用 `OverlayDropdownPreference(showValue = true)`，当前值会自动显示在右侧；普通设置项用 `ArrowPreference`，需要右侧附加信息时用 `endActions`（如关于页的 `v0.1.0`），不要塞进 summary。
 - `SmallTitle` 默认 `insideMargin = PaddingValues(28.dp, 8.dp)`，而页面内容边距通常是 12dp + 卡片内 16dp；统一用 `SectionTitle`（`ui/components`），不要在各页面重复传 `insideMargin`。
-- 设置页需要“当前值 + 二级选择”时用 `Card { OverlayDropdownMenu(title, summary, entry) }`，不要在页面里平铺多行单选。
 - 弹窗/抽屉统一 `WindowBottomSheet` / `WindowDialog`，**始终组合、用 `show` 控制显隐**（保留退出动画与系统返回拦截），挂在 `NavDisplay` 同级，不要按条件销毁。
 - 图标用 `MiuixIcons.Symbol.*` + `rememberSymbolPainter`；圆角用 `squircleClip` / `squircleBorder`；页面留白与分组遵循现有卡片结构。
 - 数字（时间、坐标、曝光、Tag 值）统一加 `fontFeatureSettings = "tnum"`，保证纵向对齐。

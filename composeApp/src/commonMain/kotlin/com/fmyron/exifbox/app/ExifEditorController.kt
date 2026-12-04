@@ -1,0 +1,516 @@
+package com.fmyron.exifbox.app
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.fmyron.exifbox.domain.MetadataPatch
+import com.fmyron.exifbox.domain.PhotoAssetRef
+import com.fmyron.exifbox.domain.PhotoPickerMode
+import com.fmyron.exifbox.domain.PlatformExifRepository
+import com.fmyron.exifbox.domain.PrivacyCleanPreset
+import com.fmyron.exifbox.domain.SaveMode
+import com.fmyron.exifbox.domain.SaveResult
+import com.fmyron.exifbox.domain.usecase.BatchTimePlan
+import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
+import com.fmyron.exifbox.domain.usecase.SavePlanner
+import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
+import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
+import com.fmyron.exifbox.ui.workbench.WorkbenchUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * 编辑器核心状态控制器：集中管理工作台状态、撤销/重做、加载/保存/回滚编排与并发保护，
+ * 避免在根 Composable 中堆叠业务逻辑。
+ */
+@Stable
+class ExifEditorController(
+    private val repository: PlatformExifRepository,
+    private val scope: CoroutineScope,
+    initialPickerMode: PhotoPickerMode = PhotoPickerMode.SYSTEM,
+) {
+    var state by mutableStateOf(WorkbenchUiState())
+        private set
+
+    var pickerMode by mutableStateOf(initialPickerMode)
+        private set
+
+    var showDiscardDialog by mutableStateOf(false)
+        private set
+
+    private var appendNextSelection: Boolean = false
+    private var batchIdCounter: Long = 0L
+
+    fun syncPickerMode(mode: PhotoPickerMode?) {
+        if (mode != null) {
+            pickerMode = mode
+        }
+    }
+
+    fun updatePickerMode(mode: PhotoPickerMode, onPersist: ((PhotoPickerMode) -> Unit)?) {
+        pickerMode = mode
+        onPersist?.invoke(mode)
+    }
+
+    fun loadAssets(
+        assets: List<PhotoAssetRef>,
+        append: Boolean = false,
+        onLoaded: () -> Unit,
+    ) {
+        if (assets.isEmpty() || state.isProcessing) return
+        state = state.copy(
+            isProcessing = true,
+            statusMessage = "正在读取 ${assets.size} 张照片元数据...",
+        )
+        scope.launch {
+            var failedCount = 0
+            var firstError: String? = null
+            val loaded = assets.mapNotNull { asset ->
+                runCatching {
+                    repository.readMetadata(asset) { progress ->
+                        state = state.copy(cloudDownloadProgress = progress)
+                    }
+                }.getOrElse { throwable ->
+                    failedCount += 1
+                    if (firstError == null) firstError = throwable.message
+                    null
+                }
+            }
+
+            if (loaded.isEmpty()) {
+                state = state.copy(
+                    isProcessing = false,
+                    cloudDownloadProgress = null,
+                    statusMessage = buildString {
+                        append("读取照片失败")
+                        if (failedCount > 0) append("（$failedCount 张）")
+                        firstError?.let { append("：$it") }
+                    },
+                )
+                return@launch
+            }
+
+            val effectiveAppend = append && state.selectedBundles.isNotEmpty()
+            val merged = if (effectiveAppend) {
+                (state.selectedBundles + loaded).distinctBy { it.asset.id }
+            } else {
+                loaded
+            }
+            state = state.copy(
+                selectedBundles = merged,
+                pendingPatch = if (effectiveAppend) state.pendingPatch else MetadataPatch(),
+                batchTimePlan = if (effectiveAppend) state.batchTimePlan else null,
+                batchTimeRetryTargets = if (effectiveAppend) state.batchTimeRetryTargets else emptyMap(),
+                undoStack = if (effectiveAppend) state.undoStack else emptyList(),
+                redoStack = if (effectiveAppend) state.redoStack else emptyList(),
+                isProcessing = false,
+                cloudDownloadProgress = null,
+                statusMessage = buildString {
+                    append(if (effectiveAppend) "已添加 ${loaded.size} 张照片" else "已加载 ${loaded.size} 张照片")
+                    if (failedCount > 0) {
+                        append("，失败 $failedCount 张")
+                        firstError?.let { append("（$it）") }
+                    }
+                },
+            )
+            onLoaded()
+        }
+    }
+
+    fun openPhotoPicker(
+        append: Boolean,
+        photoPicker: PlatformPhotoPicker?,
+        hasGallerySource: Boolean,
+        onOpenGallery: () -> Unit,
+        onLoaded: () -> Unit,
+    ) {
+        if (state.isProcessing) return
+        appendNextSelection = append
+        when {
+            pickerMode == PhotoPickerMode.DOCUMENTS && photoPicker != null -> {
+                scope.launch {
+                    loadAssets(photoPicker.pickDocuments(), append = append, onLoaded = onLoaded)
+                }
+            }
+            pickerMode == PhotoPickerMode.APPLICATION && hasGallerySource -> onOpenGallery()
+            pickerMode == PhotoPickerMode.SYSTEM && photoPicker != null -> {
+                scope.launch {
+                    loadAssets(photoPicker.pickPhotos(), append = append, onLoaded = onLoaded)
+                }
+            }
+            hasGallerySource -> onOpenGallery()
+            photoPicker != null -> {
+                scope.launch {
+                    loadAssets(photoPicker.pickPhotos(), append = append, onLoaded = onLoaded)
+                }
+            }
+        }
+    }
+
+    fun consumeGallerySelection(
+        assets: List<PhotoAssetRef>,
+        onPopGallery: () -> Unit,
+        onLoaded: () -> Unit,
+    ) {
+        val append = appendNextSelection
+        appendNextSelection = false
+        onPopGallery()
+        loadAssets(assets, append = append, onLoaded = onLoaded)
+    }
+
+    fun cancelGallerySelection() {
+        appendNextSelection = false
+    }
+
+    fun handleSharedImport(
+        assets: List<PhotoAssetRef>,
+        onResetToRoot: () -> Unit,
+        onLoaded: () -> Unit,
+    ) {
+        if (assets.isEmpty() || state.isProcessing) return
+        onResetToRoot()
+        appendNextSelection = false
+        loadAssets(assets, append = false, onLoaded = onLoaded)
+    }
+
+    fun discardEditorAndHome(onNavigateHome: () -> Unit) {
+        showDiscardDialog = false
+        appendNextSelection = false
+        state = WorkbenchUiState(historyBatches = state.historyBatches)
+        onNavigateHome()
+    }
+
+    fun requestExitEditor(onNavigateHome: () -> Unit) {
+        if (state.isProcessing) return
+        if (state.hasPendingChanges) {
+            showDiscardDialog = true
+        } else {
+            discardEditorAndHome(onNavigateHome)
+        }
+    }
+
+    fun dismissDiscardDialog() {
+        showDiscardDialog = false
+    }
+
+    fun undo() {
+        if (state.isProcessing) return
+        state = state.undoEdit()
+    }
+
+    fun redo() {
+        if (state.isProcessing) return
+        state = state.redoEdit()
+    }
+
+    fun openTimeSheet() {
+        state = state.copy(showTimeSheet = true)
+    }
+
+    fun dismissTimeSheet() {
+        state = state.copy(showTimeSheet = false)
+    }
+
+    fun openLocationDialog() {
+        state = state.copy(showLocationDialog = true)
+    }
+
+    fun dismissLocationDialog() {
+        state = state.copy(showLocationDialog = false)
+    }
+
+    fun openPrivacySheet() {
+        state = state.copy(showPrivacySheet = true)
+    }
+
+    fun dismissPrivacySheet() {
+        state = state.copy(showPrivacySheet = false)
+    }
+
+    fun openSaveSheet() {
+        state = state.copy(showSaveSheet = true)
+    }
+
+    fun dismissSaveSheet() {
+        state = state.copy(showSaveSheet = false)
+    }
+
+    fun toggleSyncAllTimes(checked: Boolean) {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(syncAllTimeFields = checked),
+            ),
+        )
+    }
+
+    fun applySingleTime(dateTime: String, offset: String) {
+        state = state.applyEdit(
+            state.copy(
+                batchTimePlan = null,
+                batchTimeRetryTargets = emptyMap(),
+                statusMessage = "已设置统一时间：$dateTime",
+                pendingPatch = state.pendingPatch.copy(
+                    newDateTimeOriginal = dateTime.ifBlank { null },
+                    newOffsetTime = offset.ifBlank { null },
+                ),
+            ),
+        )
+    }
+
+    fun applyBatchTimePlan(plan: BatchTimePlan) {
+        val preview = BatchTimePlanner.compute(plan, state.selectedBundles)
+        state = state.applyEdit(
+            state.copy(
+                batchTimePlan = plan,
+                batchTimeRetryTargets = emptyMap(),
+                statusMessage = buildString {
+                    append("已应用${plan.previewLabel()}")
+                    if (preview.skippedCount > 0) {
+                        append("，${preview.skippedCount} 张无法计算时间，仍会应用其他修改")
+                    }
+                },
+                pendingPatch = state.pendingPatch.copy(
+                    newDateTimeOriginal = null,
+                    newOffsetTime = plan.offsetTime,
+                ),
+            ),
+        )
+    }
+
+    fun applyLocation(lat: Double, lon: Double) {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    clearLocation = false,
+                    newLatitudeWgs84 = lat,
+                    newLongitudeWgs84 = lon,
+                ),
+            ),
+        )
+    }
+
+    fun clearLocation() {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    clearLocation = true,
+                    newLatitudeWgs84 = null,
+                    newLongitudeWgs84 = null,
+                ),
+            ),
+        )
+    }
+
+    fun setRawTagOverride(key: String, newValue: String) {
+        val updatedOverrides = state.pendingPatch.rawTagOverrides + (key to newValue)
+        val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    rawTagOverrides = updatedOverrides,
+                    rawTagRemovals = updatedRemovals,
+                ),
+            ),
+        )
+    }
+
+    fun markRawTagRemoval(key: String) {
+        val updatedOverrides = state.pendingPatch.rawTagOverrides - key
+        val updatedRemovals = (state.pendingPatch.rawTagRemovals + key).distinct()
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    rawTagOverrides = updatedOverrides,
+                    rawTagRemovals = updatedRemovals,
+                ),
+            ),
+        )
+    }
+
+    fun revertRawTag(key: String) {
+        val updatedOverrides = state.pendingPatch.rawTagOverrides - key
+        val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(
+                    rawTagOverrides = updatedOverrides,
+                    rawTagRemovals = updatedRemovals,
+                ),
+            ),
+        )
+    }
+
+    fun selectPrivacyPreset(preset: PrivacyCleanPreset) {
+        state = state.copy(selectedPrivacyPreset = preset)
+    }
+
+    fun confirmPrivacyClean(preset: PrivacyCleanPreset) {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(privacyPreset = preset),
+                showSaveSheet = true,
+            ),
+        )
+    }
+
+    fun selectSaveMode(mode: SaveMode) {
+        state = state.copy(selectedSaveMode = mode)
+    }
+
+    fun confirmSave(mode: SaveMode) {
+        if (state.isProcessing) return
+        val selected = state.selectedBundles
+        val plan = state.batchTimePlan
+        val planResult = plan?.let { BatchTimePlanner.compute(it, selected) }
+        val retryTargets = state.batchTimeRetryTargets
+        val basePatch = state.pendingPatch
+
+        // 逐张组装（SavePlanner 纯函数，commonTest 可覆盖）：时间未匹配的照片仍写入
+        // 定位/隐私/Tag 等其他修改；完全没有变更的照片不进入写入队列。
+        val savePlan = SavePlanner.buildPlan(selected, basePatch, plan, planResult, retryTargets)
+        val writes = savePlan.writes.map { it.bundle to it.patch }
+        val skipped = savePlan.skipped
+
+        if (writes.isEmpty()) {
+            state = state.copy(
+                isProcessing = false,
+                statusMessage = buildString {
+                    append("没有可写入的变更")
+                    if (skipped.isNotEmpty()) {
+                        append("：${skipped.size} 张未匹配到时间且无其他修改")
+                    }
+                },
+            )
+            return
+        }
+
+        state = state.copy(isProcessing = true, statusMessage = "正在保存...")
+        scope.launch {
+            if (mode == SaveMode.MODIFY_ORIGINAL) {
+                val granted = repository.requestWritePermission(writes.map { it.first.asset })
+                if (!granted) {
+                    state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
+                    return@launch
+                }
+            }
+
+            val results = writes.map { (bundle, patch) ->
+                repository.applyMetadataPatch(bundle.asset, patch, mode)
+            }
+            val attempts = writes.zip(results)
+            val succeededBundles = attempts.filter { it.second.success }.map { it.first.first }
+            val failedBundles = attempts.filterNot { it.second.success }.map { it.first.first }
+            val successCount = succeededBundles.size
+            val failCount = failedBundles.size
+            val firstError = results.firstOrNull { !it.success }?.errorMessage
+
+            val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
+                batchIdCounter += 1L
+                val newBatch = HistoryBatchSummary(
+                    batchId = "batch_$batchIdCounter",
+                    title = if (selected.size == 1) {
+                        selected.first().asset.fileName
+                    } else {
+                        "批量修改 $successCount 张照片"
+                    },
+                    timestampLabel = "刚刚",
+                    photoCount = successCount,
+                    reverted = false,
+                    snapshots = succeededBundles,
+                )
+                listOf(newBatch) + state.historyBatches
+            } else {
+                state.historyBatches
+            }
+
+            // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
+            // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
+            val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
+                selected.map { bundle ->
+                    runCatching { repository.readMetadata(bundle.asset) }.getOrDefault(bundle)
+                }
+            } else {
+                selected
+            }
+            // 失败项保留在选区：下次重试只作用于它们，避免把已成功的修改重复写一遍。
+            val nextSelection = if (failCount > 0) failedBundles else refreshed
+
+            // 按序递增部分失败时冻结失败项的目标时间，重试不会从 0 重新编号而撞时间。
+            val nextRetryTargets = if (failCount > 0) {
+                SavePlanner.nextRetryTargets(
+                    batchTimePlan = plan,
+                    planResult = planResult,
+                    retryTargets = retryTargets,
+                    failedAssetIds = failedBundles.map { it.asset.id },
+                )
+            } else {
+                emptyMap()
+            }
+
+            val skippedResults = skipped.map {
+                SaveResult(
+                    assetId = it.asset.id,
+                    success = false,
+                    errorCode = "SKIPPED",
+                    errorMessage = "未匹配到时间且无其他待写入修改",
+                )
+            }
+
+            val resultMsg = buildString {
+                append("完成：成功 $successCount 张，失败 $failCount 张")
+                if (skipped.isNotEmpty()) append("，跳过 ${skipped.size} 张")
+                if (failCount > 0) append("；失败项已保留在选区，可直接重试")
+                if (!firstError.isNullOrBlank()) append("（$firstError）")
+            }
+
+            state = state.copy(
+                selectedBundles = nextSelection,
+                isProcessing = false,
+                batchTimePlan = if (failCount > 0) plan else null,
+                batchTimeRetryTargets = nextRetryTargets,
+                pendingPatch = if (failCount > 0) basePatch else MetadataPatch(),
+                undoStack = emptyList(),
+                redoStack = emptyList(),
+                lastSaveResults = results + skippedResults,
+                historyBatches = updatedHistory,
+                statusMessage = resultMsg,
+            )
+        }
+    }
+
+    fun restoreBatch(batch: HistoryBatchSummary) {
+        if (state.isProcessing || batch.reverted) return
+        state = state.copy(isProcessing = true, statusMessage = "正在撤销修改...")
+        scope.launch {
+            val assets = batch.snapshots.map { it.asset }
+            val granted = repository.requestWritePermission(assets)
+            if (granted) {
+                val restoreResults = batch.snapshots.map { snap ->
+                    repository.restoreSnapshot(snap.asset, snap)
+                }
+                val restoredCount = restoreResults.count { it.success }
+                val failedResults = restoreResults.filterNot { it.success }
+                val allSucceeded = failedResults.isEmpty()
+
+                state = state.copy(
+                    isProcessing = false,
+                    statusMessage = if (allSucceeded) {
+                        "已撤销批次：${batch.title}"
+                    } else {
+                        "撤销部分失败（成功 $restoredCount/${batch.snapshots.size}）：${failedResults.firstOrNull()?.errorMessage ?: "写入失败"}"
+                    },
+                    historyBatches = if (allSucceeded) {
+                        state.historyBatches.map {
+                            if (it.batchId == batch.batchId) it.copy(reverted = true) else it
+                        }
+                    } else {
+                        state.historyBatches
+                    },
+                )
+            } else {
+                state = state.copy(isProcessing = false, statusMessage = "未获得写入权限，撤销已取消")
+            }
+        }
+    }
+}
