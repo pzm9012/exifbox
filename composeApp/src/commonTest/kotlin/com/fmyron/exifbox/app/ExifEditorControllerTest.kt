@@ -4,6 +4,7 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
+import com.fmyron.exifbox.domain.RestoreScope
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
@@ -53,6 +54,8 @@ class ExifEditorControllerTest {
         var grantWritePermission: Boolean = true
         var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
         val lastAppliedModes = mutableListOf<SaveMode>()
+        val requestedPermissionModes = mutableListOf<SaveMode>()
+        val lastRestoreScopes = mutableMapOf<String, Set<RestoreScope>?>()
 
         override suspend fun readMetadata(
             asset: PhotoAssetRef,
@@ -68,8 +71,9 @@ class ExifEditorControllerTest {
             )
         }
 
-        override suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean {
+        override suspend fun requestWritePermission(assets: List<PhotoAssetRef>, mode: SaveMode): Boolean {
             writePermissionCalls += 1
+            requestedPermissionModes += mode
             return grantWritePermission
         }
 
@@ -88,8 +92,10 @@ class ExifEditorControllerTest {
         override suspend fun restoreSnapshot(
             asset: PhotoAssetRef,
             beforeBundle: PhotoMetadataBundle,
+            restoreScopes: Set<RestoreScope>?,
         ): SaveResult {
             restoreCalls += 1
+            lastRestoreScopes[asset.id] = restoreScopes
             return SaveResult(assetId = asset.id, success = true)
         }
     }
@@ -682,5 +688,84 @@ class ExifEditorControllerTest {
         assertEquals(1, controller.state.historyBatches.size)
         assertEquals(1, controller.state.historyBatches.first().photoCount)
         assertEquals(listOf("dst2"), controller.state.historyBatches.first().snapshots.map { it.asset.id })
+    }
+
+    @Test
+    fun saveAsNewAlsoRequestsWritePermission() {
+        // Android 8/9 首次「存为新图」也需要 WRITE_EXTERNAL_STORAGE
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+
+        controller.confirmSave(SaveMode.SAVE_AS_NEW)
+
+        assertEquals(listOf(SaveMode.SAVE_AS_NEW), repo.requestedPermissionModes)
+        assertEquals(1, repo.applyPatchCalls)
+    }
+
+    @Test
+    fun cancellationDuringBatchWriteKeepsHistoryAndLeavesRemainingPhotos() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1"), asset("2"), asset("3")), onLoaded = {})
+        controller.applyArtist("Alice")
+        repo.nextApplyResult = { a, _, _ ->
+            if (a.id == "2") throw CancellationException("cancelled")
+            SaveResult(assetId = a.id, success = true)
+        }
+
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        // 第 1 张已写入必须进历史；2、3 留在选区，重试不会把 1 再写一遍
+        assertEquals(1, controller.state.historyBatches.size)
+        assertEquals(listOf("1"), controller.state.historyBatches.first().snapshots.map { it.asset.id })
+        assertEquals(listOf("2", "3"), controller.state.selectedBundles.map { it.asset.id })
+        assertFalse(controller.state.isProcessing)
+        assertEquals(2, repo.applyPatchCalls)
+    }
+
+    @Test
+    fun restoreOnlyReceivesScopesTouchedByTheBatch() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyLocation(39.9, 116.4)
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        val batch = controller.state.historyBatches.first()
+        assertEquals(setOf(RestoreScope.LOCATION), batch.restoreScopes["1"])
+
+        controller.restoreBatch(batch)
+        assertEquals(setOf(RestoreScope.LOCATION), repo.lastRestoreScopes["1"])
+    }
+
+    @Test
+    fun timeOnlyUndoDoesNotCarryLocationScope() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applySingleTime("2026:02:02 08:00:00")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        val batch = controller.state.historyBatches.first()
+        assertEquals(setOf(RestoreScope.TIME), batch.restoreScopes["1"])
+    }
+
+    @Test
+    fun restoreRefreshesPhotosStillInSelection() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val batch = controller.state.historyBatches.first()
+        val readsBeforeRestore = repo.readCalls
+
+        controller.restoreBatch(batch)
+
+        // 撤销成功后必须重读选区里的照片，否则编辑页继续显示撤销前的旧值
+        assertEquals(readsBeforeRestore + 1, repo.readCalls)
+        assertTrue(controller.state.historyBatches.first().reverted)
     }
 }

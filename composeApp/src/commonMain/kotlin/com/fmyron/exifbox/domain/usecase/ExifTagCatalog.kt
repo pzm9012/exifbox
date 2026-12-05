@@ -51,6 +51,12 @@ object ExifTagCatalog {
         "GPSDestLatitude",
         "GPSDestLongitudeRef",
         "GPSDestLongitude",
+        "GPSDestBearingRef",
+        "GPSDestBearing",
+        "GPSDestDistanceRef",
+        "GPSDestDistance",
+        "GPSDifferential",
+        "GPSHPositioningError",
         "GPSProcessingMethod",
         "GPSAreaInformation",
     )

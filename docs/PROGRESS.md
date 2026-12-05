@@ -1,15 +1,34 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-05 的源码检查与本地构建验证：**单测 65/65 通过（11 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2，APK 13.1 MB）；真机写回尚未验证。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-05 的源码检查与本地构建验证：**单测 105/105 通过（16 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2，APK 13.41 MB）；真机写回尚未验证。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 11 个测试类、65 个用例全部通过（2026-12-05，JDK 21） |
-| `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，约 13.1 MB |
-| iOS 编译 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW；本轮改动涉及 `iosMain`（查看器降采样）未经编译 |
+| `:composeApp:testAndroidHostTest` | 通过 | 16 个测试类、105 个用例全部通过（2026-12-05，JDK 21） |
+| `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，约 13.41 MB |
+| iOS 编译 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW；本轮改动涉及 `iosMain`（ImageIO 删除语义、GPS 数值写入、选择器分支、分享队列补收），**未编译验证** |
 | 真机写回/权限/格式 | 未验证 | 依赖下方清单逐项执行 |
+
+## 1.1 本轮修复（审查问题闭环）
+
+| 问题 | 处理 | 依据 |
+| --- | --- | --- |
+| iOS 分项清理报告成功但 GPS 仍在（ImageIO 合并不会删除标签） | 只清定位改走 `kCGImageMetadataShouldExcludeGPS`；清时间/设备/单条标签改 `merge = false` 整体替换 | 代码；`CGImageDestination.h` / QA1895；待真机回读验收 |
+| iOS 定位写的是 XMP 字符串，读回要求 `NSNumber` | 改为写数值 + `*Ref` 半球，删除 `formatXmpGpsCoord` | 代码；待真机往返验收 |
+| Android「全部元数据」只删固定清单 | 补 `ImageUniqueID`（展示 + 清理）；GPS 清单补齐 `GPSDestBearing/Distance(Ref)`、`GPSDifferential`、`GPSHPositioningError`；文档写明 IPTC 清不了 | `ExifTagCatalog` + 单测；`PROJECT.md` 2.4 |
+| 撤销改写没动过的字段（iOS 覆盖相册日期、Android 可能删定位） | 写入时记录 `restoreScopes`，撤销按 `TIME/LOCATION/TAGS` 只恢复动过的分组；`locationReadable` 区分「没有」与「读不到」 | `MetadataPatchRestoreScopeTest`、`ExifEditorControllerTest.restoreOnlyReceivesScopesTouchedByTheBatch` |
+| iOS 选择器在 `assetIdentifier` 非空但 `PHAsset` 缺失时把标识当路径读 | 以 `phAsset != null` 为分支，失败退回 `itemProvider` 临时副本 | 代码；待真机/有限权限验收 |
+| 批量写入中途取消/异常丢历史，重试重复写 | 逐张记录结果，取消时先落历史与剩余选区再透传取消 | `ExifEditorControllerTest.cancellationDuringBatchWriteKeepsHistoryAndLeavesRemainingPhotos` |
+| iOS 分享跳转失败后不补收，导入文件永不清理 | 主 App 启动/回前台扫描 `SharedImports/`，`NSUserDefaults` 去重，超 100 条按 FIFO 清理 | `IosSharedImportBridge.scanPendingImports` + `iosApp.swift`；未编译验证 |
+| Android 8/9 首次另存缺写权限 | `requestWritePermission(assets, mode)` 按保存方式分流，失败文案区分 | `ExifEditorControllerTest.saveAsNewAlsoRequestsWritePermission` |
+| Android 每次保存都弹授权框 | 先 `openFileDescriptor("rw")` 探测，已可写直接放行，只有写不了的才 `createWriteRequest` | 代码；待真机 |
+| SAF 只读文档被当成可写 | `safDocumentSupportsWrite()` 查 `COLUMN_FLAGS & FLAG_SUPPORTS_WRITE`，请求授权与原地写判断都改用它 | 代码；待真机 |
+| 相册深翻页每次重读前 N 页 | API 30+ 改走 `queryArgs` 的 `QUERY_ARG_LIMIT/OFFSET` 服务端分页，API 26-29 保留游标切片 | 代码；`LEARNINGS.md` C10；待真机 |
+| 切文件夹时旧分页结果混入 | `loadGeneration` 令牌：换文件夹/刷新即作废在途请求，旧页直接丢弃 | 代码 |
+| 空保存时分享导入被滞留 | `confirmSave` 无写入早退补 `drainPendingSharedImport()` | 代码 |
+| `@Serializable` 依赖靠传递引入 | `libs.kotlinx.serialization.core` 显式声明到 `commonMain` | 构建通过 |
 
 ## 2. 里程碑总览
 
@@ -148,5 +167,5 @@
 - 2026-12-05：**修复中文 EXIF 显示成 `??????`**——读路径改为按 `UTF-8 BOM → UTF-16 BOM → UTF-16 零字节分布 → 严格 UTF-8 → GB18030` 探测解码，XMP 走同一字节路径，`UserComment` 先剥 8 字节字符集头再按 UTF-16BE/LE（按汉字命中率挑端序）解码；`UserComment` 标记为不可写回（`NON_ROUNDTRIP_TAGS`），避免撤销时写坏带头字段。新增 `AndroidExifUtf8Test` 的 GBK / UTF-16 / UserComment 用例（共 5 例）。依据：代码 + androidHostTest。
 - 2026-12-05：**修复内置相册 500 张上限（缺口 7）**——`PlatformGallerySource` 改为分页接口（`limit` / `offset` / `bucketId`，每页 `DEFAULT_PAGE_SIZE = 120`），Android 侧**不把 `LIMIT/OFFSET` 拼进 `sortOrder`**（HyperOS 会抛 `Invalid token LIMIT`），改为查询后在游标上跳过 `offset` 行、只读 `limit` 行；`BUCKET_ID` 参与投影；新增 commonMain `GalleryPaging`（`append` / `folders` / `withAllFolder` / `filter`）与 `GalleryPagingTest`（7 例），选图页滚到底部自动续页、失败可重试。依据：代码 + 单测；真机翻页仍需回归（见已知风险）。
 - 2026-12-05：**修复文件夹下拉只列部分相册**——新增 `PlatformGallerySource.loadGalleryFolders()`，Android 只查 `BUCKET_ID` + `BUCKET_DISPLAY_NAME` 两列并累加张数，下拉显示「名称（张数）」且「全部照片」显示可访问总数；选中文件夹后按 `bucketId` 重新从第一页分页（不再在已加载集合里过滤），跨相册多选保持不变。平台接口为空时退回 `GalleryPaging.withAllFolder` 的推导逻辑。依据：代码 + 单测（`GalleryPagingTest` 新增 2 例）；真机待确认。
-  - 本轮验证：`:composeApp:testAndroidHostTest` 63/63、`:androidApp:assembleDebug` 成功（JDK 21）；iOS 未编译验证。
+  - 本轮验证：`:composeApp:testAndroidHostTest` 105/105、`:androidApp:assembleDebug` 成功（JDK 21）；iOS 未编译验证。
 - 2026-12-05：**冗余实现收敛（清单漂移修复 + 保存异常兜底 + 样板/死代码清理）**——GPS/TIME/DEVICE/PROTECTED/READ_ONLY 标签清单上提 commonMain `ExifTagCatalog`，两端仓储与克隆排除全部改引用：iOS 位置清理补齐 12 项缺失 GPS 标签、TIME 清理补齐 3 个 SubSec、全清备份清单与 `PROTECTED_IOS_KEYS` 统一；`confirmSave`/`restoreBatch` 补取消透传与未预期异常兜底（修 `isProcessing` 可能卡死）；`hasNonTimeEdits` 改由 `MetadataPatch` 原语推导；抽 `BackNavigationIcon` 替换 8 处顶栏样板；删除 `PrivacyCleanPreset`/`privacyPreset`/`MainViewController` 参数化死路径/UTC 默认参数；移除 composeApp 未用的 activity-compose 与 serialization-json、coil 归位 androidMain。依据：代码 + 单测 91/91 + Debug APK 构建成功；iOS 未编译验证。

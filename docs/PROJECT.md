@@ -55,22 +55,24 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 
 ### 2.4 隐私清理
 
-独立入口，单张与批量均可，分四档：
+独立入口，单张与批量均可，多选组合（`PrivacyCleanOption`）：
 
-| 预设 | 清理内容 | 备注 |
+| 选项 | 清理内容 | 备注 |
 | --- | --- | --- |
-| `LOCATION_ONLY` | 全部 `GPS*` 标签 + 相册资产关联定位 | |
-| `TIME_ONLY` | 拍摄/创建/修改时间与子秒、时区标签 | 提示：系统相册可能回退到导入时间 |
-| `LOCATION_AND_DEVICE` | GPS + 品牌/机型/镜头/序列号/`Software`/作者/版权 | |
-| `ALL_METADATA` | 所有非必要 EXIF/IPTC/XMP/GPS | Motion Photo 禁止原地执行 |
+| `LOCATION` | `ExifTagCatalog.GPS_TAG_NAMES` 全集（含 `GPSDestBearing/Distance(Ref)`、`GPSDifferential`、`GPSHPositioningError`）+ 相册资产关联定位 | iOS 额外用 `kCGImageMetadataShouldExcludeGPS` 去掉 XMP 侧副本 |
+| `TIME` | 拍摄/创建/修改时间与子秒、时区标签 | 提示：系统相册可能回退到导入时间 |
+| `DEVICE` | 品牌/机型/镜头/序列号/`Software`/作者/版权/`UserComment`/`ImageUniqueID`（iOS 另含 `xmp:CreatorTool`） | |
+| `ALL_METADATA` | 上述三类之和（`ALL_CLEANABLE_TAGS`：GPS + 时间 + 设备 + 曝光/闪光/白平衡/描述/`MakerNote`/XMP） | Motion Photo 禁止原地执行 |
 
-**安全红线**：任何预设都必须保留 `Orientation`、`ICC Profile`（色彩空间）、HDR 增益图辅助信息；实现方式是写入前备份、写后恢复（两端均已实现）。
+**清理范围的实际边界（不要过度承诺）**：Android 端基于 `androidx.exifinterface`，只能删除它能枚举的 EXIF/TIFF/XMP 标签；**IPTC（JPEG APP13）无法清除**，`ImageUniqueID` 等已补入清单。iOS 端清时间/设备/单条标签时必须整体替换元数据（见 `LEARNINGS.md` B7），清定位则走定向排除。验收一律回读导出文件，不看相册是否显示位置。
+
+**安全红线**：任何清理都必须保留 `Orientation`、`ICC Profile`（色彩空间）、HDR 增益图辅助信息；实现方式是写入前备份、写后恢复（两端均已实现）。
 
 ### 2.5 两种保存模式与撤销修改
 
-- **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。
+- **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。写权限按保存方式申请：Android 8/9 的「存为新图」同样需要 `WRITE_EXTERNAL_STORAGE`。
 - **存为新图**：字节拷贝 + 容器级元数据改写，`IS_PENDING` 原子入库（Android）/ `PHAssetCreationRequest` 入库（iOS）；可选「删除原图」二次确认（未实现）。
-- **撤销修改**：每次「修改原图」前保存完整原始元数据快照（JSON，数 KB），按批次展示 Before/After，支持单张与整批撤销；原图被删则标记失效。目标策略：保留最近 100 批次或 30 天。当前为**内存态**，详见 PROGRESS。
+- **撤销修改**：每次「修改原图」前保存完整原始元数据快照，同时记录本次补丁实际动到的字段分组（`restoreScopes`）与「定位是否可读」（`locationReadable`）；撤销只恢复这些字段——只改时间不会改写相册日期，只改定位不会因为读不到 GPS 就清空原图定位。批量写入按张记录结果，中途取消时已完成的照片仍进历史，未写入的照片留在选区避免重复写。目标策略：保留最近 100 批次或 30 天。当前为**内存态**，详见 PROGRESS。
 
 ## 3. 架构
 

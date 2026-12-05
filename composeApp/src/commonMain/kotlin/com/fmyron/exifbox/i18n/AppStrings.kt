@@ -279,8 +279,11 @@ interface AppStrings {
     fun noWritableChangesStatus(skippedCount: Int): String
     val savingStatus: String
     val savePermissionDeniedToast: String
+    val saveAsNewPermissionDeniedToast: String
     fun saveBatchHistoryTitle(count: Int): String
     val skippedNoTimeError: String
+    fun saveCancelledStatus(successCount: Int): String
+    val restoreLocationUnavailableWarning: String
     fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,
@@ -295,6 +298,7 @@ interface AppStrings {
     val writeExceptionDefault: String
     val restoringHistoryStatus: String
     fun restoredBatchStatus(title: String): String
+    fun restoredBatchWithWarningStatus(title: String, warning: String): String
     fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?): String
     fun restoreFailedStatus(reason: String): String
     val restorePermissionDeniedStatus: String

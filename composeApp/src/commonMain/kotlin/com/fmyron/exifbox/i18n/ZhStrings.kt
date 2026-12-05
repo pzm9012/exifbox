@@ -318,8 +318,11 @@ object ZhStrings : AppStrings {
     }
     override val savingStatus = "正在保存..."
     override val savePermissionDeniedToast = "保存失败，未获得原图修改授权"
+    override val saveAsNewPermissionDeniedToast = "保存失败，未获得写入相册的权限"
     override fun saveBatchHistoryTitle(count: Int) = "批量修改 $count 张照片"
     override val skippedNoTimeError = "未匹配到时间且无其他待写入修改"
+    override fun saveCancelledStatus(successCount: Int) = "已取消保存，此前已完成 $successCount 张"
+    override val restoreLocationUnavailableWarning = "定位未能恢复：读取原图时未授予媒体位置权限，无法读取原坐标"
     override fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,
@@ -343,6 +346,7 @@ object ZhStrings : AppStrings {
     override val writeExceptionDefault = "写入异常"
     override val restoringHistoryStatus = "正在撤销修改..."
     override fun restoredBatchStatus(title: String) = "已撤销批次：$title"
+    override fun restoredBatchWithWarningStatus(title: String, warning: String) = "已撤销批次：$title（$warning）"
     override fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?) =
         "撤销部分失败（成功 $restoredCount/$totalCount）：${errorMessage ?: writeFailedDefault}"
     override fun restoreFailedStatus(reason: String) = "撤销失败：$reason"

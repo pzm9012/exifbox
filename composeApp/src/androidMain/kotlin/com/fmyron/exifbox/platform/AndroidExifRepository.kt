@@ -20,6 +20,7 @@ import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.RawMetadataTag
+import com.fmyron.exifbox.domain.RestoreScope
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
@@ -149,6 +150,12 @@ class AndroidExifRepository(
         )
 
         val inPlaceWritable = isInPlaceWritableFormat(asset.mimeType, asset.fileName)
+        // Android 10+ 未授予 ACCESS_MEDIA_LOCATION 时，MediaStore 打开的流会被剥掉 GPS：
+        // 此时「没有定位」只是读不到，撤销要按「读不到」处理而不是当成「原本没有」。
+        val mediaStoreBacked = isMediaStoreUri(uri) || resolveDocumentMediaStoreUri(context, uri) != null
+        val locationReadable = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            !mediaStoreBacked ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
         val rawTags = extractRawTags(
             exif = exif,
             asset = asset,
@@ -166,10 +173,17 @@ class AndroidExifRepository(
             ),
             structured = structured,
             rawTags = rawTags,
+            locationReadable = locationReadable,
         )
     }
 
-    override suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean {
+    override suspend fun requestWritePermission(assets: List<PhotoAssetRef>, mode: SaveMode): Boolean {
+        if (mode == SaveMode.SAVE_AS_NEW) {
+            // 另存新图：API 29+ 走 scoped storage 向 MediaStore 插入免权限；
+            // API 26-28（Android 8/9）仍需要 WRITE_EXTERNAL_STORAGE，否则首次另存直接失败。
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                permissionHost.requestLegacyWriteStoragePermission()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canManageMedia(context)) {
             return true
         }
@@ -179,10 +193,15 @@ class AndroidExifRepository(
                 .mapNotNull { resolveDocumentMediaStoreUri(context, it) }
                 .distinct()
             if (writableMediaUris.isNotEmpty()) {
-                val pendingIntent = MediaStore.createWriteRequest(contentResolver, writableMediaUris)
+                // 已经能写（本应用自己入库、相册已授权、或系统已记住授权）就别再弹一次授权框：
+                // 先用可写文件描述符探测，只有确实写不了的才去 createWriteRequest。
+                val needPrompt = writableMediaUris.filterNot { canOpenWritableDescriptor(context, it) }
+                if (needPrompt.isEmpty()) return true
+                val pendingIntent = MediaStore.createWriteRequest(contentResolver, needPrompt)
                 return permissionHost.launchIntentSenderForResult(pendingIntent)
             }
-            if (parsedUris.isNotEmpty() && parsedUris.all { isDirectSafDocumentUri(context, it) }) {
+            // SAF 文档必须真的带 FLAG_SUPPORTS_WRITE 才算可写，否则只读文档会误显示「可修改原图」
+            if (parsedUris.isNotEmpty() && parsedUris.all { safDocumentSupportsWrite(context, it) }) {
                 return true
             }
             return false
@@ -264,25 +283,56 @@ class AndroidExifRepository(
     override suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
+        restoreScopes: Set<RestoreScope>?,
     ): SaveResult = withContext(Dispatchers.IO) {
+        val scopes = restoreScopes ?: RestoreScope.entries.toSet()
+        if (scopes.isEmpty()) {
+            // 只重命名等未动元数据的批次：无需回写，避免空写一遍文件
+            return@withContext SaveResult(assetId = asset.id, success = true)
+        }
+        val restoreTime = RestoreScope.TIME in scopes
+        val restoreLocation = RestoreScope.LOCATION in scopes
+        val restoreTags = RestoreScope.TAGS in scopes
+
         val originalWritableMap = beforeBundle.rawTags
             .filter { it.isWritable }
             .associate { it.key to it.rawValue }
 
+        // 只删除「本次补丁可能新增」的标签：快照里没有的标签，可能是本来就不存在（该删），
+        // 也可能是当时读不到（绝不能删）。按分组 + 可读性双重限制，避免撤销误删原图定位。
         val tagsToRemove = INSPECTED_TAGS
             .map { it.second }
-            .filter { tag -> tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in originalWritableMap.keys }
+            .filter { tag ->
+                tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in originalWritableMap.keys &&
+                    when {
+                        tag in GPS_TAGS -> restoreLocation && beforeBundle.locationReadable
+                        tag in TIME_TAGS -> restoreTime
+                        else -> restoreTags
+                    }
+            }
+
+        val knownLat = beforeBundle.structured.latitudeWgs84
+        val knownLon = beforeBundle.structured.longitudeWgs84
 
         val restorePatch = MetadataPatch(
-            newDateTimeOriginal = beforeBundle.structured.dateTimeOriginal,
+            newDateTimeOriginal = if (restoreTime) beforeBundle.structured.dateTimeOriginal else null,
             syncAllTimeFields = false,
-            clearLocation = beforeBundle.structured.latitudeWgs84 == null || beforeBundle.structured.longitudeWgs84 == null,
-            newLatitudeWgs84 = beforeBundle.structured.latitudeWgs84,
-            newLongitudeWgs84 = beforeBundle.structured.longitudeWgs84,
-            rawTagOverrides = originalWritableMap,
+            // 仅当确认「原本确实没有定位」时才清空；读不到定位时保持现状
+            clearLocation = restoreLocation && knownLat == null && beforeBundle.locationReadable,
+            newLatitudeWgs84 = if (restoreLocation) knownLat else null,
+            newLongitudeWgs84 = if (restoreLocation) knownLon else null,
+            rawTagOverrides = if (scopes.isEmpty()) emptyMap() else originalWritableMap,
             rawTagRemovals = tagsToRemove,
         )
-        applyMetadataPatch(asset, restorePatch, SaveMode.MODIFY_ORIGINAL)
+        val result = applyMetadataPatch(asset, restorePatch, SaveMode.MODIFY_ORIGINAL)
+        if (restoreLocation && !beforeBundle.locationReadable) {
+            result.copy(
+                warningMessage = result.warningMessage
+                    ?: appStrings().restoreLocationUnavailableWarning,
+            )
+        } else {
+            result
+        }
     }
 
     private suspend fun modifyOriginalInPlace(
@@ -291,7 +341,7 @@ class AndroidExifRepository(
         patch: MetadataPatch,
     ): SaveResult {
         val targetUri = resolveDocumentMediaStoreUri(context, uri) ?: uri
-        val canWriteTarget = isWritableMediaStoreUri(targetUri) || isDirectSafDocumentUri(context, targetUri)
+        val canWriteTarget = isWritableMediaStoreUri(targetUri) || safDocumentSupportsWrite(context, targetUri)
         if (!canWriteTarget) {
             return SaveResult(
                 assetId = asset.id,
@@ -1084,6 +1134,31 @@ class AndroidExifRepository(
                 uri.authority?.endsWith(".documents") == true
         }
 
+        /**
+         * SAF 文档是否真的可写：只看 URI 形状会把只读文档也算成可写，
+         * 必须读 `DocumentsContract.Document.COLUMN_FLAGS` 的 `FLAG_SUPPORTS_WRITE`。
+         */
+        fun safDocumentSupportsWrite(context: Context, uri: Uri): Boolean {
+            if (!isDirectSafDocumentUri(context, uri)) return false
+            return runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    cursor.moveToFirst() &&
+                        (cursor.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0
+                } ?: false
+            }.getOrDefault(false)
+        }
+
+        /** 探测是否已持有可写权限：能 open("rw") 就不必再拉系统授权弹窗。 */
+        fun canOpenWritableDescriptor(context: Context, uri: Uri): Boolean = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { true } ?: false
+        }.getOrDefault(false)
+
         fun canAttemptInPlaceWrite(context: Context, uri: Uri): Boolean {
             return isWritableMediaStoreUri(uri) ||
                 resolveDocumentMediaStoreUri(context, uri) != null ||
@@ -1135,6 +1210,7 @@ class AndroidExifRepository(
             ExifInterface.TAG_IMAGE_DESCRIPTION,
             ExifInterface.TAG_SUBJECT_LOCATION,
             ExifInterface.TAG_SUBJECT_AREA,
+            ExifInterface.TAG_IMAGE_UNIQUE_ID,
             ExifInterface.TAG_MAKER_NOTE,
             ExifInterface.TAG_XMP,
         )).distinct()
@@ -1175,6 +1251,7 @@ class AndroidExifRepository(
             "EXIF" to ExifInterface.TAG_SUBJECT_LOCATION,
             "EXIF" to ExifInterface.TAG_SUBJECT_AREA,
             "TIFF" to ExifInterface.TAG_IMAGE_DESCRIPTION,
+            "EXIF" to ExifInterface.TAG_IMAGE_UNIQUE_ID,
             "TIFF" to ExifInterface.TAG_SOFTWARE,
             "TIFF" to ExifInterface.TAG_ARTIST,
             "TIFF" to ExifInterface.TAG_COPYRIGHT,

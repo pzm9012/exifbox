@@ -5,6 +5,7 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PrivacyCleanOption
+import com.fmyron.exifbox.domain.RestoreScope
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
@@ -22,6 +23,11 @@ data class HistoryBatchSummary(
     val snapshots: List<PhotoMetadataBundle>,
     /** 可选小字标签（例如「克隆」），用于历史页区分操作类型。 */
     val badgeLabel: String? = null,
+    /**
+     * 每张照片本次实际动到的字段分组。撤销时只恢复这些字段，避免把用户没编辑过的
+     * 相册日期/定位一并改回去；旧批次没有该信息时按「全部字段」恢复。
+     */
+    val restoreScopes: Map<String, Set<RestoreScope>> = emptyMap(),
 )
 
 /** 隐私清理弹窗的默认勾选（仅定位）；换照片与撤销后据此复位。 */

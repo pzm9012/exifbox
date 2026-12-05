@@ -12,7 +12,8 @@ class ExifTagCatalogTest {
 
     @Test
     fun catalogCoversCanonicalTagCounts() {
-        assertEquals(26, ExifTagCatalog.GPS_TAG_NAMES.size)
+        // GPS 26 → 32：补齐 GPSDestBearing/Distance(Ref)、GPSDifferential、GPSHPositioningError
+        assertEquals(32, ExifTagCatalog.GPS_TAG_NAMES.size)
         assertEquals(9, ExifTagCatalog.TIME_TAG_NAMES.size)
         assertEquals(11, ExifTagCatalog.DEVICE_TAG_NAMES.size)
         assertEquals(4, ExifTagCatalog.PROTECTED_TAG_NAMES.size)
@@ -46,6 +47,8 @@ class ExifTagCatalogTest {
         // 此前 iOS 漂移遗漏过的边缘标签逐一点名，防止再漂移
         listOf(
             "GPSDestLatitude", "GPSDestLongitude", "GPSDestLatitudeRef", "GPSDestLongitudeRef",
+            "GPSDestBearing", "GPSDestBearingRef", "GPSDestDistance", "GPSDestDistanceRef",
+            "GPSDifferential", "GPSHPositioningError",
             "GPSSatellites", "GPSStatus", "GPSDOP", "GPSMeasureMode", "GPSTrack",
             "GPSMapDatum", "GPSVersionID", "GPSProcessingMethod", "GPSAreaInformation",
         ).forEach { assertTrue(it in ExifTagCatalog.GPS_TAG_NAMES, "$it 应在 GPS 清理清单内") }

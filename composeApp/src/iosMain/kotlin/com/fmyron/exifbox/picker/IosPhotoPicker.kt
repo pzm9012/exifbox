@@ -83,14 +83,17 @@ class IosPhotoPicker : PlatformPhotoPicker {
         val resolved = mutableListOf<PhotoAssetRef>()
         for (result in results) {
             val assetId = result.assetIdentifier
-            if (assetId != null) {
-                val phAsset = PHAsset.fetchAssetsWithLocalIdentifiers(listOf(assetId), null).firstObject as? PHAsset
-                val resource = phAsset?.let {
-                    PHAssetResource.assetResourcesForAsset(it).firstOrNull() as? PHAssetResource
-                }
+            // 分支条件必须是「真的取到了 PHAsset」：有限权限/资产被删等情况下 assetIdentifier 仍然非空，
+            // 但 PHAsset 查不到，照旧当成库内资产会让仓储把 identifier 当文件路径去读，整张照片打不开。
+            val phAsset = assetId?.let {
+                PHAsset.fetchAssetsWithLocalIdentifiers(listOf(it), null).firstObject as? PHAsset
+            }
+            if (assetId != null && phAsset != null) {
+                val resource = PHAssetResource.assetResourcesForAsset(phAsset)
+                    .firstOrNull() as? PHAssetResource
                 val fileName = resource?.originalFilename ?: "photo_${assetId.take(8)}.jpg"
                 val mimeType = utiToMimeType(resource?.uniformTypeIdentifier, fileName)
-                val isLive = phAsset != null && (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
+                val isLive = (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
                 val isRaw = IosExifRepository.isRawFormat(mimeType, fileName)
 
                 resolved += PhotoAssetRef(
@@ -98,10 +101,11 @@ class IosPhotoPicker : PlatformPhotoPicker {
                     uriOrPath = assetId,
                     fileName = fileName,
                     mimeType = mimeType,
-                    canModifyOriginal = phAsset != null && !isRaw,
+                    canModifyOriginal = !isRaw,
                     isLiveOrMotionPhoto = isLive,
                 )
             } else {
+                // 拿不到库内资产时退化为临时副本：只读、只能另存，但仍可正常编辑
                 loadTemporaryCopy(result)?.let { resolved += it }
             }
         }

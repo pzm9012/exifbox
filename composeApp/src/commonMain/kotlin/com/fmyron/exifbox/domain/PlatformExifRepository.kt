@@ -77,7 +77,22 @@ data class PhotoMetadataBundle(
     val asset: PhotoAssetRef,
     val structured: StructuredMetadata,
     val rawTags: List<RawMetadataTag>,
+    /**
+     * 读取时是否能可靠判断定位的「有/无」。
+     *
+     * Android 10+ 在未授予 `ACCESS_MEDIA_LOCATION` 时会从 `MediaStore` 读到的流里剥掉 GPS：
+     * 此时 `latitudeWgs84 == null` 只代表「读不到」，不代表「原本没有」。撤销必须区分这两种情况，
+     * 否则会把原图还在的定位当成「本次新增」删掉。
+     */
+    val locationReadable: Boolean = true,
 )
+
+/** 撤销时需要恢复的字段分组；由本次实际提交的补丁推导，避免撤销改写没动过的字段。 */
+enum class RestoreScope {
+    TIME,
+    LOCATION,
+    TAGS,
+}
 
 @Serializable
 data class MetadataPatch(
@@ -152,6 +167,22 @@ data class MetadataPatch(
      * 用于跳过「时间未匹配且没有其他编辑」的照片，避免空写。
      */
     fun hasWritableChanges(): Boolean = hasMetadataEdits() || renameToShootingTime
+
+    /**
+     * 本次补丁实际动到的字段分组，用于「撤销只恢复改过的字段」。
+     * 为空表示补丁没有元数据改动（例如只做文件重命名），撤销时不应改写任何标签。
+     */
+    fun touchedRestoreScopes(): Set<RestoreScope> = buildSet {
+        if (newDateTimeOriginal != null || clearsTimeMetadata()) add(RestoreScope.TIME)
+        if (clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null) || clearsLocationMetadata()) {
+            add(RestoreScope.LOCATION)
+        }
+        if (newArtist != null || clearArtist || newSoftware != null || clearSoftware ||
+            rawTagOverrides.isNotEmpty() || rawTagRemovals.isNotEmpty() || clearsDeviceMetadata()
+        ) {
+            add(RestoreScope.TAGS)
+        }
+    }
 }
 
 @Serializable
@@ -222,7 +253,13 @@ interface PlatformExifRepository {
         onCloudDownloadProgress: ((Float) -> Unit)? = null,
     ): PhotoMetadataBundle
 
-    suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean
+    /**
+     * 按保存方式申请写权限。
+     *
+     * 注意 [SaveMode.SAVE_AS_NEW] 也需要：Android 8/9（API 26-28）向 `MediaStore` 插入新图
+     * 仍需 `WRITE_EXTERNAL_STORAGE`，只有 API 29+ 才免申请。
+     */
+    suspend fun requestWritePermission(assets: List<PhotoAssetRef>, mode: SaveMode): Boolean
 
     suspend fun applyMetadataPatch(
         asset: PhotoAssetRef,
@@ -230,8 +267,15 @@ interface PlatformExifRepository {
         mode: SaveMode,
     ): SaveResult
 
+    /**
+     * 撤销一次写入。
+     *
+     * [restoreScopes] 是当初该照片实际动到的字段分组（由 `MetadataPatch.touchedRestoreScopes()` 推导），
+     * 只恢复这些字段，不改写用户没编辑过的内容。传 null（兼容旧调用）时按「全部字段」恢复。
+     */
     suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
+        restoreScopes: Set<RestoreScope>? = null,
     ): SaveResult
 }

@@ -320,8 +320,12 @@ object EnStrings : AppStrings {
     }
     override val savingStatus = "Saving..."
     override val savePermissionDeniedToast = "Save failed: write permission not granted"
+    override val saveAsNewPermissionDeniedToast = "Save failed: no permission to add to the gallery"
     override fun saveBatchHistoryTitle(count: Int) = "Batch edit ($count photos)"
     override val skippedNoTimeError = "No matching time and no other pending edits"
+    override fun saveCancelledStatus(successCount: Int) = "Save cancelled; $successCount photo(s) were already written"
+    override val restoreLocationUnavailableWarning =
+        "Location not restored: media location permission was unavailable when the original was read"
     override fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,
@@ -345,6 +349,8 @@ object EnStrings : AppStrings {
     override val writeExceptionDefault = "Write error"
     override val restoringHistoryStatus = "Undoing changes..."
     override fun restoredBatchStatus(title: String) = "Reverted batch: $title"
+    override fun restoredBatchWithWarningStatus(title: String, warning: String) =
+        "Reverted batch: $title ($warning)"
     override fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?) =
         "Partial undo failure ($restoredCount/$totalCount): ${errorMessage ?: writeFailedDefault}"
     override fun restoreFailedStatus(reason: String) = "Restore failed: $reason"

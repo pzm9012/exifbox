@@ -370,7 +370,7 @@ class ExifEditorController(
         scope.launch {
             try {
                 if (mode == SaveMode.MODIFY_ORIGINAL) {
-                    val granted = repository.requestWritePermission(targets)
+                    val granted = repository.requestWritePermission(targets, mode)
                     if (!granted) {
                         pendingClonePatch = null
                         state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
@@ -396,17 +396,25 @@ class ExifEditorController(
                     }
                 }
 
-                val results = targets.map { asset ->
+                // 逐张写入并即时记录结果：中途取消时，已写入的照片也要先进历史，不能只留个「失败」
+                val results = mutableListOf<SaveResult>()
+                var cancelled: CancellationException? = null
+                targets.forEach { asset ->
+                    if (cancelled != null) return@forEach
                     val snapErr = snapshotFailures[asset.id]
                     if (snapErr != null) {
-                        SaveResult(
+                        results += SaveResult(
                             assetId = asset.id,
                             success = false,
                             errorCode = "SNAPSHOT_READ_FAILED",
                             errorMessage = snapErr,
                         )
                     } else {
-                        repository.applyMetadataPatch(asset, patch, mode)
+                        try {
+                            results += repository.applyMetadataPatch(asset, patch, mode)
+                        } catch (ce: CancellationException) {
+                            cancelled = ce
+                        }
                     }
                 }
                 val successCount = results.count { it.success }
@@ -432,10 +440,23 @@ class ExifEditorController(
                         reverted = false,
                         snapshots = succeededSnapshots,
                         badgeLabel = appStrings().cloneBadgeLabel,
+                        restoreScopes = succeededSnapshots.associate {
+                            it.asset.id to patch.touchedRestoreScopes()
+                        },
                     )
                     listOf(cloneBatch) + state.historyBatches
                 } else {
                     state.historyBatches
+                }
+
+                if (cancelled != null) {
+                    // 已完成的写入先入历史，取消后不丢账
+                    state = state.copy(
+                        isProcessing = false,
+                        lastSaveResults = results,
+                        historyBatches = updatedHistory,
+                    )
+                    throw cancelled
                 }
 
                 // 若目标照片恰好也在当前编辑选区中，同步刷新其元数据避免展示旧值
@@ -832,6 +853,8 @@ class ExifEditorController(
                 isProcessing = false,
                 statusMessage = appStrings().noWritableChangesStatus(skipped.size),
             )
+            // 空保存也要放行排队的分享导入，否则分享进来的照片要等到下一次操作才会出现
+            drainPendingSharedImport()
             return
         }
 
@@ -872,26 +895,42 @@ class ExifEditorController(
         retryTargets: Map<String, String>,
         basePatch: MetadataPatch,
     ) {
-        if (mode == SaveMode.MODIFY_ORIGINAL) {
-            val granted = repository.requestWritePermission(writes.map { it.first.asset })
-            if (!granted) {
-                state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
-                onShowToast(appStrings().savePermissionDeniedToast)
-                drainPendingSharedImport()
-                return
-            }
+        val granted = repository.requestWritePermission(writes.map { it.first.asset }, mode)
+        if (!granted) {
+            state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
+            onShowToast(
+                if (mode == SaveMode.SAVE_AS_NEW) {
+                    appStrings().saveAsNewPermissionDeniedToast
+                } else {
+                    appStrings().savePermissionDeniedToast
+                },
+            )
+            drainPendingSharedImport()
+            return
         }
 
-        val results = writes.map { (bundle, patch) ->
-            repository.applyMetadataPatch(bundle.asset, patch, mode)
+        // 逐张写入并即时保留结果：取消或未预期异常时，已写入的照片仍要进历史、留在失败重试之外
+        val results = mutableListOf<SaveResult>()
+        var cancelled: CancellationException? = null
+        for ((bundle, patch) in writes) {
+            if (cancelled != null) break
+            try {
+                results += repository.applyMetadataPatch(bundle.asset, patch, mode)
+            } catch (ce: CancellationException) {
+                cancelled = ce
+            }
         }
-        val attempts = writes.zip(results)
+        val processedWrites = writes.take(results.size)
+        val attempts = processedWrites.zip(results)
         val succeededBundles = attempts.filter { it.second.success }.map { it.first.first }
         val failedBundles = attempts.filterNot { it.second.success }.map { it.first.first }
+        // 取消后没来得及处理的照片仍要留在选区里，下次重试（尤其是另存）才不会重复写已成功的照片
+        val unprocessedBundles = writes.drop(results.size).map { it.first }
         val successCount = succeededBundles.size
-        val failCount = failedBundles.size
+        val failCount = failedBundles.size + unprocessedBundles.size
         val firstError = results.firstOrNull { !it.success }?.errorMessage
         val warnings = results.mapNotNull { it.warningMessage }
+        val patchByAssetId = writes.associate { it.first.asset.id to it.second }
 
         val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
             batchIdCounter += 1L
@@ -906,10 +945,25 @@ class ExifEditorController(
                 photoCount = successCount,
                 reverted = false,
                 snapshots = succeededBundles,
+                restoreScopes = succeededBundles.associate {
+                    it.asset.id to (patchByAssetId[it.asset.id]?.touchedRestoreScopes() ?: emptySet())
+                },
             )
             listOf(newBatch) + state.historyBatches
         } else {
             state.historyBatches
+        }
+
+        if (cancelled != null) {
+            // 先把已完成的部分落到状态里，再透传取消，避免「取消一次就丢账」
+            state = state.copy(
+                selectedBundles = failedBundles + unprocessedBundles,
+                isProcessing = false,
+                lastSaveResults = results,
+                historyBatches = updatedHistory,
+                statusMessage = appStrings().saveCancelledStatus(successCount),
+            )
+            throw cancelled
         }
 
         // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
@@ -994,21 +1048,51 @@ class ExifEditorController(
         scope.launch {
             try {
                 val assets = batch.snapshots.map { it.asset }
-                val granted = repository.requestWritePermission(assets)
+                val granted = repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
                 if (granted) {
                     val restoreResults = batch.snapshots.map { snap ->
-                        repository.restoreSnapshot(snap.asset, snap)
+                        // 只恢复这条补丁实际改过的字段，避免撤销顺带改写相册日期/定位
+                        repository.restoreSnapshot(snap.asset, snap, batch.restoreScopes[snap.asset.id])
                     }
                     val restoredCount = restoreResults.count { it.success }
                     val failedResults = restoreResults.filterNot { it.success }
                     val allSucceeded = failedResults.isEmpty()
+                    val restoreWarnings = restoreResults.mapNotNull { it.warningMessage }
+
+                    // 撤销成功后重读仍留在选区里的照片，避免编辑页继续显示已恢复前的旧值
+                    val restoredIds = restoreResults.filter { it.success }.map { it.assetId }.toSet()
+                    val refreshedSelection = if (restoredIds.isEmpty()) {
+                        state.selectedBundles
+                    } else {
+                        state.selectedBundles.map { bundle ->
+                            if (bundle.asset.id !in restoredIds) {
+                                bundle
+                            } else {
+                                try {
+                                    repository.readMetadata(bundle.asset)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    bundle
+                                }
+                            }
+                        }
+                    }
 
                     state = state.copy(
+                        selectedBundles = refreshedSelection,
                         isProcessing = false,
-                        statusMessage = if (allSucceeded) {
-                            appStrings().restoredBatchStatus(batch.title)
-                        } else {
-                            appStrings().restorePartialFailedStatus(restoredCount, batch.snapshots.size, failedResults.firstOrNull()?.errorMessage)
+                        statusMessage = when {
+                            !allSucceeded -> appStrings().restorePartialFailedStatus(
+                                restoredCount,
+                                batch.snapshots.size,
+                                failedResults.firstOrNull()?.errorMessage,
+                            )
+                            restoreWarnings.isNotEmpty() -> appStrings().restoredBatchWithWarningStatus(
+                                batch.title,
+                                restoreWarnings.first(),
+                            )
+                            else -> appStrings().restoredBatchStatus(batch.title)
                         },
                         historyBatches = if (allSucceeded) {
                             state.historyBatches.map {

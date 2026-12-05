@@ -1,12 +1,14 @@
 package com.fmyron.exifbox.picker
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import com.fmyron.exifbox.domain.PhotoAssetRef
@@ -163,13 +165,33 @@ class AndroidMediaStoreGallerySource(
         limit: Int,
     ): List<PhotoAssetRef> {
         val results = ArrayList<PhotoAssetRef>(limit)
-        context.contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            projection,
-            selection,
-            selectionArgs,
-            sortOrder,
-        )?.use { cursor ->
+        // API 30+ 让 MediaProvider 在服务端做 LIMIT/OFFSET：翻到第 N 页不必再把前 N 页读出来。
+        // 注意 queryArgs 里的 SQL 片段不能带 "LIMIT" 字样（见 LEARNINGS C7）。
+        val serverPagination = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val cursor = if (serverPagination) {
+            val queryArgs = Bundle().apply {
+                selection?.let { putString(ContentResolver.QUERY_ARG_SQL_SELECTION, it) }
+                selectionArgs?.let { putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, it) }
+                putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+                putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+            }
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                queryArgs,
+                null,
+            )
+        } else {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder,
+            )
+        }
+        cursor?.use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
@@ -184,8 +206,9 @@ class AndroidMediaStoreGallerySource(
             }
 
             var skipped = 0
+            val rowsToSkip = if (serverPagination) 0 else offset
             while (results.size < limit && cursor.moveToNext()) {
-                if (skipped < offset) {
+                if (skipped < rowsToSkip) {
                     skipped += 1
                     continue
                 }

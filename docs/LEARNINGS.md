@@ -106,9 +106,13 @@
 做法：Android 用 `contentResolver.openFileDescriptor(uri, "rw")` + `ExifInterface(pfd.fileDescriptor)`；另存则在临时文件上用 `ExifInterface(File)`。
 
 **B7. ImageIO 合并元数据的开关决定「清理」是否生效**
-现象：传了 `kCGImageDestinationMetadata` 但被清理的标签又回来了。
-原因：`kCGImageDestinationMergeMetadata = true` 会把源文件元数据合并进来，覆盖你的删除。
-做法：全清场景置 `false`；局部修改保持 `true` 以保留未改动的标签。见 `IosExifRepository.rewriteMetadataLosslessly`。
+现象：只清定位 / 只删某条 Tag 的补丁返回成功，回读发现标签还在。
+原因：`kCGImageDestinationMergeMetadata = true` 时 ImageIO 只「加上/更新」你给的标签，**源文件里被删掉的标签会保留**（`CGImageDestinationCopyImageSource` 的 `kCGImageDestinationMetadata` 是「合并」，不是「替换」）；把标签从 `CGImageMetadata` 副本里 `RemoveTag` 对合并结果没有影响。
+做法：
+- 只清定位：保持 `merge = true`，并置 `kCGImageMetadataShouldExcludeGPS = true`——定向去掉 EXIF 与 XMP 里的 GPS，其余元数据原样保留。
+- 清时间/设备/单条 Tag（`clearArtist` / `clearSoftware` / `rawTagRemovals`）：必须 `merge = false` + 用 `CGImageMetadataCreateMutableCopy` 的完整副本整体替换，否则删除不生效。
+- 全清（`ALL_METADATA`）：`merge = false` + 空元数据 + 救回方向/色彩/宽高。
+- 验收必须**回读导出文件**（ExifTool 或本应用重新读取），不能只看系统相册是否显示位置。见 `IosExifRepository` 的 `requiresMetadataReplacement` / `requiresGpsExclusion`。
 
 **B8. androidx `ExifInterface` 的 STRING 标签只按 US-ASCII 读，中文会变 `??????`**
 现象：中文作者名 / 描述 / XMP 在应用里显示成 `??????`。
@@ -126,14 +130,15 @@
 ## C. Android 权限与存储
 
 **C1. 分区存储写原图有两套授权机制**
-现象：直接写 `MediaStore` URI 抛 `SecurityException`。
-原因：API 30+ 要用户通过系统弹窗批量授权；API 29 只能针对单张走 `RecoverableSecurityException`。
-做法：API 30+ 先 `MediaStore.createWriteRequest(uris)` 拿 `PendingIntent`，由 `MainActivity` 的 `StartIntentSenderForResult` 拉起；API 29 捕获 `RecoverableSecurityException` 后用其 `userAction.actionIntent` 重试。见 `AndroidExifRepository.requestWritePermission` / `modifyOriginalInPlace`。
+现象：直接写 `MediaStore` URI 抛 `SecurityException`；反过来，本应用自己入库的照片也会被无条件弹一次授权框。
+原因：API 30+ 要用户通过系统弹窗批量授权；API 29 只能针对单张走 `RecoverableSecurityException`。但 `createWriteRequest` 是「请求」而非「检测」，已可写的照片也会走一遍弹窗流程。
+做法：API 30+ 先对每个 MediaStore URI 探测可写描述符（`openFileDescriptor(uri, "rw")`）：全部可写就直接放行，只有确实写不了的才 `MediaStore.createWriteRequest(uris)` 并交给 `MainActivity` 拉起；API 29 捕获 `RecoverableSecurityException` 后用其 `userAction.actionIntent` 重试。见 `AndroidExifRepository.requestWritePermission` / `modifyOriginalInPlace`。
 
 **C2. 读 GPS 会被系统「打码」**
 现象：能读到 EXIF，但经纬度是空的。
 原因：Android 10+ 查询 `MediaStore` 时默认剥离位置信息，除非持有 `ACCESS_MEDIA_LOCATION` 并用 `MediaStore.setRequireOriginal(uri)`。
 做法：读取前调用 `resolveOriginalReadUri`；权限申请里带上 `ACCESS_MEDIA_LOCATION`（已在 `AndroidMediaStoreGallerySource.requestReadPermission`）。
+注意：一旦没授权，`latitudeWgs84 == null` 只代表「读不到」，**不代表原图没有定位**。`PhotoMetadataBundle.locationReadable` 记录这个区别，撤销时按「读不到」处理（保持现状 + 提示），绝不能当成「本次新增」删掉。
 
 **C3. 另存新图要「先挂起、写完再发布」**
 现象：写入中途被杀，相册里留下半张损坏图或空记录。
@@ -141,9 +146,9 @@
 做法：`insert` 时 `IS_PENDING=1` → 写流 → `update(IS_PENDING=0)`；异常时删除占位记录（`saveAsNewCopy` 的 `catch` 已处理）。
 
 **C4. 不是所有 `content://` 都能原地写**
-现象：从系统 Photo Picker / 第三方 App 分享进来的图片，原地写失败。
-原因：`picker` / `picker_get_content` 段是只读代理；第三方分享 URI 也没有 `MediaStore` 写权限。
-做法：用 `isWritableMediaStoreUri`（authority + 首段判断）计算 `canModifyOriginal`；不可写时 UI 置灰「修改原图」并默认另存。
+现象：从系统 Photo Picker / 第三方 App 分享进来的图片，原地写失败；部分 SAF 只读文档却显示「可修改原图」。
+原因：`picker` / `picker_get_content` 段是只读代理；第三方分享 URI 也没有 `MediaStore` 写权限；SAF 文档的 URI 形状无法区分读写，必须查权限标志。
+做法：用 `isWritableMediaStoreUri`（authority + 首段判断）计算 `canModifyOriginal`；SAF 文档再用 `safDocumentSupportsWrite()` 读 `DocumentsContract.Document.COLUMN_FLAGS` 的 `FLAG_SUPPORTS_WRITE`，不满足就置灰「修改原图」并默认另存。
 
 **C5. 文件系统创建时间改不了**
 现象：用户要求「把照片创建时间改到某天」，改完系统仍显示旧日期。
@@ -164,6 +169,16 @@
 现象：内置相册下拉里只列出最近加载的几张照片所属的相册，老相册看不到。
 原因：文件夹列表若由 `photos` 推导，就会受分页范围限制。
 做法：单独提供 `loadGalleryFolders()`，只查 `BUCKET_ID` + `BUCKET_DISPLAY_NAME` 两列并逐行累加张数（同样靠 CursorWindow 增量取窗）；下拉项显示「名称（张数）」，「全部照片」的张数取各相册之和。UI 侧 `GalleryPaging.withAllFolder()` 负责拼接；平台清单为空时退回用已加载照片推导（`GalleryPaging.folders`）。选文件夹后按 `bucketId` 重新从第一页查，而不是在已加载集合里过滤。
+
+**C9. Android 8/9 的「存为新图」也要写权限**
+现象：Android 8/9 上首次另存直接失败（`SecurityException`），但「修改原图」会正常弹权限框。
+原因：另存走 `contentResolver.insert(MediaStore.Images...)`，API 26-28 仍需 `WRITE_EXTERNAL_STORAGE`；只有 API 29+ 的 scoped storage 才免权限。原实现只在 `MODIFY_ORIGINAL` 分支申请写权限。
+做法：`requestWritePermission(assets, mode)` 按保存方式分流：`SAVE_AS_NEW` 在 API ≤ 28 走 `requestLegacyWriteStoragePermission()`，API ≥ 29 直接返回 true；失败文案单独给「未获得写入相册的权限」。
+
+**C10. 相册深翻页交给 MediaProvider 分页，别在客户端跳过前 N 页**
+现象：相册滚到几千张后越翻越慢，每次「加载更多」都要把前 N 页重新读一遍。
+原因：不能把 `LIMIT/OFFSET` 拼进 `sortOrder`（会报 `Invalid token LIMIT`），早前只能在游标上跳过 `offset` 行，单页成本随页数线性增长。
+做法：API 30+ 用 `ContentResolver.query(uri, projection, queryArgs, null)`，在 `Bundle` 里放 `QUERY_ARG_SQL_SELECTION(_ARGS)`、`QUERY_ARG_SQL_SORT_ORDER`、`QUERY_ARG_LIMIT`、`QUERY_ARG_OFFSET`，让 MediaProvider 在服务端分页；API 26-29 仍退回游标切片。`GalleryPaging.append` 继续按 id 去重并在「整页都是重复项」时判定到底，容错个别 ROM 忽略 LIMIT 的情况。见 `AndroidMediaStoreGallerySource.queryPhotos`。
 
 ## D. iOS 权限与相册
 
@@ -191,6 +206,16 @@
 现象：从扩展返回主 App 后，同一批照片被加载两次。
 原因：URL 回调与 `LaunchedEffect` 重入。
 做法：`SharedImportEvent` 带自增 `eventId`，UI 用 `LaunchedEffect(sharedImportEvent?.eventId)` 去重；Android 分享意图同理（`shareEventCounter`）。
+
+**D6. `assetIdentifier` 非空 ≠ 一定能取到 `PHAsset`**
+现象：有限照片权限下选了照片，回编辑页报「无法读取图片数据」，整张打不开。
+原因：`PHPickerResult` 给了 `assetIdentifier`，但 `PHAsset.fetchAssetsWithLocalIdentifiers` 可能返回空（资产被删 / 不在当前可见范围）；此时仓储会把 identifier 当文件路径读，必然失败。
+做法：选择器以「真的取到了 `PHAsset`」为分支条件（`phAsset != null`），取不到就退回 `itemProvider` 临时副本（只读、只能另存），不要构造 `uriOrPath = assetId` 的假路径。见 `IosPhotoPicker.resolvePickerResults`。
+
+**D7. 分享扩展拉起主 App 不受支持，必须做队列兜底**
+现象：从其他 App 分享到 ExifBox，偶尔主 App 不起来，照片也没进编辑器；事后手动打开 App 也不补收。
+原因：`UIApplication.open` 在扩展里不是 Apple 支持的路径，失败也没有回调（`openHostApp` 直接忽略了 result）。
+做法：扩展只负责把文件拷进 App Group `SharedImports/`；主 App 启动与回前台都调 `IosSharedImportBridge.scanPendingImports()`，用 `NSUserDefaults` 记录「已接收」名单去重，名单超过 100 条时按先进先出删除旧文件，避免目录无限增长。见 `iosApp.swift` 的 `onAppear` / `onChange(of: scenePhase)`。
 
 ## E. 时间与坐标
 
@@ -234,3 +259,8 @@
 现象：闰年、月末、时区负偏移、坐标临界值在真机上才暴露。
 原因：用例只写了常规输入。
 做法：新增解析/转换逻辑时，至少补一条非法输入或边界输入（参考现有 `FilenameTimeParserTest.rejectsUnmatchedAndInvalidDateFilenames`）。
+
+**F4. 撤销范围必须由「本次补丁」推导，不能靠快照猜**
+现象：只改了时间，撤销却把相册日期改回 EXIF 时间；只改了定位，撤销却把原图定位删了。
+原因：`restoreSnapshot` 只看快照：快照里 `latitudeWgs84 == null` 被当成「原本没有定位」（其实可能是读不到）；iOS 用 EXIF 时间覆盖 `PHAsset.creationDate`，而相册日期本来可能与 EXIF 不同。
+做法：写入时用 `MetadataPatch.touchedRestoreScopes()` 记下 `TIME/LOCATION/TAGS`，随历史批次保存（`HistoryBatchSummary.restoreScopes`）；撤销只恢复这些分组。删除型恢复还要再用 `locationReadable` 兜底：读不到的定位绝不「清空」，只提示 `restoreLocationUnavailableWarning`。单测见 `MetadataPatchRestoreScopeTest` 与 `ExifEditorControllerTest.restoreOnlyReceivesScopesTouchedByTheBatch`。

@@ -88,6 +88,8 @@ fun GalleryPickerScreen(
     var loadMoreFailed by remember { mutableStateOf(false) }
     // 平台返回的全量文件夹清单（Android 直接查 MediaStore）；为空时退回已加载照片推导
     var folderList by remember { mutableStateOf<List<GalleryFolder>>(emptyList()) }
+    // 切换文件夹/刷新会让在途分页作废：只有最近一次请求允许提交结果，避免旧文件夹的一页混进新列表
+    var loadGeneration by remember { mutableStateOf(0) }
 
     // 文件夹按 BUCKET_ID 区分；同名相册（不同卷）不会被合并，「全部照片」永远在第一位
     val folders = remember(folderList, photos) { GalleryPaging.withAllFolder(folderList, photos) }
@@ -98,50 +100,63 @@ fun GalleryPickerScreen(
     }
 
     suspend fun reloadPhotos(refreshFolders: Boolean = true) {
+        loadGeneration += 1
+        val generation = loadGeneration
         isLoading = true
         loadError = null
         loadMoreFailed = false
         try {
             val granted = gallerySource.hasReadPermission()
-            hasPermission = granted
-            isPartialPermission = granted && gallerySource.hasPartialReadPermission()
             val pageSize = PlatformGallerySource.DEFAULT_PAGE_SIZE
-            if (granted) {
-                if (refreshFolders) {
-                    folderList = try {
-                        gallerySource.loadGalleryFolders()
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (_: Throwable) {
-                        // 文件夹清单查不到不影响照片列表，退回到已加载照片推导
-                        emptyList()
-                    }
-                }
-                val firstPage = gallerySource.loadGalleryPhotos(
-                    limit = pageSize,
-                    offset = 0,
-                    bucketId = selectedFolderId,
-                )
-                photos = firstPage
-                endReached = firstPage.size < pageSize
-            } else {
+            if (!granted) {
+                if (generation != loadGeneration) return
+                hasPermission = false
+                isPartialPermission = false
                 folderList = emptyList()
                 photos = emptyList()
                 endReached = true
+                return
             }
+            val folders = if (refreshFolders) {
+                try {
+                    gallerySource.loadGalleryFolders()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    // 文件夹清单查不到不影响照片列表，退回到已加载照片推导
+                    emptyList()
+                }
+            } else {
+                null
+            }
+            val firstPage = gallerySource.loadGalleryPhotos(
+                limit = pageSize,
+                offset = 0,
+                bucketId = selectedFolderId,
+            )
+            // 期间切换过文件夹/刷新过：这一页已经过期，直接丢弃
+            if (generation != loadGeneration) return
+            hasPermission = true
+            isPartialPermission = gallerySource.hasPartialReadPermission()
+            folders?.let { folderList = it }
+            photos = firstPage
+            endReached = firstPage.size < pageSize
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (throwable: Throwable) {
+            if (generation != loadGeneration) return
             photos = emptyList()
             isPartialPermission = false
             endReached = true
             loadError = throwable.message ?: s.galleryLoadFailed
+        } finally {
+            if (generation == loadGeneration) isLoading = false
         }
-        isLoading = false
     }
 
     suspend fun loadMorePhotos() {
         if (isLoadingMore || endReached || photos.isEmpty()) return
+        val generation = loadGeneration
         isLoadingMore = true
         try {
             val pageSize = PlatformGallerySource.DEFAULT_PAGE_SIZE
@@ -150,6 +165,8 @@ fun GalleryPickerScreen(
                 offset = photos.size,
                 bucketId = selectedFolderId,
             )
+            // 期间换过文件夹：旧文件夹的这一页不能并进来
+            if (generation != loadGeneration) return
             val merged = GalleryPaging.append(photos, next, pageSize)
             photos = merged.photos
             endReached = merged.endReached
@@ -158,9 +175,9 @@ fun GalleryPickerScreen(
             throw cancellation
         } catch (_: Throwable) {
             // 加载更多失败不清空已加载内容，给一个可重试的页脚
-            loadMoreFailed = true
+            if (generation == loadGeneration) loadMoreFailed = true
         } finally {
-            isLoadingMore = false
+            if (generation == loadGeneration) isLoadingMore = false
         }
     }
 
@@ -168,6 +185,7 @@ fun GalleryPickerScreen(
         if (folderId == selectedFolderId) return
         selectedFolderId = folderId
         // 换文件夹重新从第一页开始查，已选照片保留（支持跨相册多选）；文件夹清单不用重查
+        loadGeneration += 1
         scope.launch { reloadPhotos(refreshFolders = false) }
     }
 

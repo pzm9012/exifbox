@@ -2,19 +2,19 @@
 
 package com.fmyron.exifbox.platform
 
-import com.fmyron.exifbox.i18n.appStrings
-
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.RawMetadataTag
+import com.fmyron.exifbox.domain.RestoreScope
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
+import com.fmyron.exifbox.i18n.appStrings
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
@@ -72,6 +72,7 @@ import platform.ImageIO.CGImageSourceGetType
 import platform.ImageIO.CGMutableImageMetadataRef
 import platform.ImageIO.kCGImageDestinationMergeMetadata
 import platform.ImageIO.kCGImageDestinationMetadata
+import platform.ImageIO.kCGImageMetadataShouldExcludeGPS
 import platform.ImageIO.kCGImagePropertyExifDateTimeDigitized
 import platform.ImageIO.kCGImagePropertyExifDateTimeOriginal
 import platform.ImageIO.kCGImagePropertyExifDictionary
@@ -94,6 +95,7 @@ import platform.ImageIO.kCGImagePropertyTIFFDateTime
 import platform.ImageIO.kCGImagePropertyTIFFDictionary
 import platform.ImageIO.kCGImagePropertyTIFFMake
 import platform.ImageIO.kCGImagePropertyTIFFModel
+import platform.Photos.PHAccessLevelAddOnly
 import platform.Photos.PHAccessLevelReadWrite
 import platform.Photos.PHAsset
 import platform.Photos.PHAssetChangeRequest
@@ -225,9 +227,11 @@ class IosExifRepository : PlatformExifRepository {
         )
     }
 
-    override suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean {
+    override suspend fun requestWritePermission(assets: List<PhotoAssetRef>, mode: SaveMode): Boolean {
+        // 另存新图只需要「添加到相册」（PHAccessLevelAddOnly），不要为了存一张副本去要完整相册读写权限
+        val accessLevel = if (mode == SaveMode.SAVE_AS_NEW) PHAccessLevelAddOnly else PHAccessLevelReadWrite
         return suspendCancellableCoroutine { cont ->
-            PHPhotoLibrary.requestAuthorizationForAccessLevel(PHAccessLevelReadWrite) { status ->
+            PHPhotoLibrary.requestAuthorizationForAccessLevel(accessLevel) { status ->
                 val granted = status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited
                 if (cont.isActive) cont.resume(granted)
             }
@@ -332,6 +336,7 @@ class IosExifRepository : PlatformExifRepository {
     override suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
+        restoreScopes: Set<RestoreScope>?,
     ): SaveResult {
         val phAsset = fetchPhAsset(asset.id)
             ?: return SaveResult(
@@ -341,23 +346,44 @@ class IosExifRepository : PlatformExifRepository {
                 errorMessage = appStrings().iosAssetNotFoundError,
             )
 
+        val scopes = restoreScopes ?: RestoreScope.entries.toSet()
+        if (scopes.isEmpty()) {
+            // 本次补丁没有动任何元数据（例如只重命名），无需回写
+            return SaveResult(assetId = asset.id, success = true)
+        }
+        val restoreTime = RestoreScope.TIME in scopes
+        val restoreLocation = RestoreScope.LOCATION in scopes
+        val knownLat = beforeBundle.structured.latitudeWgs84
+        val knownLon = beforeBundle.structured.longitudeWgs84
+
         val restorePatch = MetadataPatch(
-            newDateTimeOriginal = beforeBundle.structured.dateTimeOriginal,
-            clearLocation = beforeBundle.structured.latitudeWgs84 == null || beforeBundle.structured.longitudeWgs84 == null,
-            newLatitudeWgs84 = beforeBundle.structured.latitudeWgs84,
-            newLongitudeWgs84 = beforeBundle.structured.longitudeWgs84,
+            // 相册日期以读取时的 PHAsset.creationDate 为准，不用文件 EXIF 时间覆盖用户可能调整过的日期
+            newDateTimeOriginal = null,
+            clearLocation = restoreLocation && knownLat == null && beforeBundle.locationReadable,
+            newLatitudeWgs84 = if (restoreLocation) knownLat else null,
+            newLongitudeWgs84 = if (restoreLocation) knownLon else null,
         )
-        val fallbackEpochDate = if (beforeBundle.structured.dateTimeOriginal == null) {
-            beforeBundle.structured.assetCreationEpochMs?.let { NSDate.dateWithTimeIntervalSince1970(it / 1000.0) }
+        val originalCreationDate = if (restoreTime) {
+            beforeBundle.structured.assetCreationEpochMs?.let {
+                NSDate.dateWithTimeIntervalSince1970(it / 1000.0)
+            }
         } else {
             null
         }
-        return updateAssetTimeAndLocationInPlace(
+        val result = updateAssetTimeAndLocationInPlace(
             assetId = asset.id,
             phAsset = phAsset,
             patch = restorePatch,
-            overrideCreationDate = fallbackEpochDate,
+            overrideCreationDate = originalCreationDate,
         )
+        return if (restoreLocation && !beforeBundle.locationReadable) {
+            result.copy(
+                warningMessage = result.warningMessage
+                    ?: appStrings().restoreLocationUnavailableWarning,
+            )
+        } else {
+            result
+        }
     }
 
     private suspend fun updateAssetTimeAndLocationInPlace(
@@ -431,6 +457,12 @@ class IosExifRepository : PlatformExifRepository {
             } ?: error(appStrings().iosCreateMetadataError)
 
             try {
+                // ImageIO 的合并语义（见 CGImageDestination.h / QA1895）：merge = true 时只把给出的标签
+                // 「加上/更新」，源文件里被我们删掉的标签会被原样保留。因此：
+                // - 只清定位：走 kCGImageMetadataShouldExcludeGPS（定向、保留其它全部元数据）；
+                // - 清时间/设备/单条标签：改成 merge = false + 完整副本（整体替换）才真能删掉。
+                var requiresMetadataReplacement = isFullWipe
+                var requiresGpsExclusion = false
                 if (isFullWipe) {
                     savedProtectedTags.forEach { (path, tag) ->
                         withCFString(path) { cfPath ->
@@ -446,9 +478,18 @@ class IosExifRepository : PlatformExifRepository {
                         }
                     }
                 } else {
-                    if (patch.clearsLocationMetadata()) removeGpsMetadataPaths(mutableMetadata)
-                    if (patch.clearsTimeMetadata()) removeTimeMetadataPaths(mutableMetadata)
-                    if (patch.clearsDeviceMetadata()) removeDeviceMetadataPaths(mutableMetadata)
+                    if (patch.clearsLocationMetadata()) {
+                        removeGpsMetadataPaths(mutableMetadata)
+                        requiresGpsExclusion = true
+                    }
+                    if (patch.clearsTimeMetadata()) {
+                        removeTimeMetadataPaths(mutableMetadata)
+                        requiresMetadataReplacement = true
+                    }
+                    if (patch.clearsDeviceMetadata()) {
+                        removeDeviceMetadataPaths(mutableMetadata)
+                        requiresMetadataReplacement = true
+                    }
                 }
 
                 patch.newDateTimeOriginal?.let { exifDate ->
@@ -461,25 +502,28 @@ class IosExifRepository : PlatformExifRepository {
 
                 if (patch.clearLocation) {
                     removeGpsMetadataPaths(mutableMetadata)
+                    requiresGpsExclusion = true
                 } else if (patch.newLatitudeWgs84 != null && patch.newLongitudeWgs84 != null) {
+                    // EXIF GPSLatitude/Longitude 是数值（十进制度），半球走 *Ref；
+                    // 早前写 "39,54.1N" 这种 XMP 字符串会与读回逻辑（要求 NSNumber）对不上。
                     val latRef = if (patch.newLatitudeWgs84 >= 0.0) "N" else "S"
                     val lonRef = if (patch.newLongitudeWgs84 >= 0.0) "E" else "W"
-                    val latCoord = formatXmpGpsCoord(patch.newLatitudeWgs84, "N", "S")
-                    val lonCoord = formatXmpGpsCoord(patch.newLongitudeWgs84, "E", "W")
-                    setMetadataString(mutableMetadata, "exif:GPSLatitude", latCoord)
+                    setMetadataNumber(mutableMetadata, "exif:GPSLatitude", abs(patch.newLatitudeWgs84))
                     setMetadataString(mutableMetadata, "exif:GPSLatitudeRef", latRef)
-                    setMetadataString(mutableMetadata, "exif:GPSLongitude", lonCoord)
+                    setMetadataNumber(mutableMetadata, "exif:GPSLongitude", abs(patch.newLongitudeWgs84))
                     setMetadataString(mutableMetadata, "exif:GPSLongitudeRef", lonRef)
                 }
 
                 if (patch.clearArtist) {
                     removeMetadataPath(mutableMetadata, "tiff:Artist")
+                    requiresMetadataReplacement = true
                 } else if (patch.newArtist != null) {
                     setMetadataString(mutableMetadata, "tiff:Artist", patch.newArtist)
                 }
 
                 if (patch.clearSoftware) {
                     removeMetadataPath(mutableMetadata, "tiff:Software")
+                    requiresMetadataReplacement = true
                 } else if (patch.newSoftware != null) {
                     setMetadataString(mutableMetadata, "tiff:Software", patch.newSoftware)
                 }
@@ -487,6 +531,7 @@ class IosExifRepository : PlatformExifRepository {
                 patch.rawTagRemovals.forEach { path ->
                     if (path !in PROTECTED_IOS_KEYS && path !in READ_ONLY_IOS_KEYS) {
                         removeMetadataPath(mutableMetadata, path)
+                        requiresMetadataReplacement = true
                     }
                 }
                 patch.rawTagOverrides.forEach { (path, value) ->
@@ -503,14 +548,20 @@ class IosExifRepository : PlatformExifRepository {
                     try {
                         val cfOptions = CFDictionaryCreateMutable(
                             kCFAllocatorDefault,
-                            2,
+                            3,
                             kCFTypeDictionaryKeyCallBacks.ptr,
                             kCFTypeDictionaryValueCallBacks.ptr,
                         ) ?: error(appStrings().iosCreateOptionsError)
                         try {
                             CFDictionarySetValue(cfOptions, kCGImageDestinationMetadata, mutableMetadata)
-                            val mergeFlag: CFBooleanRef? = if (isFullWipe) kCFBooleanFalse else kCFBooleanTrue
+                            val mergeFlag: CFBooleanRef? =
+                                if (requiresMetadataReplacement) kCFBooleanFalse else kCFBooleanTrue
                             CFDictionarySetValue(cfOptions, kCGImageDestinationMergeMetadata, mergeFlag)
+                            // GPS 可能同时存在于 EXIF 与 XMP：需要清定位时额外用 ImageIO 的排除开关兜底，
+                            // 否则整块替换也可能留下 XMP 侧的位置副本。
+                            if (requiresGpsExclusion) {
+                                CFDictionarySetValue(cfOptions, kCGImageMetadataShouldExcludeGPS, kCFBooleanTrue)
+                            }
 
                             val errorPtr = alloc<CFErrorRefVar>()
                             val copied = CGImageDestinationCopyImageSource(
@@ -727,6 +778,21 @@ class IosExifRepository : PlatformExifRepository {
         }
     }
 
+    /** 写数值型标签（EXIF GPS 坐标等）。ImageIO 的属性读回来是 NSNumber，写字符串会读不回来。 */
+    private fun setMetadataNumber(
+        metadata: CGMutableImageMetadataRef,
+        path: String,
+        value: Double,
+    ) {
+        withCFString(path) { cfPath ->
+            val number = CFBridgingRetain(NSNumber(double = value))
+            if (number != null) {
+                CGImageMetadataSetValueWithPath(metadata, null, cfPath, number)
+                CFRelease(number)
+            }
+        }
+    }
+
     private fun removeMetadataPath(
         metadata: CGMutableImageMetadataRef,
         path: String,
@@ -752,8 +818,8 @@ class IosExifRepository : PlatformExifRepository {
         if (name == "DateTime") "tiff:$name" else "exif:$name"
 
     private fun removeDeviceMetadataPaths(metadata: CGMutableImageMetadataRef) {
-        // 核心设备标签来自 ExifTagCatalog；xmp:CreatorTool 为 iOS 特有补充路径
-        (ExifTagCatalog.DEVICE_TAG_NAMES.map(::deviceMetadataPath) + "xmp:CreatorTool")
+        // 核心设备标签来自 ExifTagCatalog；xmp:CreatorTool 与 exif:ImageUniqueID 为 iOS 特有补充路径
+        (ExifTagCatalog.DEVICE_TAG_NAMES.map(::deviceMetadataPath) + IOS_EXTRA_DEVICE_PATHS)
             .forEach { removeMetadataPath(metadata, it) }
     }
 
@@ -761,17 +827,6 @@ class IosExifRepository : PlatformExifRepository {
         "Make", "Model", "Software", "Artist", "Copyright" -> "tiff:$name"
         "UserComment" -> "exif:$name"
         else -> "exifEX:$name"
-    }
-
-    /** 按 XMP GPSCoordinate 规范格式化为 DDD,MM.mmmmmmK，避免原始 Double 浮点尾数。 */
-    private fun formatXmpGpsCoord(decimalDegrees: Double, posRef: String, negRef: String): String {
-        val ref = if (decimalDegrees >= 0.0) posRef else negRef
-        val absVal = abs(decimalDegrees)
-        val deg = absVal.toInt()
-        val totalMicroMin = ((absVal - deg) * 60.0 * 1_000_000.0).roundToInt()
-        val wholeMin = totalMicroMin / 1_000_000
-        val fracMin = (totalMicroMin % 1_000_000).toString().padStart(6, '0')
-        return "$deg,$wholeMin.$fracMin$ref"
     }
 
     private fun parseExifDateToNsDate(exifDate: String?, offsetTime: String?): NSDate? {
@@ -823,6 +878,12 @@ class IosExifRepository : PlatformExifRepository {
         private val IOS_EXTRA_TIME_PATHS = listOf(
             "xmp:CreateDate",
             "xmp:ModifyDate",
+        )
+
+        /** 设备维度里 ImageIO 不在 DEVICE_TAG_NAMES 中、但仍属身份标识的补充路径。 */
+        private val IOS_EXTRA_DEVICE_PATHS = listOf(
+            "xmp:CreatorTool",
+            "exif:ImageUniqueID",
         )
 
         fun isRawFormat(mimeType: String, fileName: String): Boolean =
