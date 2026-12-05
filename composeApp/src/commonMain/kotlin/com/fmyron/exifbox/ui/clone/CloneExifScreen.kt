@@ -16,10 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -66,7 +63,9 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 fun CloneExifScreen(
     sourceBundle: PhotoMetadataBundle?,
     targetAssets: List<PhotoAssetRef>,
+    selectedItemIds: Set<String>?,
     isProcessing: Boolean,
+    onSelectedItemIdsChange: (Set<String>) -> Unit,
     onPickTargetPhotos: () -> Unit,
     onApplyClone: (MetadataPatch) -> Unit,
     onBack: () -> Unit,
@@ -75,8 +74,9 @@ fun CloneExifScreen(
     val items = remember(sourceBundle, s) {
         sourceBundle?.let { ExifClonePlanner.extractCloneableItems(it, s) }.orEmpty()
     }
-    var selectedIds by remember(sourceBundle) {
-        mutableStateOf(items.map { it.id }.toSet())
+    val allItemIds = remember(items) { items.map { it.id }.toSet() }
+    val selectedIds = remember(selectedItemIds, allItemIds) {
+        selectedItemIds?.intersect(allItemIds) ?: allItemIds
     }
     val allSelected = items.isNotEmpty() && selectedIds.size == items.size
     val canApply = sourceBundle != null &&
@@ -273,11 +273,7 @@ fun CloneExifScreen(
                                     checked = allSelected,
                                     onCheckedChange = { checked ->
                                         if (isProcessing) return@CheckboxPreference
-                                        selectedIds = if (checked) {
-                                            items.map { it.id }.toSet()
-                                        } else {
-                                            emptySet()
-                                        }
+                                        onSelectedItemIdsChange(if (checked) allItemIds else emptySet())
                                     },
                                 )
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -305,11 +301,7 @@ fun CloneExifScreen(
                                 checked = item.id in selectedIds,
                                 onCheckedChange = { checked ->
                                     if (isProcessing) return@CheckboxPreference
-                                    selectedIds = if (checked) {
-                                        selectedIds + item.id
-                                    } else {
-                                        selectedIds - item.id
-                                    }
+                                    onSelectedItemIdsChange(if (checked) selectedIds + item.id else selectedIds - item.id)
                                 },
                             )
                         }

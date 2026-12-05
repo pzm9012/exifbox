@@ -52,6 +52,9 @@ class ExifEditorController(
     var cloneTargetAssets by mutableStateOf<List<PhotoAssetRef>>(emptyList())
         private set
 
+    var cloneSelectedItemIds by mutableStateOf<Set<String>?>(null)
+        private set
+
     var showCloneSaveSheet by mutableStateOf(false)
         private set
 
@@ -70,8 +73,14 @@ class ExifEditorController(
     private fun clearCloneState() {
         galleryPickForClone = false
         cloneTargetAssets = emptyList()
+        cloneSelectedItemIds = null
         pendingClonePatch = null
         showCloneSaveSheet = false
+    }
+
+    fun updateCloneSelectedItemIds(ids: Set<String>) {
+        if (state.isProcessing) return
+        cloneSelectedItemIds = ids
     }
 
     private fun drainPendingSharedImport() {
@@ -287,16 +296,18 @@ class ExifEditorController(
         }
     }
 
-    fun canModifyCloneTargets(): Boolean {
-        return repository.supportsInPlaceExifEdit &&
-            cloneTargetAssets.isNotEmpty() &&
-            cloneTargetAssets.all { it.canModifyOriginal }
+    fun canModifyCloneTargets(patch: MetadataPatch? = pendingClonePatch): Boolean {
+        if (cloneTargetAssets.isEmpty() || !cloneTargetAssets.all { it.canModifyOriginal }) return false
+        if (repository.supportsInPlaceExifEdit) return true
+        return patch != null && patch.isTimeOrLocationOnly()
     }
 
-    fun cloneInPlaceDisableReason(): String? {
-        if (!repository.supportsInPlaceExifEdit) return appStrings().clonePlatformUnsupportedReason
+    fun cloneInPlaceDisableReason(patch: MetadataPatch? = pendingClonePatch): String? {
         if (cloneTargetAssets.any { !it.canModifyOriginal }) {
             return appStrings().cloneTargetsReadOnlyReason
+        }
+        if (!repository.supportsInPlaceExifEdit && (patch == null || !patch.isTimeOrLocationOnly())) {
+            return appStrings().inPlaceIosLimitedReason
         }
         return null
     }

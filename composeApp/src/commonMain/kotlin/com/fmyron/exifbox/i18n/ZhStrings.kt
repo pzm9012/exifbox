@@ -67,7 +67,7 @@ object ZhStrings : AppStrings {
     override val cloneEmptyExifMessage = "当前源照片没有可克隆的 EXIF 信息"
     override val selectAll = "全选"
     override fun selectedItemsSummary(selected: Int, total: Int) = "已选择 $selected / $total 项"
-    override val cloneLocationLabel = "位置信息 (GPS)"
+    override val cloneLocationLabel = "位置信息（仅经纬度）"
 
     private val tagLabels = mapOf(
         "DateTimeOriginal" to "拍摄时间",
@@ -284,7 +284,6 @@ object ZhStrings : AppStrings {
         }
     override val cloneTargetSameAsSourceToast = "目标照片不能与当前原照片相同"
     override val cloneTargetAutoExcludedToast = "已自动排除与原照片相同的照片"
-    override val clonePlatformUnsupportedReason = "当前平台暂不支持修改原图"
     override val cloneTargetsReadOnlyReason = "所选目标照片包含只读或不支持原图写入的格式，请另存为新图"
     override val cloningExifStatus = "正在克隆 EXIF..."
     override val userCancelledWritePermissionStatus = "用户取消了原图修改授权"

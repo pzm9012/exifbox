@@ -497,10 +497,10 @@ class AndroidExifRepository(
         }
 
         patch.rawTagRemovals.forEach { tag ->
-            if (tag !in PROTECTED_TAGS) exif.setAttribute(tag, null)
+            if (tag !in PROTECTED_TAGS && tag !in READ_ONLY_TAGS) exif.setAttribute(tag, null)
         }
         patch.rawTagOverrides.forEach { (tag, value) ->
-            if (tag !in PROTECTED_TAGS) {
+            if (tag !in PROTECTED_TAGS && tag !in READ_ONLY_TAGS) {
                 when {
                     tag == ExifInterface.TAG_XMP -> setUtf8XmpAttribute(exif, value)
                     tag in TEXT_TAGS -> setUtf8Attribute(exif, tag, value)
@@ -706,7 +706,7 @@ class AndroidExifRepository(
                 key = tag,
                 displayValue = value,
                 rawValue = value,
-                isWritable = canWrite && tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS,
+                isWritable = canWrite && tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in READ_ONLY_TAGS,
             )
         }
 
@@ -1100,6 +1100,13 @@ class AndroidExifRepository(
             ExifInterface.TAG_COLOR_SPACE,
             ExifInterface.TAG_IMAGE_WIDTH,
             ExifInterface.TAG_IMAGE_LENGTH,
+        )
+
+        /** 业务约定只读标签（不提供时区编辑；隐私清理 TIME 模式仍可按 TIME_TAGS 清除）。 */
+        private val READ_ONLY_TAGS = setOf(
+            ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+            ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+            ExifInterface.TAG_OFFSET_TIME,
         )
 
         private val GPS_TAGS = listOf(

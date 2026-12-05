@@ -310,7 +310,9 @@ fun ExifEditorApp(
                         CloneExifScreen(
                             sourceBundle = state.primaryBundle,
                             targetAssets = controller.cloneTargetAssets,
+                            selectedItemIds = controller.cloneSelectedItemIds,
                             isProcessing = state.isProcessing,
+                            onSelectedItemIdsChange = controller::updateCloneSelectedItemIds,
                             onPickTargetPhotos = {
                                 controller.openCloneTargetPicker(
                                     photoPicker = photoPicker,

@@ -67,7 +67,7 @@ object EnStrings : AppStrings {
     override val cloneEmptyExifMessage = "No cloneable EXIF metadata found in this photo"
     override val selectAll = "Select All"
     override fun selectedItemsSummary(selected: Int, total: Int) = "$selected / $total selected"
-    override val cloneLocationLabel = "Location (GPS)"
+    override val cloneLocationLabel = "Location (Lat/Lon only)"
 
     private val tagLabels = mapOf(
         "DateTimeOriginal" to "Date Taken",
@@ -286,7 +286,6 @@ object EnStrings : AppStrings {
         }
     override val cloneTargetSameAsSourceToast = "Target photo cannot be the same as the source photo"
     override val cloneTargetAutoExcludedToast = "Automatically excluded photos identical to the source"
-    override val clonePlatformUnsupportedReason = "In-place editing is not supported on this platform"
     override val cloneTargetsReadOnlyReason = "Selected target photos contain read-only or unsupported formats; please save as new"
     override val cloningExifStatus = "Cloning EXIF..."
     override val userCancelledWritePermissionStatus = "Write permission was cancelled"

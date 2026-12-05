@@ -61,6 +61,11 @@ object ExifClonePlanner {
         "ColorSpace",
         "ImageWidth",
         "ImageLength",
+        "PixelXDimension",
+        "PixelYDimension",
+        "OffsetTimeOriginal",
+        "OffsetTimeDigitized",
+        "OffsetTime",
     )
 
     fun extractCloneableItems(source: PhotoMetadataBundle, strings: AppStrings = appStrings()): List<CloneExifItem> {
@@ -85,13 +90,14 @@ object ExifClonePlanner {
         val seenKeys = mutableSetOf<String>()
         source.rawTags.forEach { tag ->
             if (!tag.isWritable) return@forEach
-            if (tag.group == "File/Asset" || tag.group == "XMP") return@forEach
-            if (tag.key in EXCLUDED_CLONE_KEYS || tag.key in GPS_RAW_KEYS) return@forEach
+            if (tag.group == "File/Asset" || tag.group == "XMP" || tag.group == "GPS") return@forEach
+            val shortKey = tag.key.substringAfter(':')
+            if (shortKey in EXCLUDED_CLONE_KEYS || shortKey in GPS_RAW_KEYS) return@forEach
             if (!seenKeys.add(tag.key)) return@forEach
             if (tag.rawValue.isBlank()) return@forEach
 
-            val friendly = strings.exifTagLabel(tag.key)
-            val label = if (friendly != null) "$friendly (${tag.key})" else tag.key
+            val friendly = strings.exifTagLabel(shortKey)
+            val label = if (friendly != null) "$friendly ($shortKey)" else tag.key
             items += CloneExifItem(
                 id = tag.key,
                 label = label,
@@ -126,7 +132,7 @@ object ExifClonePlanner {
             }
             val key = item.tagKey ?: return@forEach
             val value = item.rawValue ?: return@forEach
-            when (key) {
+            when (key.substringAfter(':')) {
                 "DateTimeOriginal" -> newDateTimeOriginal = value
                 "Artist" -> newArtist = value
                 "Software" -> newSoftware = value

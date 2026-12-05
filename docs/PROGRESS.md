@@ -48,7 +48,7 @@
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
-- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(7) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(7) / `AndroidExifUtf8Test`(5)，共 65 例。
+- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(15) / `ExifClonePlannerTest`(4) / `AppStringsTest`(2) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(10) / `AndroidExifUtf8Test`(5)，共 82 例。
 - **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权（设置页可选；当前默认照片入口已切换为应用内置选择器）。
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
@@ -56,6 +56,8 @@
 - **照片查看器与顶栏模糊（2026-12-05）**：全屏查看器支持双击/双指缩放与翻页，手机编辑页缩略图可点开；8 个页面顶栏统一 `BlurredTopBarBox` 毛玻璃（`isRuntimeShaderSupported()` 守卫，见 LEARNINGS A13）；设置页新增界面风格、主题明暗、模糊、预测性返回开关。
 - **内置选择器分页与权限降级（2026-12-05）**：相册按页增量加载（`PlatformGallerySource.DEFAULT_PAGE_SIZE`，滚到底自动续页，没有总量上限），文件夹清单通过 `loadGalleryFolders()` 向 MediaStore 全量查询并显示张数，选中后按 `bucketId` 重新分页；分页/合并/文件夹拼接抽到 `GalleryPaging` 并有单测；支持 Android 14 部分授权（`READ_MEDIA_VISUAL_USER_SELECTED`）；权限被永久拒绝时给出「去设置」入口。
 - **移除时区编辑能力（2026-12-05）**：产品决定不提供时区修改，`MetadataPatch.newOffsetTime`、`BatchTimePlan.offsetTime`、`COMMON_OFFSETS`、时间弹窗偏移列与两端 `OffsetTime*` 写入全部删除；`OffsetTime*` 只读，换算统一用 `currentUtcOffsetMinutes()`（设备当前时区），文件名时间戳解析也用它。
+- **克隆 EXIF（2026-12-05）**：照片编辑页菜单首位新增「克隆 EXIF」二级页（`CloneExifScreen` + `ExifClonePlanner`），支持选择目标照片（校验不能与原照片相同，展示可读路径）、按项懒加载 EXIF 勾选列表（默认全选、勾选状态上提至 Controller 防丢失，自动排除方向/色彩空间/宽高/XMP/时区，位置项注明仅经纬度）、顶栏对勾应用；原图克隆前落盘快照进 `historyBatches` 并在历史页带「克隆」小字标签支持一键撤销；iOS 端仅时间/位置克隆放开原地快速写入。
+- **中英多语言支持（2026-12-05）**：新增 `i18n` 模块（`AppLanguage` / `AppStrings` / `ZhStrings` / `EnStrings`），中文系统语言展示中文，其余非中文语言自动切换为英语，覆盖全部页面、弹窗、控制器状态/Toast 与 Android/iOS 平台错误提示。
 
 ## 4. 部分完成与缺口（重要）
 

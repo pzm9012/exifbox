@@ -263,7 +263,6 @@ interface AppStrings {
     fun loadedPhotosStatus(append: Boolean, loadedCount: Int, failedCount: Int, firstError: String?): String
     val cloneTargetSameAsSourceToast: String
     val cloneTargetAutoExcludedToast: String
-    val clonePlatformUnsupportedReason: String
     val cloneTargetsReadOnlyReason: String
     val cloningExifStatus: String
     val userCancelledWritePermissionStatus: String

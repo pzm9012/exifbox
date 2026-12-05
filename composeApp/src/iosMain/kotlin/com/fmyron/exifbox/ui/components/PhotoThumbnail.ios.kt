@@ -71,6 +71,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.coroutines.resume
 
 /** 全屏查看器允许的最大解码边长；超出即降采样，避免多份全尺寸位图叠在内存里。 */
+private const val THUMBNAIL_MAX_PIXEL_SIZE = 512
 private const val VIEWER_MAX_PIXEL_SIZE = 2048
 
 @Composable
@@ -119,11 +120,8 @@ private suspend fun loadIosThumbnailBitmap(
         requestThumbnailUiImage(phAsset, highResolution)
     } else {
         withContext(Dispatchers.Default) {
-            if (highResolution) {
-                downsampleImageFile(asset.uriOrPath, VIEWER_MAX_PIXEL_SIZE)
-            } else {
-                UIImage.imageWithContentsOfFile(asset.uriOrPath)
-            }
+            val maxPixels = if (highResolution) VIEWER_MAX_PIXEL_SIZE else THUMBNAIL_MAX_PIXEL_SIZE
+            downsampleImageFile(asset.uriOrPath, maxPixels)
         }
     }
     if (uiImage == null) return null

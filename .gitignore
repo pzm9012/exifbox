@@ -14,3 +14,4 @@ captures/
 *.aab
 *.ipa
 gradle/gradle-daemon-jvm.properties
+androidApp/release/

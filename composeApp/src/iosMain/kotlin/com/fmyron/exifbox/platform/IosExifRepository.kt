@@ -484,12 +484,12 @@ class IosExifRepository : PlatformExifRepository {
                 }
 
                 patch.rawTagRemovals.forEach { path ->
-                    if (path !in PROTECTED_IOS_KEYS) {
+                    if (path !in PROTECTED_IOS_KEYS && path !in READ_ONLY_IOS_KEYS) {
                         removeMetadataPath(mutableMetadata, path)
                     }
                 }
                 patch.rawTagOverrides.forEach { (path, value) ->
-                    if (path !in PROTECTED_IOS_KEYS) {
+                    if (path !in PROTECTED_IOS_KEYS && path !in READ_ONLY_IOS_KEYS) {
                         setMetadataString(mutableMetadata, path, value)
                     }
                 }
@@ -661,7 +661,7 @@ class IosExifRepository : PlatformExifRepository {
                     key = fullKey,
                     displayValue = v,
                     rawValue = v,
-                    isWritable = canWrite && fullKey !in PROTECTED_IOS_KEYS,
+                    isWritable = canWrite && fullKey !in PROTECTED_IOS_KEYS && fullKey !in READ_ONLY_IOS_KEYS,
                 )
             }
         }
@@ -831,6 +831,13 @@ class IosExifRepository : PlatformExifRepository {
             "exif:PixelYDimension",
             "tiff:ImageWidth",
             "tiff:ImageLength",
+        )
+
+        /** 业务约定只读标签（不提供时区编辑；隐私清理 TIME 模式仍可清除）。 */
+        private val READ_ONLY_IOS_KEYS = setOf(
+            "exif:OffsetTimeOriginal",
+            "exif:OffsetTimeDigitized",
+            "exif:OffsetTime",
         )
 
         fun isRawFormat(mimeType: String, fileName: String): Boolean =

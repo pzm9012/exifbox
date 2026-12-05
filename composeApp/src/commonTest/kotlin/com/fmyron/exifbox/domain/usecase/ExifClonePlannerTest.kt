@@ -38,6 +38,9 @@ class ExifClonePlannerTest {
             RawMetadataTag("TIFF", "Software", "ExifBox", "ExifBox", true),
             RawMetadataTag("TIFF", "Orientation", "1", "1", true),
             RawMetadataTag("EXIF", "ColorSpace", "1", "1", true),
+            RawMetadataTag("EXIF", "OffsetTimeOriginal", "+08:00", "+08:00", true),
+            RawMetadataTag("EXIF", "OffsetTimeDigitized", "+08:00", "+08:00", true),
+            RawMetadataTag("EXIF", "OffsetTime", "+08:00", "+08:00", true),
             RawMetadataTag("GPS", "GPSLatitude", "39/1,54/1,1512/100", "39/1,54/1,1512/100", true),
             RawMetadataTag("XMP", "Xmp", "<xmp/>", "<xmp/>", true),
             RawMetadataTag("File/Asset", "FileName", "IMG_001.jpg", "IMG_001.jpg", false),
@@ -65,6 +68,9 @@ class ExifClonePlannerTest {
         assertTrue(items.first().displayValue.contains("N") && items.first().displayValue.contains("E"))
         assertFalse("Orientation" in ids)
         assertFalse("ColorSpace" in ids)
+        assertFalse("OffsetTimeOriginal" in ids)
+        assertFalse("OffsetTimeDigitized" in ids)
+        assertFalse("OffsetTime" in ids)
         assertFalse("GPSLatitude" in ids)
         assertFalse("Xmp" in ids)
         assertFalse("FileName" in ids)
@@ -115,5 +121,44 @@ class ExifClonePlannerTest {
         assertTrue(ExifClonePlanner.isSamePhoto(src, src))
         assertTrue(ExifClonePlanner.isSamePhoto(src, sameByPath))
         assertFalse(ExifClonePlanner.isSamePhoto(src, different))
+    }
+
+    @Test
+    fun handlesIosPrefixedTagKeysForFilteringLabelsAndTimeOnlyPatch() {
+        val iosBundle = PhotoMetadataBundle(
+            asset = PhotoAssetRef(
+                id = "ios-1",
+                uriOrPath = "ph://1",
+                fileName = "IMG_IOS.heic",
+                mimeType = "image/heic",
+                canModifyOriginal = true,
+            ),
+            structured = StructuredMetadata(
+                dateTimeOriginal = "2026:05:01 12:30:00",
+                latitudeWgs84 = 35.6762,
+                longitudeWgs84 = 139.6503,
+            ),
+            rawTags = listOf(
+                RawMetadataTag("EXIF", "exif:DateTimeOriginal", "2026:05:01 12:30:00", "2026:05:01 12:30:00", true),
+                RawMetadataTag("EXIF", "exif:OffsetTimeOriginal", "+09:00", "+09:00", true),
+                RawMetadataTag("EXIF", "exif:ColorSpace", "1", "1", true),
+                RawMetadataTag("TIFF", "tiff:Orientation", "1", "1", true),
+                RawMetadataTag("TIFF", "tiff:Artist", "Taro", "Taro", true),
+                RawMetadataTag("GPS", "gps:Latitude", "35.6762", "35.6762", true),
+            ),
+        )
+        val items = ExifClonePlanner.extractCloneableItems(iosBundle)
+        assertEquals(
+            listOf(ExifClonePlanner.LOCATION_ITEM_ID, "exif:DateTimeOriginal", "tiff:Artist"),
+            items.map { it.id },
+        )
+
+        val timeOnlyPatch = ExifClonePlanner.buildPatch(
+            source = iosBundle,
+            items = items,
+            selectedIds = setOf(ExifClonePlanner.LOCATION_ITEM_ID, "exif:DateTimeOriginal"),
+        )
+        assertTrue(timeOnlyPatch.isTimeOrLocationOnly())
+        assertEquals("2026:05:01 12:30:00", timeOnlyPatch.newDateTimeOriginal)
     }
 }
