@@ -28,27 +28,29 @@ import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import com.fmyron.exifbox.ui.theme.AppBasicComponent
+import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppCardListGroup
+import com.fmyron.exifbox.ui.theme.AppDialogAction
+import com.fmyron.exifbox.ui.theme.AppSearchIcon
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.AppIconButton
+import com.fmyron.exifbox.ui.theme.AppTextButton
+import com.fmyron.exifbox.ui.theme.AppTextField
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.AppWindowDialog
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Filter
 import top.yukonga.miuix.kmp.icon.symbol.Lock
-import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.window.WindowDialog
+
 
 /**
  * 原始元数据列表视图：按 EXIF / TIFF / GPS / XMP / File/Asset 分组折叠展示，
@@ -85,20 +87,20 @@ fun RawTagsScreen(
         filtered.groupBy { it.group }
     }
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = s.rawTagsTitle,
                     largeTitle = s.rawTagsTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                 navigationIcon = { BackNavigationIcon(onBack) },
                 actions = {
-                    IconButton(onClick = { onlyModified = !onlyModified }) {
+                    AppIconButton(onClick = { onlyModified = !onlyModified }) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Filter),
                             contentDescription = if (onlyModified) s.rawTagsShowAll else s.rawTagsOnlyModified,
@@ -124,14 +126,13 @@ fun RawTagsScreen(
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding()),
         ) {
-            TextField(
+            AppTextField(
                 value = query,
                 onValueChange = { query = it },
                 label = s.rawTagsSearchLabel,
                 useLabelAsPlaceholder = true,
                 leadingIcon = {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                    AppSearchIcon(
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(start = 16.dp).size(18.dp),
@@ -146,7 +147,7 @@ fun RawTagsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -156,10 +157,10 @@ fun RawTagsScreen(
             ) {
                 if (groupedTags.isEmpty()) {
                     item(key = "empty") {
-                        Card(
+                        AppCard(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .padding(bottom = 12.dp),
                             insideMargin = PaddingValues(16.dp),
                         ) {
@@ -210,13 +211,14 @@ fun RawTagsScreen(
 
                     if (!isCollapsed) {
                         item(key = "card_$group") {
-                            Card(
+                            AppCardListGroup(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp)
+                                    .padding(horizontal = appCardHorizontalPadding())
                                     .padding(bottom = 12.dp),
                             ) {
                                 groupItems.forEach { tag ->
+                                    item {
                                     val overrideVal = overrides[tag.key]
                                     val isRemoved = tag.key in removals
                                     val isModified = overrideVal != null || isRemoved
@@ -227,25 +229,17 @@ fun RawTagsScreen(
                                         else -> tag.displayValue
                                     }
                                     val titleColor = when {
-                                        isModified -> BasicComponentDefaults.titleColor(
-                                            color = MiuixTheme.colorScheme.primary,
-                                        )
-                                        !tag.isWritable -> BasicComponentDefaults.titleColor(
-                                            color = MiuixTheme.colorScheme.disabledOnSurface,
-                                        )
-                                        else -> BasicComponentDefaults.titleColor()
+                                        isModified -> MiuixTheme.colorScheme.primary
+                                        !tag.isWritable -> MiuixTheme.colorScheme.disabledOnSurface
+                                        else -> null
                                     }
                                     val summaryColor = when {
-                                        isRemoved -> BasicComponentDefaults.summaryColor(
-                                            color = MiuixTheme.colorScheme.error,
-                                        )
-                                        overrideVal != null -> BasicComponentDefaults.summaryColor(
-                                            color = MiuixTheme.colorScheme.primary,
-                                        )
-                                        else -> BasicComponentDefaults.summaryColor()
+                                        isRemoved -> MiuixTheme.colorScheme.error
+                                        overrideVal != null -> MiuixTheme.colorScheme.primary
+                                        else -> null
                                     }
 
-                                    BasicComponent(
+                                    AppBasicComponent(
                                         title = tag.key,
                                         titleColor = titleColor,
                                         summary = summaryText,
@@ -281,6 +275,7 @@ fun RawTagsScreen(
                                             }
                                         },
                                     )
+                                    }
                                 }
                             }
                         }
@@ -293,60 +288,50 @@ fun RawTagsScreen(
 
     val currentTag = editingTag
     val hasTagModification = currentTag != null && (currentTag.key in overrides || currentTag.key in removals)
-    WindowDialog(
+    AppWindowDialog(
         show = currentTag != null,
         title = currentTag?.key ?: "",
         summary = currentTag?.let { s.rawTagsOriginalValue(it.rawValue) },
         onDismissRequest = { editingTag = null },
+        negativeAction = AppDialogAction(text = s.cancel, onClick = { editingTag = null }),
+        neutralAction = currentTag?.let { tag ->
+            if (hasTagModification) {
+                AppDialogAction(
+                    text = s.restore,
+                    onClick = {
+                        onRevertTag(tag.key)
+                        editingTag = null
+                    },
+                )
+            } else {
+                AppDialogAction(
+                    text = s.delete,
+                    onClick = {
+                        onMarkRemoval(tag.key)
+                        editingTag = null
+                    },
+                )
+            }
+        },
+        positiveAction = currentTag?.let { tag ->
+            AppDialogAction(
+                text = s.apply,
+                primary = true,
+                onClick = {
+                    onSetOverride(tag.key, editValueInput)
+                    editingTag = null
+                },
+            )
+        },
     ) {
         if (currentTag != null) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextField(
-                    value = editValueInput,
-                    onValueChange = { editValueInput = it },
-                    label = s.rawTagsInputLabel,
-                    textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TextButton(
-                        text = s.cancel,
-                        onClick = { editingTag = null },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (hasTagModification) {
-                        TextButton(
-                            text = s.restore,
-                            onClick = {
-                                onRevertTag(currentTag.key)
-                                editingTag = null
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else {
-                        TextButton(
-                            text = s.delete,
-                            onClick = {
-                                onMarkRemoval(currentTag.key)
-                                editingTag = null
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    TextButton(
-                        text = s.apply,
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = {
-                            onSetOverride(currentTag.key, editValueInput)
-                            editingTag = null
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+            AppTextField(
+                value = editValueInput,
+                onValueChange = { editValueInput = it },
+                label = s.rawTagsInputLabel,
+                textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

@@ -7,6 +7,7 @@ kotlinx-serialization = "1.13.0"
 androidx-activity = "1.13.0"
 androidx-exifinterface = "1.4.1"
 miuix = "0.9.5-rc04"
+coui = "2.1.0"
 coil = "3.6.3"
 
 [libraries]
@@ -26,6 +27,9 @@ miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol", vers
 miuix-squircle = { module = "top.yukonga.miuix.kmp:miuix-squircle", version.ref = "miuix" }
 miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur", version.ref = "miuix" }
+
+coui-ui = { module = "io.github.suqi8.coui.kmp:coui-ui", version.ref = "coui" }
+coui-preference = { module = "io.github.suqi8.coui.kmp:coui-preference", version.ref = "coui" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

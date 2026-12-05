@@ -145,6 +145,8 @@ interface AppStrings {
     val styleMiuix: String
     val styleMiuixMonet: String
     val styleMiuixMonetBlue: String
+    val styleCoui: String
+    val styleCouiMonet: String
     val settingsUiStyleTitle: String
     val themeFollowSystem: String
     val themeLight: String

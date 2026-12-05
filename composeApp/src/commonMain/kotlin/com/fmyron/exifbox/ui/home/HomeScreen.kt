@@ -13,16 +13,16 @@ import com.fmyron.exifbox.ui.components.SelectPhotosCard
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
+import com.fmyron.exifbox.ui.theme.AppDropdownMenuItem
+import com.fmyron.exifbox.ui.theme.AppIconButton
+import com.fmyron.exifbox.ui.theme.AppMoreIcon
+import com.fmyron.exifbox.ui.theme.AppOverlayIconDropdownMenu
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.WorldClock
-import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -36,30 +36,27 @@ fun HomeScreen(
     val s = strings()
     val backdrop = rememberTopBarBackdrop()
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = "ExifBox",
                     largeTitle = "ExifBox",
                     color = topBarContainerColor(backdrop),
                     actions = {
-                        IconButton(onClick = onOpenHistory) {
+                        AppIconButton(onClick = onOpenHistory) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.WorldClock),
                                 contentDescription = s.historyTitle,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
-                        OverlayIconDropdownMenu(
-                            entry = DropdownEntry(
-                                items = listOf(
-                                    DropdownItem(text = s.settings, onClick = onOpenSettings),
-                                ),
+                        AppOverlayIconDropdownMenu(
+                            items = listOf(
+                                AppDropdownMenuItem(text = s.settings, onClick = onOpenSettings),
                             ),
                         ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                            AppMoreIcon(
                                 contentDescription = s.more,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
@@ -78,7 +75,7 @@ fun HomeScreen(
         ) {
             SelectPhotosCard(
                 onPickPhotos = onPickPhotos,
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier.padding(horizontal = appCardHorizontalPadding()),
             )
         }
     }

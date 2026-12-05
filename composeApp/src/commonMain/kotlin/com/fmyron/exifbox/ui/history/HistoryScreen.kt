@@ -30,18 +30,19 @@ import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
-import top.yukonga.miuix.kmp.basic.Card
+import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppTextButton
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Undo
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 撤销修改页面：展示本地记录的原图修改批次，支持一键还原修改前的元数据快照。
@@ -54,13 +55,13 @@ fun HistoryScreen(
     isProcessing: Boolean = false,
 ) {
     val s = strings()
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = s.historyTitle,
                     largeTitle = s.historyTitle,
                     color = topBarContainerColor(backdrop),
@@ -78,7 +79,7 @@ fun HistoryScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -88,10 +89,10 @@ fun HistoryScreen(
             ) {
                 if (batches.isEmpty()) {
                     item {
-                        Card(
+                        AppCard(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .padding(bottom = 12.dp),
                             insideMargin = PaddingValues(16.dp),
                         ) {
@@ -104,10 +105,10 @@ fun HistoryScreen(
                     }
                 } else {
                     items(batches, key = { it.batchId }) { batch ->
-                        Card(
+                        AppCard(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .padding(bottom = 12.dp),
                             insideMargin = PaddingValues(16.dp),
                         ) {
@@ -153,9 +154,10 @@ fun HistoryScreen(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 if (!batch.reverted) {
-                                    TextButton(
+                                    AppTextButton(
                                         text = s.historyUndoButton,
                                         enabled = !isProcessing,
+                                        minWidth = 64.dp,
                                         onClick = { onRestoreBatch(batch) },
                                     )
                                 } else {

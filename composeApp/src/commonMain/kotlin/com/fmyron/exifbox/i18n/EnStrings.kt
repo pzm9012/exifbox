@@ -160,6 +160,8 @@ object EnStrings : AppStrings {
     override val styleMiuix = "Miuix"
     override val styleMiuixMonet = "Miuix (Monet)"
     override val styleMiuixMonetBlue = "Miuix (Monet Blue)"
+    override val styleCoui = "COUI"
+    override val styleCouiMonet = "COUI (Monet)"
     override val settingsUiStyleTitle = "UI Style"
     override val themeFollowSystem = "Follow System"
     override val themeLight = "Light"

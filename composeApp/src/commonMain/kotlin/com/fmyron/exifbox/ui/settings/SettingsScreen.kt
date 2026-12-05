@@ -18,17 +18,17 @@ import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
+import com.fmyron.exifbox.ui.theme.AppArrowPreference
+import com.fmyron.exifbox.ui.theme.AppCardListGroup
+import com.fmyron.exifbox.ui.theme.AppOverlayDropdownPreference
+import com.fmyron.exifbox.ui.theme.AppPreferenceEndValueText
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppSmallTitle
+import com.fmyron.exifbox.ui.theme.AppSwitchPreference
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 
 /**
  * 设置页：照片选择器模式、媒体管理权限、主题与「关于」入口。
@@ -47,13 +47,13 @@ fun SettingsScreen(
     onAppearanceChange: (AppearanceConfig) -> Unit = {},
 ) {
     val s = strings()
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = s.settings,
                     largeTitle = s.settings,
                     color = topBarContainerColor(backdrop),
@@ -71,7 +71,7 @@ fun SettingsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -86,131 +86,139 @@ fun SettingsScreen(
                         SaveModePreference.SAVE_AS_NEW,
                         SaveModePreference.ASK_EVERY_TIME,
                     )
-                    Card(
+                    AppCardListGroup(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                     ) {
                         if (showPicker) {
-                            val pickerModes = listOf(
-                                PhotoPickerMode.SYSTEM,
-                                PhotoPickerMode.DOCUMENTS,
-                                PhotoPickerMode.APPLICATION,
-                            )
-                            val pickerSummary = when (photoPickerMode) {
-                                PhotoPickerMode.SYSTEM -> s.pickerSystemSummary
-                                PhotoPickerMode.DOCUMENTS -> s.pickerDocumentsSummary
-                                PhotoPickerMode.APPLICATION -> s.pickerAppSummary
+                            item {
+                                val pickerModes = listOf(
+                                    PhotoPickerMode.SYSTEM,
+                                    PhotoPickerMode.DOCUMENTS,
+                                    PhotoPickerMode.APPLICATION,
+                                )
+                                val pickerSummary = when (photoPickerMode) {
+                                    PhotoPickerMode.SYSTEM -> s.pickerSystemSummary
+                                    PhotoPickerMode.DOCUMENTS -> s.pickerDocumentsSummary
+                                    PhotoPickerMode.APPLICATION -> s.pickerAppSummary
+                                }
+                                AppOverlayDropdownPreference(
+                                    items = listOf(s.pickerSystemName, s.pickerDocumentsName, s.pickerAppName),
+                                    selectedIndex = pickerModes.indexOf(photoPickerMode).coerceAtLeast(0),
+                                    title = s.pickerSettingTitle,
+                                    summary = pickerSummary,
+                                    showValue = true,
+                                    onSelectedIndexChange = { index ->
+                                        onPhotoPickerModeChange(pickerModes[index])
+                                    },
+                                )
                             }
-                            OverlayDropdownPreference(
-                                items = listOf(s.pickerSystemName, s.pickerDocumentsName, s.pickerAppName),
-                                selectedIndex = pickerModes.indexOf(photoPickerMode).coerceAtLeast(0),
-                                title = s.pickerSettingTitle,
-                                summary = pickerSummary,
-                                showValue = true,
-                                onSelectedIndexChange = { index ->
-                                    onPhotoPickerModeChange(pickerModes[index])
-                                },
-                            )
                         }
                         if (mediaManagementOptions != null) {
-                            ArrowPreference(
-                                title = s.mediaManagementTitle,
-                                summary = if (mediaManagementOptions.isGranted) {
-                                    s.mediaManagementGrantedSummary
-                                } else {
-                                    s.mediaManagementUngrantedSummary
+                            item {
+                                AppArrowPreference(
+                                    title = s.mediaManagementTitle,
+                                    summary = if (mediaManagementOptions.isGranted) {
+                                        s.mediaManagementGrantedSummary
+                                    } else {
+                                        s.mediaManagementUngrantedSummary
+                                    },
+                                    endActions = {
+                                        AppPreferenceEndValueText(
+                                            text = if (mediaManagementOptions.isGranted) s.mediaManagementGrantedState else s.mediaManagementUngrantedState,
+                                        )
+                                    },
+                                    onClick = mediaManagementOptions.onOpenSettings,
+                                )
+                            }
+                        }
+                        item {
+                            AppOverlayDropdownPreference(
+                                items = listOf(s.saveModeModifyOriginal, s.saveModeSaveAsNew, s.saveModeAskEveryTime),
+                                selectedIndex = savePrefModes.indexOf(saveModePreference).coerceAtLeast(0),
+                                title = s.saveModeSettingTitle,
+                                showValue = true,
+                                onSelectedIndexChange = { index ->
+                                    onSaveModePreferenceChange(savePrefModes[index])
                                 },
-                                endActions = {
-                                    Text(
-                                        text = if (mediaManagementOptions.isGranted) s.mediaManagementGrantedState else s.mediaManagementUngrantedState,
-                                        fontSize = MiuixTheme.textStyles.body2.fontSize,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                    )
-                                },
-                                onClick = mediaManagementOptions.onOpenSettings,
                             )
                         }
-                        OverlayDropdownPreference(
-                            items = listOf(s.saveModeModifyOriginal, s.saveModeSaveAsNew, s.saveModeAskEveryTime),
-                            selectedIndex = savePrefModes.indexOf(saveModePreference).coerceAtLeast(0),
-                            title = s.saveModeSettingTitle,
-                            showValue = true,
-                            onSelectedIndexChange = { index ->
-                                onSaveModePreferenceChange(savePrefModes[index])
-                            },
-                        )
                     }
                 }
 
                 item {
-                    val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MONET, ThemeStyle.MONET_BLUE)
+                    val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MONET, ThemeStyle.MONET_BLUE, ThemeStyle.COUI, ThemeStyle.COUI_MONET)
                     val modeOptions = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
-                    SmallTitle(text = s.settingsSectionTheme)
-                    Card(
+                    AppSmallTitle(text = s.settingsSectionTheme)
+                    AppCardListGroup(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                     ) {
-                        OverlayDropdownPreference(
-                            items = listOf(s.styleMiuix, s.styleMiuixMonet, s.styleMiuixMonetBlue),
-                            selectedIndex = styleOptions.indexOf(appearanceConfig.style).coerceAtLeast(0),
-                            title = s.settingsUiStyleTitle,
-                            showValue = true,
-                            onSelectedIndexChange = { index ->
-                                onAppearanceChange(appearanceConfig.copy(style = styleOptions[index]))
-                            },
-                        )
-                        OverlayDropdownPreference(
-                            items = listOf(s.themeFollowSystem, s.themeLight, s.themeDark),
-                            selectedIndex = modeOptions.indexOf(appearanceConfig.mode).coerceAtLeast(0),
-                            title = s.settingsThemeTitle,
-                            showValue = true,
-                            onSelectedIndexChange = { index ->
-                                onAppearanceChange(appearanceConfig.copy(mode = modeOptions[index]))
-                            },
-                        )
-                        SwitchPreference(
-                            title = s.settingsBlurTitle,
-                            summary = s.settingsBlurSummary,
-                            checked = appearanceConfig.enableBlur,
-                            onCheckedChange = { enabled ->
-                                onAppearanceChange(appearanceConfig.copy(enableBlur = enabled))
-                            },
-                        )
-                        SwitchPreference(
-                            title = s.settingsPredictiveBackTitle,
-                            checked = appearanceConfig.enablePredictiveBack,
-                            onCheckedChange = { enabled ->
-                                onAppearanceChange(appearanceConfig.copy(enablePredictiveBack = enabled))
-                            },
-                        )
+                        item {
+                            AppOverlayDropdownPreference(
+                                items = listOf(s.styleMiuix, s.styleMiuixMonet, s.styleMiuixMonetBlue, s.styleCoui, s.styleCouiMonet),
+                                selectedIndex = styleOptions.indexOf(appearanceConfig.style).coerceAtLeast(0),
+                                title = s.settingsUiStyleTitle,
+                                showValue = true,
+                                onSelectedIndexChange = { index ->
+                                    onAppearanceChange(appearanceConfig.copy(style = styleOptions[index]))
+                                },
+                            )
+                        }
+                        item {
+                            AppOverlayDropdownPreference(
+                                items = listOf(s.themeFollowSystem, s.themeLight, s.themeDark),
+                                selectedIndex = modeOptions.indexOf(appearanceConfig.mode).coerceAtLeast(0),
+                                title = s.settingsThemeTitle,
+                                showValue = true,
+                                onSelectedIndexChange = { index ->
+                                    onAppearanceChange(appearanceConfig.copy(mode = modeOptions[index]))
+                                },
+                            )
+                        }
+                        item {
+                            AppSwitchPreference(
+                                title = s.settingsBlurTitle,
+                                summary = s.settingsBlurSummary,
+                                checked = appearanceConfig.enableBlur,
+                                onCheckedChange = { enabled ->
+                                    onAppearanceChange(appearanceConfig.copy(enableBlur = enabled))
+                                },
+                            )
+                        }
+                        item {
+                            AppSwitchPreference(
+                                title = s.settingsPredictiveBackTitle,
+                                checked = appearanceConfig.enablePredictiveBack,
+                                onCheckedChange = { enabled ->
+                                    onAppearanceChange(appearanceConfig.copy(enablePredictiveBack = enabled))
+                                },
+                            )
+                        }
                     }
                 }
 
                 item {
-                    // SmallTitle 使用 Miuix 默认 insideMargin(28dp, 8dp)，卡片自身 12dp + 内部 16dp，
-                    // 标题与卡片正文都落在 28dp 处；卡片底部 12dp 形成 Miuix 默认的分组间距。
-                    SmallTitle(text = s.settingsSectionOther)
-                    Card(
+                    AppSmallTitle(text = s.settingsSectionOther)
+                    AppCardListGroup(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                     ) {
-                        ArrowPreference(
-                            title = s.about,
-                            endActions = {
-                                Text(
-                                    text = "v$appVersion",
-                                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                )
-                            },
-                            onClick = onOpenAbout,
-                        )
+                        item {
+                            AppArrowPreference(
+                                title = s.about,
+                                endActions = {
+                                    AppPreferenceEndValueText(text = "v$appVersion")
+                                },
+                                onClick = onOpenAbout,
+                            )
+                        }
                     }
                 }
             }

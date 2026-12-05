@@ -47,6 +47,22 @@ class AppearanceDefaultsTest {
     }
 
     @Test
+    fun decodesAndMapsCouiThemeStyles() {
+        assertEquals(ThemeStyle.COUI, AppearanceDefaults.decodeStyle("COUI"))
+        assertEquals(ThemeStyle.COUI_MONET, AppearanceDefaults.decodeStyle("COUI_MONET"))
+        assertEquals("COUI", AppearanceDefaults.encodeStyle(ThemeStyle.COUI))
+        assertEquals("COUI_MONET", AppearanceDefaults.encodeStyle(ThemeStyle.COUI_MONET))
+        assertEquals(
+            io.github.suqi8.coui.kmp.theme.ColorSchemeMode.Dark,
+            AppearanceConfig(style = ThemeStyle.COUI, mode = ThemeMode.DARK).toCouiColorSchemeMode(),
+        )
+        assertEquals(
+            io.github.suqi8.coui.kmp.theme.ColorSchemeMode.MonetSystem,
+            AppearanceConfig(style = ThemeStyle.COUI_MONET, mode = ThemeMode.SYSTEM).toCouiColorSchemeMode(),
+        )
+    }
+
+    @Test
     fun distinguishesDynamicMonetFromFixedMonetBlue() {
         assertEquals(ThemeStyle.MONET_BLUE, AppearanceDefaults.decodeStyle("MONET_BLUE"))
         assertEquals("MONET_BLUE", AppearanceDefaults.encodeStyle(ThemeStyle.MONET_BLUE))

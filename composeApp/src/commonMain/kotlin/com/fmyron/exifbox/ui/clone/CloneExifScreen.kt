@@ -34,27 +34,24 @@ import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Surface
+import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppCheckIcon
+import com.fmyron.exifbox.ui.theme.AppHorizontalDivider
+import com.fmyron.exifbox.ui.theme.AppLinearProgressIndicator
+import com.fmyron.exifbox.ui.theme.AppSurface
+import com.fmyron.exifbox.ui.theme.appCardCornerRadius
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.AppCheckboxPreference
+import com.fmyron.exifbox.ui.theme.AppIconButton
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppSmallTitle
+import com.fmyron.exifbox.ui.theme.AppTextButton
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.squircle.squircleClip
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 克隆 EXIF 二级页：顶部选择目标照片并展示路径，下方展示可勾选的 EXIF 列表（默认全选），
@@ -85,7 +82,7 @@ fun CloneExifScreen(
         selectedIds.isNotEmpty() &&
         !isProcessing
 
-    val cardRadius = CardDefaults.CornerRadius
+    val cardRadius = appCardCornerRadius()
     val topCardShape = remember(cardRadius) {
         RoundedCornerShape(topStart = cardRadius, topEnd = cardRadius)
     }
@@ -93,22 +90,22 @@ fun CloneExifScreen(
         RoundedCornerShape(bottomStart = cardRadius, bottomEnd = cardRadius)
     }
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = s.cloneExifTitle,
                     largeTitle = s.cloneExifTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack, enabled = !isProcessing) },
                     actions = {
-                        IconButton(
+                        AppIconButton(
                             onClick = {
-                                val src = sourceBundle ?: return@IconButton
+                                val src = sourceBundle ?: return@AppIconButton
                                 val patch = ExifClonePlanner.buildPatch(src, items, selectedIds)
                                 if (patch.hasWritableChanges()) {
                                     onApplyClone(patch)
@@ -116,8 +113,7 @@ fun CloneExifScreen(
                             },
                             enabled = canApply,
                         ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                            AppCheckIcon(
                                 contentDescription = s.cloneApplyContentDescription,
                                 tint = if (canApply) {
                                     MiuixTheme.colorScheme.onSurface
@@ -139,7 +135,7 @@ fun CloneExifScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -149,7 +145,7 @@ fun CloneExifScreen(
             ) {
                 if (isProcessing) {
                     item(key = "clone_progress", contentType = "progress") {
-                        LinearProgressIndicator(
+                        AppLinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -159,11 +155,11 @@ fun CloneExifScreen(
 
                 // 1. 顶部：目标照片与选择照片按钮，选择后展示照片路径
                 item(key = "target_section", contentType = "target") {
-                    SmallTitle(text = s.cloneTargetSectionTitle)
-                    Card(
+                    AppSmallTitle(text = s.cloneTargetSectionTitle)
+                    AppCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                         insideMargin = PaddingValues(16.dp),
                     ) {
@@ -181,10 +177,10 @@ fun CloneExifScreen(
                                         color = MiuixTheme.colorScheme.onSurface,
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
-                                    TextButton(
+                                    AppTextButton(
                                         text = s.selectPhotosButton,
                                         enabled = !isProcessing,
-                                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                                        primary = true,
                                         onClick = onPickTargetPhotos,
                                     )
                                 }
@@ -225,7 +221,7 @@ fun CloneExifScreen(
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    TextButton(
+                                    AppTextButton(
                                         text = s.selectPhotosButton,
                                         enabled = !isProcessing,
                                         onClick = onPickTargetPhotos,
@@ -238,15 +234,15 @@ fun CloneExifScreen(
 
                 // 2. 下方：按需懒加载的 EXIF 勾选列表（避免首帧一次性组合数十行 CheckboxPreference 导致进页卡顿）
                 item(key = "exif_section_title", contentType = "title") {
-                    SmallTitle(text = s.cloneExifSectionTitle)
+                    AppSmallTitle(text = s.cloneExifSectionTitle)
                 }
 
                 if (items.isEmpty()) {
                     item(key = "exif_empty", contentType = "empty") {
-                        Card(
+                        AppCard(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .padding(bottom = 12.dp),
                         ) {
                             Text(
@@ -259,24 +255,24 @@ fun CloneExifScreen(
                     }
                 } else {
                     item(key = "exif_select_all", contentType = "select_all") {
-                        Surface(
+                        AppSurface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
+                                .padding(horizontal = appCardHorizontalPadding()),
                             color = MiuixTheme.colorScheme.surfaceContainer,
                             shape = topCardShape,
                         ) {
                             Column {
-                                CheckboxPreference(
+                                AppCheckboxPreference(
                                     title = s.selectAll,
                                     summary = s.selectedItemsSummary(selectedIds.size, items.size),
                                     checked = allSelected,
                                     onCheckedChange = { checked ->
-                                        if (isProcessing) return@CheckboxPreference
+                                        if (isProcessing) return@AppCheckboxPreference
                                         onSelectedItemIdsChange(if (checked) allItemIds else emptySet())
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                AppHorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             }
                         }
                     }
@@ -287,20 +283,20 @@ fun CloneExifScreen(
                         contentType = { _, _ -> "exif_item" },
                     ) { index, item ->
                         val isLast = index == items.lastIndex
-                        Surface(
+                        AppSurface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .then(if (isLast) Modifier.padding(bottom = 12.dp) else Modifier),
                             color = MiuixTheme.colorScheme.surfaceContainer,
                             shape = if (isLast) bottomCardShape else RectangleShape,
                         ) {
-                            CheckboxPreference(
+                            AppCheckboxPreference(
                                 title = item.label,
                                 summary = item.displayValue,
                                 checked = item.id in selectedIds,
                                 onCheckedChange = { checked ->
-                                    if (isProcessing) return@CheckboxPreference
+                                    if (isProcessing) return@AppCheckboxPreference
                                     onSelectedItemIdsChange(if (checked) selectedIds + item.id else selectedIds - item.id)
                                 },
                             )

@@ -1,13 +1,20 @@
 package com.fmyron.exifbox.ui.settings
 
 import androidx.compose.ui.graphics.Color
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode as CouiColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 
-/** 界面风格：Miuix 默认 / Miuix Monet（系统动态取色）/ Miuix Monet 蓝色。 */
+/** 界面风格：Miuix / Miuix Monet（系统动态取色）/ Miuix Monet 蓝色 / COUI / COUI Monet。 */
 enum class ThemeStyle {
     MIUIX,
     MONET,
     MONET_BLUE,
+    COUI,
+    COUI_MONET,
+    ;
+
+    val isCoui: Boolean
+        get() = this == COUI || this == COUI_MONET
 }
 
 /** 主题明暗模式。 */
@@ -25,12 +32,12 @@ data class AppearanceConfig(
     val enablePredictiveBack: Boolean = true,
 ) {
     fun toColorSchemeMode(): ColorSchemeMode = when (style) {
-        ThemeStyle.MIUIX -> when (mode) {
+        ThemeStyle.MIUIX, ThemeStyle.COUI -> when (mode) {
             ThemeMode.SYSTEM -> ColorSchemeMode.System
             ThemeMode.LIGHT -> ColorSchemeMode.Light
             ThemeMode.DARK -> ColorSchemeMode.Dark
         }
-        ThemeStyle.MONET, ThemeStyle.MONET_BLUE -> when (mode) {
+        ThemeStyle.MONET, ThemeStyle.MONET_BLUE, ThemeStyle.COUI_MONET -> when (mode) {
             ThemeMode.SYSTEM -> ColorSchemeMode.MonetSystem
             ThemeMode.LIGHT -> ColorSchemeMode.MonetLight
             ThemeMode.DARK -> ColorSchemeMode.MonetDark
@@ -41,6 +48,19 @@ data class AppearanceConfig(
     fun miuixKeyColor(): Color? = when (style) {
         ThemeStyle.MONET_BLUE -> MIUIX_MONET_BLUE_KEY_COLOR
         else -> null
+    }
+
+    fun toCouiColorSchemeMode(): CouiColorSchemeMode = when (style) {
+        ThemeStyle.COUI, ThemeStyle.MIUIX -> when (mode) {
+            ThemeMode.SYSTEM -> CouiColorSchemeMode.System
+            ThemeMode.LIGHT -> CouiColorSchemeMode.Light
+            ThemeMode.DARK -> CouiColorSchemeMode.Dark
+        }
+        ThemeStyle.COUI_MONET, ThemeStyle.MONET, ThemeStyle.MONET_BLUE -> when (mode) {
+            ThemeMode.SYSTEM -> CouiColorSchemeMode.MonetSystem
+            ThemeMode.LIGHT -> CouiColorSchemeMode.MonetLight
+            ThemeMode.DARK -> CouiColorSchemeMode.MonetDark
+        }
     }
 
     companion object {

@@ -35,15 +35,15 @@ import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeParts
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.fmyron.exifbox.ui.theme.AppCheckboxPreference
+import com.fmyron.exifbox.ui.theme.AppTextButton
+import com.fmyron.exifbox.ui.theme.AppTextField
+import com.fmyron.exifbox.ui.theme.AppDialogAction
+import com.fmyron.exifbox.ui.theme.AppNumberPicker
+import com.fmyron.exifbox.ui.theme.AppRadioButtonPreference
+import com.fmyron.exifbox.ui.theme.AppWindowDialog
 
 /** 手动输入时间不合法时的统一提示（格式错误、日期不存在、超出 1900–2100 共用一条）。 */
 private fun manualTimeError(): String = appStrings().manualTimeError
@@ -136,44 +136,96 @@ fun TimeEditBottomSheet(
         manualTimeError = null
     }
 
-    WindowDialog(
+    AppWindowDialog(
         show = show,
         title = if (isBatchMode) strings().batchTimeSheetTitle else strings().singleTimeSheetTitle,
         onDismissRequest = onDismiss,
+        negativeAction = AppDialogAction(
+            text = strings().cancel,
+            onClick = onDismiss,
+        ),
+        positiveAction = AppDialogAction(
+            text = when {
+                mode == BatchTimeMode.UNIFORM -> strings().applyTimeButton
+                isBatchMode -> strings().applyBatchRuleButton
+                else -> strings().applyTimeRuleButton
+            },
+            enabled = !(mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L),
+            primary = true,
+            onClick = {
+                if (mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L) {
+                    return@AppDialogAction
+                }
+                var effectiveDateTime = formattedPreview
+                if ((mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) && isManualTimeInput) {
+                    val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
+                    if (parsed == null) {
+                        manualTimeError = manualTimeError()
+                        return@AppDialogAction
+                    }
+                    year = parsed.year
+                    month = parsed.month
+                    day = parsed.day
+                    hour = parsed.hour
+                    minute = parsed.minute
+                    second = parsed.second
+                    effectiveDateTime = ExifDateTimeUtils.format(parsed)
+                }
+                when {
+                    mode == BatchTimeMode.UNIFORM ->
+                        onApplySingleTime(effectiveDateTime)
+
+                    mode == BatchTimeMode.OFFSET -> onApplyBatchPlan(
+                        BatchTimePlan(
+                            mode = BatchTimeMode.OFFSET,
+                            offsetSeconds = totalOffsetSeconds,
+                        ),
+                    )
+
+                    mode == BatchTimeMode.SEQUENTIAL -> onApplyBatchPlan(
+                        BatchTimePlan(
+                            mode = BatchTimeMode.SEQUENTIAL,
+                            baseDateTime = effectiveDateTime,
+                            stepSeconds = stepSeconds,
+                        ),
+                    )
+
+                    else -> onApplyBatchPlan(
+                        BatchTimePlan(mode = BatchTimeMode.FROM_FILENAME),
+                    )
+                }
+                onDismiss()
+            },
+        ),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                RadioButtonPreference(
+                AppRadioButtonPreference(
                     title = strings().batchModeUniformTitle,
                     summary = strings().batchModeUniformSummary,
                     selected = mode == BatchTimeMode.UNIFORM,
                     onClick = { mode = BatchTimeMode.UNIFORM },
                 )
-                RadioButtonPreference(
+                AppRadioButtonPreference(
                     title = strings().batchModeOffsetTitle,
                     summary = strings().batchModeOffsetSummary,
                     selected = mode == BatchTimeMode.OFFSET,
                     onClick = { mode = BatchTimeMode.OFFSET },
                 )
                 if (isBatchMode) {
-                    RadioButtonPreference(
+                    AppRadioButtonPreference(
                         title = strings().batchModeSequentialTitle,
                         summary = strings().batchModeSequentialSummary,
                         selected = mode == BatchTimeMode.SEQUENTIAL,
                         onClick = { mode = BatchTimeMode.SEQUENTIAL },
                     )
                 }
-                RadioButtonPreference(
+                AppRadioButtonPreference(
                     title = strings().batchModeFilenameTitle,
                     summary = strings().batchModeFilenameSummary,
                     selected = mode == BatchTimeMode.FROM_FILENAME,
@@ -187,7 +239,7 @@ fun TimeEditBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextField(
+                        AppTextField(
                             value = manualTimeText,
                             onValueChange = { next ->
                                 manualTimeText = next
@@ -294,7 +346,7 @@ fun TimeEditBottomSheet(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        NumberPicker(
+                        AppNumberPicker(
                             value = year,
                             onValueChange = { newYear ->
                                 year = newYear
@@ -308,7 +360,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1.2f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = month,
                             onValueChange = { newMonth ->
                                 month = newMonth
@@ -323,7 +375,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = clampedDay,
                             onValueChange = { newDay ->
                                 day = newDay
@@ -348,7 +400,7 @@ fun TimeEditBottomSheet(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        NumberPicker(
+                        AppNumberPicker(
                             value = hour,
                             onValueChange = { newHour ->
                                 hour = newHour
@@ -361,7 +413,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = minute,
                             onValueChange = { newMinute ->
                                 minute = newMinute
@@ -374,7 +426,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = second,
                             onValueChange = { newSecond ->
                                 second = newSecond
@@ -393,13 +445,13 @@ fun TimeEditBottomSheet(
 
             if (mode == BatchTimeMode.OFFSET) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    RadioButtonPreference(
+                    AppRadioButtonPreference(
                         title = strings().offsetForwardTitle,
                         summary = strings().offsetForwardSummary,
                         selected = offsetIsAdvance,
                         onClick = { offsetIsAdvance = true },
                     )
-                    RadioButtonPreference(
+                    AppRadioButtonPreference(
                         title = strings().offsetBackwardTitle,
                         summary = strings().offsetBackwardSummary,
                         selected = !offsetIsAdvance,
@@ -414,7 +466,7 @@ fun TimeEditBottomSheet(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        NumberPicker(
+                        AppNumberPicker(
                             value = offsetDays,
                             onValueChange = { offsetDays = it },
                             range = 0..30,
@@ -424,7 +476,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1.1f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = offsetHours,
                             onValueChange = { offsetHours = it },
                             range = 0..23,
@@ -434,7 +486,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = offsetMinutesValue,
                             onValueChange = { offsetMinutesValue = it },
                             range = 0..59,
@@ -444,7 +496,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = offsetSecondsValue,
                             onValueChange = { offsetSecondsValue = it },
                             range = 0..59,
@@ -481,7 +533,7 @@ fun TimeEditBottomSheet(
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurface,
                         )
-                        NumberPicker(
+                        AppNumberPicker(
                             value = stepSeconds,
                             onValueChange = { stepSeconds = it },
                             range = 1..60,
@@ -516,72 +568,6 @@ fun TimeEditBottomSheet(
                     }
                 }
             }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                TextButton(
-                    text = strings().cancel,
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = when {
-                        mode == BatchTimeMode.UNIFORM -> strings().applyTimeButton
-                        isBatchMode -> strings().applyBatchRuleButton
-                        else -> strings().applyTimeRuleButton
-                    },
-                    enabled = !(mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    onClick = {
-                        if (mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L) {
-                            return@TextButton
-                        }
-                        var effectiveDateTime = formattedPreview
-                        if ((mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) && isManualTimeInput) {
-                            val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
-                            if (parsed == null) {
-                                manualTimeError = manualTimeError()
-                                return@TextButton
-                            }
-                            year = parsed.year
-                            month = parsed.month
-                            day = parsed.day
-                            hour = parsed.hour
-                            minute = parsed.minute
-                            second = parsed.second
-                            effectiveDateTime = ExifDateTimeUtils.format(parsed)
-                        }
-                        when {
-                            mode == BatchTimeMode.UNIFORM ->
-                                onApplySingleTime(effectiveDateTime)
-
-                            mode == BatchTimeMode.OFFSET -> onApplyBatchPlan(
-                                BatchTimePlan(
-                                    mode = BatchTimeMode.OFFSET,
-                                    offsetSeconds = totalOffsetSeconds,
-                                ),
-                            )
-
-                            mode == BatchTimeMode.SEQUENTIAL -> onApplyBatchPlan(
-                                BatchTimePlan(
-                                    mode = BatchTimeMode.SEQUENTIAL,
-                                    baseDateTime = effectiveDateTime,
-                                    stepSeconds = stepSeconds,
-                                ),
-                            )
-
-                            else -> onApplyBatchPlan(
-                                BatchTimePlan(mode = BatchTimeMode.FROM_FILENAME),
-                            )
-                        }
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
         }
     }
 }
@@ -595,60 +581,47 @@ fun PrivacyCleanDialog(
     onDismiss: () -> Unit,
 ) {
     val allSelected = PrivacyCleanOption.ALL_METADATA in selectedOptions
-    WindowDialog(
+    AppWindowDialog(
         show = show,
         title = strings().privacyCleanTitle,
         summary = strings().privacySheetSummary,
         onDismissRequest = onDismiss,
+        negativeAction = AppDialogAction(text = strings().cancel, onClick = onDismiss),
+        positiveAction = AppDialogAction(
+            text = strings().privacyConfirmButton,
+            enabled = selectedOptions.isNotEmpty(),
+            primary = true,
+            onClick = {
+                onConfirmClean(selectedOptions)
+                onDismiss()
+            },
+        ),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                CheckboxPreference(
-                    title = strings().privacyLocationTitle,
-                    summary = strings().privacyLocationSummary,
-                    checked = allSelected || PrivacyCleanOption.LOCATION in selectedOptions,
-                    onCheckedChange = { onToggleOption(PrivacyCleanOption.LOCATION, it) },
-                )
-                CheckboxPreference(
-                    title = strings().privacyTimeTitle,
-                    summary = strings().privacyTimeSummary,
-                    checked = allSelected || PrivacyCleanOption.TIME in selectedOptions,
-                    onCheckedChange = { onToggleOption(PrivacyCleanOption.TIME, it) },
-                )
-                CheckboxPreference(
-                    title = strings().privacyDeviceTitle,
-                    summary = strings().privacyDeviceSummary,
-                    checked = allSelected || PrivacyCleanOption.DEVICE in selectedOptions,
-                    onCheckedChange = { onToggleOption(PrivacyCleanOption.DEVICE, it) },
-                )
-                CheckboxPreference(
-                    title = strings().privacyAllTitle,
-                    summary = strings().privacyAllSummary,
-                    checked = allSelected,
-                    onCheckedChange = { onToggleOption(PrivacyCleanOption.ALL_METADATA, it) },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                TextButton(
-                    text = strings().cancel,
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = strings().privacyConfirmButton,
-                    enabled = selectedOptions.isNotEmpty(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    onClick = {
-                        onConfirmClean(selectedOptions)
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AppCheckboxPreference(
+                title = strings().privacyLocationTitle,
+                summary = strings().privacyLocationSummary,
+                checked = allSelected || PrivacyCleanOption.LOCATION in selectedOptions,
+                onCheckedChange = { onToggleOption(PrivacyCleanOption.LOCATION, it) },
+            )
+            AppCheckboxPreference(
+                title = strings().privacyTimeTitle,
+                summary = strings().privacyTimeSummary,
+                checked = allSelected || PrivacyCleanOption.TIME in selectedOptions,
+                onCheckedChange = { onToggleOption(PrivacyCleanOption.TIME, it) },
+            )
+            AppCheckboxPreference(
+                title = strings().privacyDeviceTitle,
+                summary = strings().privacyDeviceSummary,
+                checked = allSelected || PrivacyCleanOption.DEVICE in selectedOptions,
+                onCheckedChange = { onToggleOption(PrivacyCleanOption.DEVICE, it) },
+            )
+            AppCheckboxPreference(
+                title = strings().privacyAllTitle,
+                summary = strings().privacyAllSummary,
+                checked = allSelected,
+                onCheckedChange = { onToggleOption(PrivacyCleanOption.ALL_METADATA, it) },
+            )
         }
     }
 }
@@ -663,7 +636,7 @@ fun SaveModeBottomSheet(
 ) {
     var rememberChoice by remember(show) { mutableStateOf(false) }
 
-    WindowDialog(
+    AppWindowDialog(
         show = show,
         title = strings().saveModeSheetTitle,
         summary = if (!canModifyOriginal && !disabledReason.isNullOrBlank()) {
@@ -674,7 +647,7 @@ fun SaveModeBottomSheet(
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CheckboxPreference(
+            AppCheckboxPreference(
                 title = strings().saveModeRememberChoice,
                 checked = rememberChoice,
                 onCheckedChange = { rememberChoice = it },
@@ -684,30 +657,26 @@ fun SaveModeBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TextButton(
+                AppTextButton(
                     text = strings().saveModeModifyOriginal,
                     enabled = canModifyOriginal,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    primary = true,
                     onClick = {
                         onConfirmSave(SaveMode.MODIFY_ORIGINAL, rememberChoice)
                         onDismiss()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(
+                AppTextButton(
                     text = strings().saveModeSaveAsNew,
-                    colors = if (canModifyOriginal) {
-                        ButtonDefaults.textButtonColors()
-                    } else {
-                        ButtonDefaults.textButtonColorsPrimary()
-                    },
+                    primary = !canModifyOriginal,
                     onClick = {
                         onConfirmSave(SaveMode.SAVE_AS_NEW, rememberChoice)
                         onDismiss()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(
+                AppTextButton(
                     text = strings().cancel,
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth(),
@@ -733,14 +702,35 @@ fun LocationEditDialog(
     }
     var errorMessage by remember(show) { mutableStateOf<String?>(null) }
 
-    WindowDialog(
+    AppWindowDialog(
         show = show,
         title = strings().locationDialogTitle,
         summary = strings().locationDialogSummary,
         onDismissRequest = onDismiss,
+        negativeAction = AppDialogAction(text = strings().cancel, onClick = onDismiss),
+        positiveAction = AppDialogAction(
+            text = strings().locationApplyButton,
+            primary = true,
+            onClick = {
+                val lat = latInput.trim().toDoubleOrNull()
+                val lon = lonInput.trim().toDoubleOrNull()
+                when {
+                    lat == null || lat !in -90.0..90.0 -> {
+                        errorMessage = appStrings().locationLatInvalid
+                    }
+                    lon == null || lon !in -180.0..180.0 -> {
+                        errorMessage = appStrings().locationLonInvalid
+                    }
+                    else -> {
+                        onConfirm(lat, lon)
+                        onDismiss()
+                    }
+                }
+            },
+        ),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextField(
+            AppTextField(
                 value = latInput,
                 onValueChange = {
                     latInput = it
@@ -751,7 +741,7 @@ fun LocationEditDialog(
                 textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
                 modifier = Modifier.fillMaxWidth(),
             )
-            TextField(
+            AppTextField(
                 value = lonInput,
                 onValueChange = {
                     lonInput = it
@@ -767,37 +757,6 @@ fun LocationEditDialog(
                     text = err,
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.error,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                TextButton(
-                    text = strings().cancel,
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = strings().locationApplyButton,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    onClick = {
-                        val lat = latInput.trim().toDoubleOrNull()
-                        val lon = lonInput.trim().toDoubleOrNull()
-                        when {
-                            lat == null || lat !in -90.0..90.0 -> {
-                                errorMessage = appStrings().locationLatInvalid
-                            }
-                            lon == null || lon !in -180.0..180.0 -> {
-                                errorMessage = appStrings().locationLonInvalid
-                            }
-                            else -> {
-                                onConfirm(lat, lon)
-                                onDismiss()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -817,52 +776,39 @@ fun TextMetadataEditDialog(
 ) {
     var input by remember(show, initialValue) { mutableStateOf(initialValue) }
 
-    WindowDialog(
+    AppWindowDialog(
         show = show,
         title = title,
         summary = summary,
         onDismissRequest = onDismiss,
+        negativeAction = AppDialogAction(text = strings().cancel, onClick = onDismiss),
+        neutralAction = AppDialogAction(
+            text = strings().clear,
+            onClick = {
+                onClear()
+                onDismiss()
+            },
+        ),
+        positiveAction = AppDialogAction(
+            text = strings().apply,
+            primary = true,
+            onClick = {
+                val trimmed = input.trim()
+                if (trimmed.isEmpty()) {
+                    onClear()
+                } else {
+                    onConfirm(trimmed)
+                }
+                onDismiss()
+            },
+        ),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextField(
-                value = input,
-                onValueChange = { input = it },
-                label = label,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                TextButton(
-                    text = strings().cancel,
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = strings().clear,
-                    onClick = {
-                        onClear()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = strings().apply,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    onClick = {
-                        val trimmed = input.trim()
-                        if (trimmed.isEmpty()) {
-                            onClear()
-                        } else {
-                            onConfirm(trimmed)
-                        }
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        AppTextField(
+            value = input,
+            onValueChange = { input = it },
+            label = label,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

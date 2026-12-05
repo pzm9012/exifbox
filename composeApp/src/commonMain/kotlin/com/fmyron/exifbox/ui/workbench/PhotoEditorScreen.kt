@@ -31,31 +31,33 @@ import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
+import com.fmyron.exifbox.ui.theme.AppArrowPreference
+import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppCardListGroup
+import com.fmyron.exifbox.ui.theme.AppDropdownMenuItem
+import com.fmyron.exifbox.ui.theme.AppIconButton
+import com.fmyron.exifbox.ui.theme.AppLinearProgressIndicator
+import com.fmyron.exifbox.ui.theme.AppMoreIcon
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.AppOverlayIconDropdownMenu
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppSmallTitle
+import com.fmyron.exifbox.ui.theme.AppSwitchPreference
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.LocalThemeStyle
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Clear
-import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Redo
 import top.yukonga.miuix.kmp.icon.symbol.Save
 import top.yukonga.miuix.kmp.icon.symbol.Undo
-import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 照片编辑二级页：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存。
@@ -111,17 +113,20 @@ fun PhotoEditorScreen(
         state.displaySoftware()
     }
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = "",
                     expandable = false,
                     color = topBarContainerColor(backdrop),
                 navigationIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (LocalThemeStyle.current.isCoui) 8.dp else 0.dp),
+                    ) {
                         BackNavigationIcon(onBack, enabled = !state.isProcessing)
-                        IconButton(onClick = onUndo, enabled = state.canUndo && !state.isProcessing) {
+                        AppIconButton(onClick = onUndo, enabled = state.canUndo && !state.isProcessing) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
                                 contentDescription = s.undo,
@@ -132,7 +137,7 @@ fun PhotoEditorScreen(
                                 },
                             )
                         }
-                        IconButton(onClick = onRedo, enabled = state.canRedo && !state.isProcessing) {
+                        AppIconButton(onClick = onRedo, enabled = state.canRedo && !state.isProcessing) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Redo),
                                 contentDescription = s.redo,
@@ -146,7 +151,7 @@ fun PhotoEditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(
+                    AppIconButton(
                         onClick = onOpenPrivacySheet,
                         enabled = !state.isProcessing,
                     ) {
@@ -160,28 +165,25 @@ fun PhotoEditorScreen(
                             },
                         )
                     }
-                    OverlayIconDropdownMenu(
-                        entry = DropdownEntry(
-                            items = buildList {
-                                if (state.primaryBundle != null) {
-                                    add(DropdownItem(text = s.menuCloneExif, onClick = onOpenCloneExif))
-                                }
-                                add(DropdownItem(text = s.menuAddPhotos, onClick = onAddPhotos))
-                                if (supportsOpenWithOtherApp && state.primaryBundle != null) {
-                                    add(DropdownItem(text = s.menuOpenWithOtherApp, onClick = onOpenWithOtherApp))
-                                }
-                                add(DropdownItem(text = s.settings, onClick = onOpenSettings))
-                            },
-                        ),
+                    AppOverlayIconDropdownMenu(
+                        items = buildList {
+                            if (state.primaryBundle != null) {
+                                add(AppDropdownMenuItem(text = s.menuCloneExif, onClick = onOpenCloneExif))
+                            }
+                            add(AppDropdownMenuItem(text = s.menuAddPhotos, onClick = onAddPhotos))
+                            if (supportsOpenWithOtherApp && state.primaryBundle != null) {
+                                add(AppDropdownMenuItem(text = s.menuOpenWithOtherApp, onClick = onOpenWithOtherApp))
+                            }
+                            add(AppDropdownMenuItem(text = s.settings, onClick = onOpenSettings))
+                        },
                         enabled = !state.isProcessing,
                     ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                        AppMoreIcon(
                             contentDescription = s.more,
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
-                    IconButton(
+                    AppIconButton(
                         onClick = onSave,
                         enabled = state.hasPendingChanges && !state.isProcessing,
                     ) {
@@ -208,7 +210,7 @@ fun PhotoEditorScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical(),
+                .appOverScrollVertical(),
             overscrollEffect = null,
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,
@@ -228,10 +230,10 @@ fun PhotoEditorScreen(
             if (state.cloudDownloadProgress != null) {
                 item {
                     val progress = state.cloudDownloadProgress.coerceIn(0f, 1f)
-                    Card(
+                    AppCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                         insideMargin = PaddingValues(16.dp),
                     ) {
@@ -241,8 +243,8 @@ fun PhotoEditorScreen(
                                 style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
                                 color = MiuixTheme.colorScheme.onSurface,
                             )
-                            LinearProgressIndicator(
-                                progress = { progress },
+                            AppLinearProgressIndicator(
+                                progress = progress,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -252,116 +254,146 @@ fun PhotoEditorScreen(
 
             // 2. 卡片一：时间与时区
             item {
-                SmallTitle(text = s.sectionTime)
-                Card(
+                AppSmallTitle(text = s.sectionTime)
+                AppCardListGroup(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = appCardHorizontalPadding())
                         .padding(bottom = 12.dp),
                 ) {
-                    ArrowPreference(
-                        title = if (state.isBatchMode) s.batchTimeAdjustTitle else s.captureTimeTitle,
-                        summary = displayDateTime,
-                        onClick = onOpenTimeSheet,
-                    )
-                    displayTimeDetails?.let { details ->
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        Text(
-                            text = details,
-                            style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    item {
+                        AppArrowPreference(
+                            title = if (state.isBatchMode) s.batchTimeAdjustTitle else s.captureTimeTitle,
+                            summary = displayDateTime,
+                            onClick = onOpenTimeSheet,
                         )
                     }
-                    SwitchPreference(
-                        title = s.syncAllTimesTitle,
-                        summary = s.syncAllTimesSummary,
-                        checked = state.pendingPatch.syncAllTimeFields,
-                        onCheckedChange = onToggleSyncAllTimes,
-                    )
-                    if (supportsFileRename) {
-                        // 批量模式只给通用标题：逐张文件名预览要遍历全部照片，不在组合期做重计算
-                        val renameFileName = displayRenameFileName
-                        SwitchPreference(
-                            title = if (!state.isBatchMode && renameFileName != null) {
-                                s.renameFileTo(renameFileName)
-                            } else {
-                                s.renameFileByTimeTitle
-                            },
-                            summary = when {
-                                state.isBatchMode ->
-                                    s.renameFileBatchSummary
-                                renameFileName == null -> s.renameFileNoTimeSummary
-                                else -> null
-                            },
-                            enabled = renameFileName != null || state.isBatchMode,
-                            checked = state.pendingPatch.renameToShootingTime,
-                            onCheckedChange = onToggleRenameToShootingTime,
+                    displayTimeDetails?.let { details ->
+                        item {
+                            Column {
+                                if (!LocalThemeStyle.current.isCoui) {
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                }
+                                Text(
+                                    text = details,
+                                    style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        AppSwitchPreference(
+                            title = s.syncAllTimesTitle,
+                            summary = s.syncAllTimesSummary,
+                            checked = state.pendingPatch.syncAllTimeFields,
+                            onCheckedChange = onToggleSyncAllTimes,
                         )
+                    }
+                    if (supportsFileRename) {
+                        item {
+                            // 批量模式只给通用标题：逐张文件名预览要遍历全部照片，不在组合期做重计算
+                            val renameFileName = displayRenameFileName
+                            AppSwitchPreference(
+                                title = if (!state.isBatchMode && renameFileName != null) {
+                                    s.renameFileTo(renameFileName)
+                                } else {
+                                    s.renameFileByTimeTitle
+                                },
+                                summary = when {
+                                    state.isBatchMode ->
+                                        s.renameFileBatchSummary
+                                    renameFileName == null -> s.renameFileNoTimeSummary
+                                    else -> null
+                                },
+                                enabled = renameFileName != null || state.isBatchMode,
+                                checked = state.pendingPatch.renameToShootingTime,
+                                onCheckedChange = onToggleRenameToShootingTime,
+                            )
+                        }
                     }
                 }
             }
 
             // 3. 卡片二：位置信息（WGS-84）
             item {
-                SmallTitle(text = s.sectionLocation)
-                Card(
+                AppSmallTitle(text = s.sectionLocation)
+                AppCardListGroup(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = appCardHorizontalPadding())
                         .padding(bottom = 12.dp),
                 ) {
-                    ArrowPreference(
-                        title = s.gpsCoordsTitle,
-                        summary = displayLocation,
-                        onClick = onOpenLocationDialog,
-                    )
-                    ArrowPreference(
-                        title = s.clearLocationTitle,
-                        summary = s.clearLocationSummary,
-                        onClick = onClearLocation,
-                    )
+                    item {
+                        AppArrowPreference(
+                            title = s.gpsCoordsTitle,
+                            summary = displayLocation,
+                            onClick = onOpenLocationDialog,
+                        )
+                    }
+                    item {
+                        AppArrowPreference(
+                            title = s.clearLocationTitle,
+                            summary = s.clearLocationSummary,
+                            onClick = onClearLocation,
+                        )
+                    }
                 }
             }
 
             // 4. 卡片三：拍摄参数与原始数据切换
             item {
-                SmallTitle(text = s.sectionCameraAndRaw)
-                Card(
+                AppSmallTitle(text = s.sectionCameraAndRaw)
+                AppCardListGroup(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = appCardHorizontalPadding())
                         .padding(bottom = 12.dp),
                 ) {
-                    ArrowPreference(
-                        title = s.cameraAndParamsTitle,
-                        summary = displayCameraSummary,
-                        onClick = onOpenRawTags,
-                    )
-                    displayCameraDetails?.let { details ->
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        Text(
-                            text = details,
-                            style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    item {
+                        AppArrowPreference(
+                            title = s.cameraAndParamsTitle,
+                            summary = displayCameraSummary,
+                            onClick = onOpenRawTags,
                         )
                     }
-                    ArrowPreference(
-                        title = s.artistTitle,
-                        summary = displayArtist,
-                        onClick = onOpenArtistDialog,
-                    )
-                    ArrowPreference(
-                        title = s.softwareTitle,
-                        summary = displaySoftware,
-                        onClick = onOpenSoftwareDialog,
-                    )
-                    ArrowPreference(
-                        title = s.rawTagsEntryTitle,
-                        summary = "EXIF / TIFF / GPS / XMP",
-                        onClick = onOpenRawTags,
-                    )
+                    displayCameraDetails?.let { details ->
+                        item {
+                            Column {
+                                if (!LocalThemeStyle.current.isCoui) {
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                }
+                                Text(
+                                    text = details,
+                                    style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        AppArrowPreference(
+                            title = s.artistTitle,
+                            summary = displayArtist,
+                            onClick = onOpenArtistDialog,
+                        )
+                    }
+                    item {
+                        AppArrowPreference(
+                            title = s.softwareTitle,
+                            summary = displaySoftware,
+                            onClick = onOpenSoftwareDialog,
+                        )
+                    }
+                    item {
+                        AppArrowPreference(
+                            title = s.rawTagsEntryTitle,
+                            summary = "EXIF / TIFF / GPS / XMP",
+                            onClick = onOpenRawTags,
+                        )
+                    }
                 }
             }
 
@@ -385,10 +417,10 @@ private fun CompactAssetHeaderCard(
     state: WorkbenchUiState,
     onThumbnailClick: () -> Unit,
 ) {
-    Card(
+    AppCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = appCardHorizontalPadding())
             .padding(bottom = 12.dp),
         insideMargin = PaddingValues(16.dp),
     ) {

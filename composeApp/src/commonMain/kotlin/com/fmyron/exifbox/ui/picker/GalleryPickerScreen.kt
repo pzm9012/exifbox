@@ -47,20 +47,20 @@ import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
+import com.fmyron.exifbox.ui.theme.AppButton
+import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppInfiniteProgressIndicator
+import com.fmyron.exifbox.ui.theme.AppTextButton
+import com.fmyron.exifbox.ui.theme.AppToolbarTextButton
+import com.fmyron.exifbox.ui.theme.AppOverlayDropdownPreference
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * Android 端应用内置选择器：直接读取 MediaStore 真实 URI，支持文件夹筛选、分页加载、部分权限增量授权与多选。
@@ -220,12 +220,12 @@ fun GalleryPickerScreen(
         reloadPhotos()
     }
 
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = s.galleryTitle,
                     largeTitle = s.galleryTitle,
                     color = topBarContainerColor(backdrop),
@@ -233,7 +233,7 @@ fun GalleryPickerScreen(
                     navigationIcon = { BackNavigationIcon(onBack, enabled = !isProcessing) },
                     actions = {
                         if (selectedAssets.isNotEmpty()) {
-                            TextButton(
+                            AppToolbarTextButton(
                                 text = s.galleryClear,
                                 enabled = !isProcessing,
                                 onClick = { selectedAssets = emptyList() },
@@ -260,10 +260,12 @@ fun GalleryPickerScreen(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.weight(1f),
                     )
-                    Button(
+                    AppButton(
                         onClick = { onConfirmSelection(selectedAssets) },
                         enabled = selectedAssets.isNotEmpty() && !isProcessing,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        primary = true,
+                        minWidth = 76.dp,
+                        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                     ) {
                         Text(text = s.confirm)
                     }
@@ -292,7 +294,7 @@ fun GalleryPickerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        InfiniteProgressIndicator()
+                        AppInfiniteProgressIndicator()
                         Text(
                             text = s.galleryLoading,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -301,7 +303,7 @@ fun GalleryPickerScreen(
                 }
 
                 !hasPermission -> {
-                    PermissionPromptCard(
+                    PermissionPromptAppCard(
                         title = s.galleryNoPermissionTitle,
                         summary = if (permissionDenied) {
                             s.galleryPermissionDeniedSummary
@@ -323,7 +325,7 @@ fun GalleryPickerScreen(
                 }
 
                 loadError != null -> {
-                    Card(
+                    AppCard(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 12.dp)
@@ -337,15 +339,16 @@ fun GalleryPickerScreen(
                                 text = s.galleryLoadFailed,
                                 style = MiuixTheme.textStyles.title4,
                                 fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = loadError ?: s.unknownError,
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
-                            Button(
+                            AppButton(
                                 onClick = { scope.launch { reloadPhotos() } },
-                                colors = ButtonDefaults.buttonColorsPrimary(),
+                                primary = true,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(text = s.retry)
@@ -356,7 +359,7 @@ fun GalleryPickerScreen(
 
                 photos.isEmpty() -> {
                     if (isPartialPermission) {
-                        PermissionPromptCard(
+                        PermissionPromptAppCard(
                             title = s.galleryPartialPermissionTitle,
                             summary = s.galleryPartialEmptySummary,
                             onRequestMore = { requestMorePermissions() },
@@ -366,7 +369,7 @@ fun GalleryPickerScreen(
                                 .padding(top = 8.dp),
                         )
                     } else {
-                        Card(
+                        AppCard(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(horizontal = 12.dp)
@@ -387,7 +390,7 @@ fun GalleryPickerScreen(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier
                             .fillMaxSize()
-                            .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                            .appOverScrollVertical(scrollBehavior)
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
                         overscrollEffect = null,
                         contentPadding = PaddingValues(
@@ -400,12 +403,12 @@ fun GalleryPickerScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         item(key = "folder_filter", span = { GridItemSpan(maxLineSpan) }) {
-                            Card(
+                            AppCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 6.dp),
                             ) {
-                                OverlayDropdownPreference(
+                                AppOverlayDropdownPreference(
                                     items = folders.map { folder ->
                                         if (folder.count > 0) s.galleryFolderWithCount(folder.name, folder.count) else folder.name
                                     },
@@ -421,7 +424,7 @@ fun GalleryPickerScreen(
 
                         if (isPartialPermission) {
                             item(key = "partial_permission_banner", span = { GridItemSpan(maxLineSpan) }) {
-                                PermissionPromptCard(
+                                PermissionPromptAppCard(
                                     title = s.galleryPartialPermissionTitle,
                                     summary = null,
                                     onRequestMore = { requestMorePermissions() },
@@ -471,7 +474,7 @@ private fun LoadMoreFooter(
     onLoad: () -> Unit,
 ) {
     if (failed) {
-        TextButton(
+        AppTextButton(
             text = strings().galleryLoadMoreFailed,
             onClick = onLoad,
             textStyle = MiuixTheme.textStyles.footnote1,
@@ -490,7 +493,7 @@ private fun LoadMoreFooter(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        InfiniteProgressIndicator()
+        AppInfiniteProgressIndicator()
         Text(
             text = strings().galleryLoadingMore,
             style = MiuixTheme.textStyles.footnote1,
@@ -501,7 +504,7 @@ private fun LoadMoreFooter(
 }
 
 @Composable
-private fun PermissionPromptCard(
+private fun PermissionPromptAppCard(
     title: String,
     summary: String?,
     onRequestMore: () -> Unit,
@@ -509,7 +512,7 @@ private fun PermissionPromptCard(
     requestLabel: String = strings().galleryAddMorePhotos,
     onOpenSettings: (() -> Unit)? = null,
 ) {
-    Card(
+    AppCard(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -538,7 +541,7 @@ private fun PermissionPromptCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 onOpenSettings?.let { openSettings ->
-                    TextButton(
+                    AppTextButton(
                         text = strings().galleryOpenSettings,
                         onClick = openSettings,
                         textStyle = MiuixTheme.textStyles.footnote1,
@@ -546,7 +549,7 @@ private fun PermissionPromptCard(
                         minHeight = 32.dp,
                     )
                 }
-                TextButton(
+                AppTextButton(
                     text = requestLabel,
                     onClick = onRequestMore,
                     textStyle = MiuixTheme.textStyles.footnote1,

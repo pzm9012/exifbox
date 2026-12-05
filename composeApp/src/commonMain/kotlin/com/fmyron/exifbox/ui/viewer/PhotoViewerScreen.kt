@@ -52,9 +52,9 @@ import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import kotlin.math.abs
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Scaffold
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -104,7 +104,7 @@ fun PhotoViewerScreen(
         else -> currentAsset.fileName
     }
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             AnimatedVisibility(
                 visible = showChrome,
@@ -112,7 +112,7 @@ fun PhotoViewerScreen(
                 exit = fadeOut(),
             ) {
                 BlurredTopBarBox(backdrop = backdrop) {
-                    TopAppBar(
+                    AppTopAppBar(
                         title = titleText,
                         expandable = false,
                         color = topBarContainerColor(backdrop),

@@ -26,15 +26,18 @@ import com.fmyron.exifbox.ui.components.ExifBoxAppIcon
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import com.fmyron.exifbox.ui.theme.AppArrowPreference
+import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppCardListGroup
+import com.fmyron.exifbox.ui.theme.AppPreferenceEndValueText
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.AppSmallTitle
+import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 关于页：展示应用图标、名称与版本、本地处理说明与作者信息。
@@ -46,13 +49,13 @@ fun AboutScreen(
 ) {
     val s = strings()
     val uriHandler = LocalUriHandler.current
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
-    Scaffold(
+    AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
+                AppTopAppBar(
                     title = s.about,
                     largeTitle = s.about,
                     color = topBarContainerColor(backdrop),
@@ -70,7 +73,7 @@ fun AboutScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = null,
                 contentPadding = PaddingValues(
@@ -106,10 +109,10 @@ fun AboutScreen(
                 }
 
                 item {
-                    Card(
+                    AppCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                         insideMargin = PaddingValues(16.dp),
                     ) {
@@ -122,27 +125,25 @@ fun AboutScreen(
                 }
 
                 item {
-                    SmallTitle(text = s.aboutSectionAuthor)
-                    Card(
+                    AppSmallTitle(text = s.aboutSectionAuthor)
+                    AppCardListGroup(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(bottom = 12.dp),
                     ) {
-                        ArrowPreference(
-                            title = AppInfo.AUTHOR_NAME,
-                            summary = AppInfo.AUTHOR_HANDLE,
-                            endActions = {
-                                Text(
-                                    text = AppInfo.AUTHOR_GITHUB_LABEL,
-                                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                )
-                            },
-                            onClick = {
-                                try { uriHandler.openUri(AppInfo.AUTHOR_GITHUB_URL) } catch (_: Throwable) {}
-                            },
-                        )
+                        item {
+                            AppArrowPreference(
+                                title = AppInfo.AUTHOR_NAME,
+                                summary = AppInfo.AUTHOR_HANDLE,
+                                endActions = {
+                                    AppPreferenceEndValueText(text = AppInfo.AUTHOR_GITHUB_LABEL)
+                                },
+                                onClick = {
+                                    try { uriHandler.openUri(AppInfo.AUTHOR_GITHUB_URL) } catch (_: Throwable) {}
+                                },
+                            )
+                        }
                     }
                 }
             }

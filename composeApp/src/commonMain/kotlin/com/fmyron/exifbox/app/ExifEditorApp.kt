@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveModePreference
@@ -17,6 +16,7 @@ import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.ui.about.AboutScreen
+import com.fmyron.exifbox.ui.theme.ExifBoxTheme
 import com.fmyron.exifbox.ui.clone.CloneExifScreen
 import com.fmyron.exifbox.ui.components.LocalEnableTopBarBlur
 import com.fmyron.exifbox.ui.history.HistoryScreen
@@ -44,8 +44,6 @@ import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.nav.gesture.PredictiveBackHandler
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
 
 @Serializable
 sealed interface EditorRoute : NavKey {
@@ -95,16 +93,7 @@ fun ExifEditorApp(
     var appearance by remember(appearanceOptions?.config) {
         mutableStateOf(appearanceOptions?.config ?: AppearanceConfig())
     }
-    val colorSchemeMode = appearance.toColorSchemeMode()
-    val keyColor = appearance.miuixKeyColor()
-    val themeController = remember(colorSchemeMode, keyColor) {
-        ThemeController(
-            colorSchemeMode = colorSchemeMode,
-            keyColor = keyColor,
-        )
-    }
-
-    MiuixTheme(controller = themeController) {
+    ExifBoxTheme(appearance = appearance) {
         val scope = rememberCoroutineScope()
         val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
         var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
