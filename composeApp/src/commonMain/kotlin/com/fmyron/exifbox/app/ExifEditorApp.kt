@@ -96,10 +96,11 @@ fun ExifEditorApp(
         mutableStateOf(appearanceOptions?.config ?: AppearanceConfig())
     }
     val colorSchemeMode = appearance.toColorSchemeMode()
-    val themeController = remember(colorSchemeMode) {
+    val keyColor = appearance.miuixKeyColor()
+    val themeController = remember(colorSchemeMode, keyColor) {
         ThemeController(
             colorSchemeMode = colorSchemeMode,
-            keyColor = Color(0xFF3482FF),
+            keyColor = keyColor,
         )
     }
 

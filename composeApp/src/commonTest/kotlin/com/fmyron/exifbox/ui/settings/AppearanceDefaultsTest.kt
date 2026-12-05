@@ -3,6 +3,7 @@ package com.fmyron.exifbox.ui.settings
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class AppearanceDefaultsTest {
 
@@ -43,5 +44,21 @@ class AppearanceDefaultsTest {
         assertEquals(ThemeMode.SYSTEM, AppearanceDefaults.decodeMode(null))
         assertEquals(ThemeMode.SYSTEM, AppearanceDefaults.decodeMode("INVALID"))
         assertEquals(ThemeMode.DARK, AppearanceDefaults.decodeMode(AppearanceDefaults.encodeMode(ThemeMode.DARK)))
+    }
+
+    @Test
+    fun distinguishesDynamicMonetFromFixedMonetBlue() {
+        assertEquals(ThemeStyle.MONET_BLUE, AppearanceDefaults.decodeStyle("MONET_BLUE"))
+        assertEquals("MONET_BLUE", AppearanceDefaults.encodeStyle(ThemeStyle.MONET_BLUE))
+        assertEquals(
+            ColorSchemeMode.MonetSystem,
+            AppearanceConfig(style = ThemeStyle.MONET_BLUE, mode = ThemeMode.SYSTEM).toColorSchemeMode(),
+        )
+        assertNull(AppearanceConfig(style = ThemeStyle.MONET).miuixKeyColor())
+        assertNull(AppearanceConfig(style = ThemeStyle.MIUIX).miuixKeyColor())
+        assertEquals(
+            AppearanceConfig.MIUIX_MONET_BLUE_KEY_COLOR,
+            AppearanceConfig(style = ThemeStyle.MONET_BLUE).miuixKeyColor(),
+        )
     }
 }

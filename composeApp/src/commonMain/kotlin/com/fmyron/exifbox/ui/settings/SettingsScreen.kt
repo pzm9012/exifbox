@@ -145,7 +145,7 @@ fun SettingsScreen(
                 }
 
                 item {
-                    val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MONET)
+                    val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MONET, ThemeStyle.MONET_BLUE)
                     val modeOptions = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
                     SmallTitle(text = s.settingsSectionTheme)
                     Card(
@@ -155,7 +155,7 @@ fun SettingsScreen(
                             .padding(bottom = 12.dp),
                     ) {
                         OverlayDropdownPreference(
-                            items = listOf(s.styleMiuix, s.styleMiuixMonet),
+                            items = listOf(s.styleMiuix, s.styleMiuixMonet, s.styleMiuixMonetBlue),
                             selectedIndex = styleOptions.indexOf(appearanceConfig.style).coerceAtLeast(0),
                             title = s.settingsUiStyleTitle,
                             showValue = true,

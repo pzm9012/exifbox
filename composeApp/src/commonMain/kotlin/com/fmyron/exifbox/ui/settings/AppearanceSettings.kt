@@ -1,11 +1,13 @@
 package com.fmyron.exifbox.ui.settings
 
+import androidx.compose.ui.graphics.Color
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 
-/** 界面风格：标准 Miuix 蓝或基于系统壁纸的 Monet 动态取色。 */
+/** 界面风格：Miuix 默认 / Miuix Monet（系统动态取色）/ Miuix Monet 蓝色。 */
 enum class ThemeStyle {
     MIUIX,
     MONET,
+    MONET_BLUE,
 }
 
 /** 主题明暗模式。 */
@@ -28,11 +30,21 @@ data class AppearanceConfig(
             ThemeMode.LIGHT -> ColorSchemeMode.Light
             ThemeMode.DARK -> ColorSchemeMode.Dark
         }
-        ThemeStyle.MONET -> when (mode) {
+        ThemeStyle.MONET, ThemeStyle.MONET_BLUE -> when (mode) {
             ThemeMode.SYSTEM -> ColorSchemeMode.MonetSystem
             ThemeMode.LIGHT -> ColorSchemeMode.MonetLight
             ThemeMode.DARK -> ColorSchemeMode.MonetDark
         }
+    }
+
+    /** Miuix Monet 蓝色使用固定主色 #3482FF；其余模式返回 null 以启用系统动态取色或默认配色。 */
+    fun miuixKeyColor(): Color? = when (style) {
+        ThemeStyle.MONET_BLUE -> MIUIX_MONET_BLUE_KEY_COLOR
+        else -> null
+    }
+
+    companion object {
+        val MIUIX_MONET_BLUE_KEY_COLOR = Color(0xFF3482FF)
     }
 }
 

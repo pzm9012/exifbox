@@ -157,6 +157,7 @@ object ZhStrings : AppStrings {
     override val settingsSectionTheme = "主题"
     override val styleMiuix = "Miuix"
     override val styleMiuixMonet = "Miuix（Monet 颜色）"
+    override val styleMiuixMonetBlue = "Miuix（Monet 蓝色）"
     override val settingsUiStyleTitle = "界面风格"
     override val themeFollowSystem = "跟随系统"
     override val themeLight = "浅色"
