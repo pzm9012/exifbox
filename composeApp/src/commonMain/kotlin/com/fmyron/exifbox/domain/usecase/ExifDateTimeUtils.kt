@@ -17,6 +17,9 @@ object ExifDateTimeUtils {
     private val EXIF_DATE_TIME_REGEX =
         Regex("""^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$""")
 
+    private val FLEXIBLE_DATE_TIME_REGEX =
+        Regex("""^(\d{4})[-:/.](\d{1,2})[-:/.](\d{1,2})[\sT]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$""")
+
     private val OFFSET_REGEX = Regex("""^([+-])(\d{2}):(\d{2})$""")
 
     val COMMON_OFFSETS: List<String> = listOf(
@@ -84,10 +87,60 @@ object ExifDateTimeUtils {
         )
     }
 
+    /** 解析用户手动输入的日期时间，兼容 `-`、`:`、`/`、`.` 分隔与省略秒数。 */
+    fun parseFlexible(input: String?): ExifDateTimeParts? {
+        val raw = input?.trim() ?: return null
+        val match = FLEXIBLE_DATE_TIME_REGEX.matchEntire(raw) ?: return null
+        val yStr = match.groupValues[1]
+        val mStr = match.groupValues[2]
+        val dStr = match.groupValues[3]
+        val hStr = match.groupValues[4]
+        val minStr = match.groupValues[5]
+        val sStr = match.groupValues[6]
+
+        val year = yStr.toIntOrNull() ?: return null
+        val month = mStr.toIntOrNull() ?: return null
+        val day = dStr.toIntOrNull() ?: return null
+        val hour = hStr.toIntOrNull() ?: return null
+        val minute = minStr.toIntOrNull() ?: return null
+        val second = if (sStr.isEmpty()) 0 else (sStr.toIntOrNull() ?: return null)
+
+        if (year !in 1900..2100) return null
+        if (month !in 1..12) return null
+        if (day !in 1..daysInMonth(year, month)) return null
+        if (hour !in 0..23) return null
+        if (minute !in 0..59) return null
+        if (second !in 0..59) return null
+
+        return ExifDateTimeParts(
+            year = year,
+            month = month,
+            day = day,
+            hour = hour,
+            minute = minute,
+            second = second,
+        )
+    }
+
     fun format(parts: ExifDateTimeParts): String {
         val clampedDay = parts.day.coerceIn(1, daysInMonth(parts.year, parts.month))
         return "${pad4(parts.year)}:${pad2(parts.month)}:${pad2(clampedDay)} " +
             "${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}"
+    }
+
+    /** 按照片拍摄时间生成 IMG_YYYYMMDD_HHMMSS.<ext> 文件名；无法解析拍摄时间时返回 null。 */
+    fun buildShootingTimeFileName(
+        exifDateTime: String?,
+        originalFileName: String,
+    ): String? {
+        val parts = parse(exifDateTime) ?: return null
+        val clampedDay = parts.day.coerceIn(1, daysInMonth(parts.year, parts.month))
+        val ext = originalFileName
+            .substringAfterLast('.', missingDelimiterValue = "")
+            .takeIf { it.isNotBlank() && it.length <= 8 && it.all { ch -> ch.isLetterOrDigit() } }
+            ?: "jpg"
+        return "IMG_${pad4(parts.year)}${pad2(parts.month)}${pad2(clampedDay)}_" +
+            "${pad2(parts.hour)}${pad2(parts.minute)}${pad2(parts.second)}.$ext"
     }
 
     fun daysInMonth(year: Int, month: Int): Int = when (month) {

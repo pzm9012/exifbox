@@ -5,6 +5,7 @@ import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.SaveMode
+import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
@@ -30,6 +31,9 @@ class ExifEditorControllerTest {
 
         var pendingReadGate: CompletableDeferred<Unit>? = null
         var pendingApplyGate: CompletableDeferred<Unit>? = null
+        var grantWritePermission: Boolean = true
+        var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
+        val lastAppliedModes = mutableListOf<SaveMode>()
 
         override suspend fun readMetadata(
             asset: PhotoAssetRef,
@@ -46,7 +50,7 @@ class ExifEditorControllerTest {
 
         override suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean {
             writePermissionCalls += 1
-            return true
+            return grantWritePermission
         }
 
         override suspend fun applyMetadataPatch(
@@ -55,8 +59,10 @@ class ExifEditorControllerTest {
             mode: SaveMode,
         ): SaveResult {
             applyPatchCalls += 1
+            lastAppliedModes += mode
             pendingApplyGate?.await()
-            return SaveResult(assetId = asset.id, success = true)
+            return nextApplyResult?.invoke(asset, patch, mode)
+                ?: SaveResult(assetId = asset.id, success = true)
         }
 
         override suspend fun restoreSnapshot(
@@ -203,5 +209,93 @@ class ExifEditorControllerTest {
         assertEquals(1, resetCalls)
         assertEquals(1, sharedLoaded)
         assertEquals(listOf("2"), controller.state.selectedBundles.map { it.asset.id })
+    }
+
+    @Test
+    fun rememberedSaveModeSkipsSheetAndEmitsToast() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
+            onShowToast = { toasts += it },
+        )
+
+        val picker = object : PlatformPhotoPicker {
+            override suspend fun pickPhotos(): List<PhotoAssetRef> = listOf(asset("1"))
+        }
+        controller.openPhotoPicker(
+            append = false,
+            photoPicker = picker,
+            hasGallerySource = false,
+            onOpenGallery = {},
+            onLoaded = {},
+        )
+        controller.applyArtist("Alice")
+        controller.openSaveSheet()
+
+        assertFalse(controller.state.showSaveSheet)
+        assertEquals(listOf(SaveMode.MODIFY_ORIGINAL), repo.lastAppliedModes)
+        assertEquals(listOf("保存成功"), toasts)
+
+        // 切回每次询问后应重新弹窗
+        controller.updateSaveModePreference(SaveModePreference.ASK_EVERY_TIME)
+        controller.applyArtist("Bob")
+        controller.openSaveSheet()
+        assertTrue(controller.state.showSaveSheet)
+    }
+
+    @Test
+    fun toastReportsBatchFailurePermissionDeniedAndSafRenameUriRefresh() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            onShowToast = { toasts += it },
+        )
+
+        val picker = object : PlatformPhotoPicker {
+            override suspend fun pickPhotos(): List<PhotoAssetRef> = listOf(asset("1"), asset("2"))
+        }
+        controller.openPhotoPicker(
+            append = false,
+            photoPicker = picker,
+            hasGallerySource = false,
+            onOpenGallery = {},
+            onLoaded = {},
+        )
+
+        // 1. 取消授权时提示失败原因
+        repo.grantWritePermission = false
+        controller.applyArtist("A")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        assertEquals("保存失败，未获得原图修改授权", toasts.last())
+
+        // 2. 写入失败时提示具体原因
+        repo.grantWritePermission = true
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(assetId = a.id, success = false, errorMessage = "磁盘空间不足")
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        assertEquals("保存失败，磁盘空间不足", toasts.last())
+
+        // 3. 批量保存成功 + SAF 重命名 URI 刷新
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(
+                assetId = a.id,
+                success = true,
+                newAssetId = "content://com.android.externalstorage.documents/document/renamed_${a.id}.jpg",
+            )
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        assertEquals("保存成功 2 张", toasts.last())
+        assertEquals(
+            "content://com.android.externalstorage.documents/document/renamed_1.jpg",
+            controller.state.selectedBundles.first().asset.uriOrPath,
+        )
     }
 }

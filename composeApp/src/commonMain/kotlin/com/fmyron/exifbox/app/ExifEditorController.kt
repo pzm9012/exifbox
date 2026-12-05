@@ -10,6 +10,7 @@ import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.SaveMode
+import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
@@ -29,11 +30,16 @@ class ExifEditorController(
     private val repository: PlatformExifRepository,
     private val scope: CoroutineScope,
     initialPickerMode: PhotoPickerMode = PhotoPickerMode.SYSTEM,
+    initialSaveModePreference: SaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+    private val onShowToast: (String) -> Unit = {},
 ) {
     var state by mutableStateOf(WorkbenchUiState())
         private set
 
     var pickerMode by mutableStateOf(initialPickerMode)
+        private set
+
+    var saveModePreference by mutableStateOf(initialSaveModePreference)
         private set
 
     var showDiscardDialog by mutableStateOf(false)
@@ -67,6 +73,20 @@ class ExifEditorController(
     fun updatePickerMode(mode: PhotoPickerMode, onPersist: ((PhotoPickerMode) -> Unit)?) {
         pickerMode = mode
         onPersist?.invoke(mode)
+    }
+
+    fun syncSaveModePreference(preference: SaveModePreference?) {
+        if (preference != null) {
+            saveModePreference = preference
+        }
+    }
+
+    fun updateSaveModePreference(
+        preference: SaveModePreference,
+        onPersist: ((SaveModePreference) -> Unit)? = null,
+    ) {
+        saveModePreference = preference
+        onPersist?.invoke(preference)
     }
 
     fun loadAssets(
@@ -272,7 +292,22 @@ class ExifEditorController(
     }
 
     fun openSaveSheet() {
-        state = state.copy(showSaveSheet = true)
+        if (state.isProcessing) return
+        when (saveModePreference) {
+            SaveModePreference.ASK_EVERY_TIME -> {
+                state = state.copy(showSaveSheet = true)
+            }
+            SaveModePreference.MODIFY_ORIGINAL -> {
+                if (state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit)) {
+                    confirmSave(SaveMode.MODIFY_ORIGINAL)
+                } else {
+                    state = state.copy(showSaveSheet = true)
+                }
+            }
+            SaveModePreference.SAVE_AS_NEW -> {
+                confirmSave(SaveMode.SAVE_AS_NEW)
+            }
+        }
     }
 
     fun dismissSaveSheet() {
@@ -283,6 +318,14 @@ class ExifEditorController(
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(syncAllTimeFields = checked),
+            ),
+        )
+    }
+
+    fun toggleRenameToShootingTime(checked: Boolean) {
+        state = state.applyEdit(
+            state.copy(
+                pendingPatch = state.pendingPatch.copy(renameToShootingTime = checked),
             ),
         )
     }
@@ -457,13 +500,9 @@ class ExifEditorController(
                     privacyPreset = null,
                     privacyOptions = normalized,
                 ),
-                showSaveSheet = true,
             ),
         )
-    }
-
-    fun selectSaveMode(mode: SaveMode) {
-        state = state.copy(selectedSaveMode = mode)
+        openSaveSheet()
     }
 
     fun confirmSave(mode: SaveMode) {
@@ -499,6 +538,7 @@ class ExifEditorController(
                 val granted = repository.requestWritePermission(writes.map { it.first.asset })
                 if (!granted) {
                     state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
+                    onShowToast("保存失败，未获得原图修改授权")
                     drainPendingSharedImport()
                     return@launch
                 }
@@ -535,9 +575,16 @@ class ExifEditorController(
 
             // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
             // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
+            val resultByAssetId = results.associateBy { it.assetId }
             val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
                 selected.map { bundle ->
-                    runCatching { repository.readMetadata(bundle.asset) }.getOrDefault(bundle)
+                    val renamedId = resultByAssetId[bundle.asset.id]?.newAssetId
+                    val targetAsset = if (!renamedId.isNullOrBlank() && renamedId != bundle.asset.uriOrPath) {
+                        bundle.asset.copy(id = renamedId, uriOrPath = renamedId)
+                    } else {
+                        bundle.asset
+                    }
+                    runCatching { repository.readMetadata(targetAsset) }.getOrDefault(bundle.copy(asset = targetAsset))
                 }
             } else {
                 selected
@@ -585,6 +632,16 @@ class ExifEditorController(
                 historyBatches = updatedHistory,
                 statusMessage = resultMsg,
             )
+            when {
+                failCount == 0 && successCount > 0 -> {
+                    val toastText = if (successCount == 1) "保存成功" else "保存成功 $successCount 张"
+                    onShowToast(toastText)
+                }
+                failCount > 0 -> {
+                    val reason = firstError?.takeIf { it.isNotBlank() } ?: "写入失败"
+                    onShowToast("保存失败，$reason")
+                }
+            }
             drainPendingSharedImport()
         }
     }

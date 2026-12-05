@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.fmyron.exifbox.domain.PhotoPickerMode
+import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
@@ -33,7 +34,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
- * 设置页：照片选择器模式、主题与「关于」入口。
+ * 设置页：照片选择器模式、媒体管理权限、主题与「关于」入口。
  */
 @Composable
 fun SettingsScreen(
@@ -42,6 +43,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     photoPickerMode: PhotoPickerMode? = null,
     onPhotoPickerModeChange: ((PhotoPickerMode) -> Unit)? = null,
+    mediaManagementOptions: MediaManagementOptions? = null,
+    saveModePreference: SaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+    onSaveModePreferenceChange: (SaveModePreference) -> Unit = {},
     appearanceConfig: AppearanceConfig = AppearanceConfig(),
     onAppearanceChange: (AppearanceConfig) -> Unit = {},
 ) {
@@ -85,29 +89,68 @@ fun SettingsScreen(
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
                 ),
             ) {
-                if (photoPickerMode != null && onPhotoPickerModeChange != null) {
-                    item {
-                        val pickerModes = listOf(
-                            PhotoPickerMode.SYSTEM,
-                            PhotoPickerMode.DOCUMENTS,
-                            PhotoPickerMode.APPLICATION,
-                        )
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 12.dp),
-                        ) {
+                val showPicker = photoPickerMode != null && onPhotoPickerModeChange != null
+                item {
+                    val savePrefModes = listOf(
+                        SaveModePreference.MODIFY_ORIGINAL,
+                        SaveModePreference.SAVE_AS_NEW,
+                        SaveModePreference.ASK_EVERY_TIME,
+                    )
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        if (showPicker) {
+                            val pickerModes = listOf(
+                                PhotoPickerMode.SYSTEM,
+                                PhotoPickerMode.DOCUMENTS,
+                                PhotoPickerMode.APPLICATION,
+                            )
+                            val pickerSummary = when (photoPickerMode) {
+                                PhotoPickerMode.SYSTEM -> "仅支持存为新图，修改原图请用文件或内置选择器"
+                                PhotoPickerMode.DOCUMENTS -> "支持直接修改原图或按需弹窗授权"
+                                PhotoPickerMode.APPLICATION -> "支持直接修改原图"
+                            }
                             OverlayDropdownPreference(
                                 items = listOf("系统照片选择器", "系统文件选择器", "应用内置选择器"),
                                 selectedIndex = pickerModes.indexOf(photoPickerMode).coerceAtLeast(0),
                                 title = "照片选择器",
+                                summary = pickerSummary,
                                 showValue = true,
                                 onSelectedIndexChange = { index ->
                                     onPhotoPickerModeChange(pickerModes[index])
                                 },
                             )
                         }
+                        if (mediaManagementOptions != null) {
+                            ArrowPreference(
+                                title = "媒体管理权限",
+                                summary = if (mediaManagementOptions.isGranted) {
+                                    "已授权，修改相册原图时无需逐张确认"
+                                } else {
+                                    "开启后修改原图无需逐张弹出系统确认窗"
+                                },
+                                endActions = {
+                                    Text(
+                                        text = if (mediaManagementOptions.isGranted) "已开启" else "未开启",
+                                        fontSize = MiuixTheme.textStyles.body2.fontSize,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    )
+                                },
+                                onClick = mediaManagementOptions.onOpenSettings,
+                            )
+                        }
+                        OverlayDropdownPreference(
+                            items = listOf("修改原图", "存为新图", "每次询问"),
+                            selectedIndex = savePrefModes.indexOf(saveModePreference).coerceAtLeast(0),
+                            title = "保存方式",
+                            showValue = true,
+                            onSelectedIndexChange = { index ->
+                                onSaveModePreferenceChange(savePrefModes[index])
+                            },
+                        )
                     }
                 }
 

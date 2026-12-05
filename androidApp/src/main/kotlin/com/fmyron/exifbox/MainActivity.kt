@@ -3,7 +3,9 @@ package com.fmyron.exifbox
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
@@ -11,12 +13,14 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowInsetsControllerCompat
@@ -24,6 +28,8 @@ import com.fmyron.exifbox.app.ExifEditorApp
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoPickerDefaults
 import com.fmyron.exifbox.domain.PhotoPickerMode
+import com.fmyron.exifbox.domain.SaveModePreference
+import com.fmyron.exifbox.domain.SaveModePreferenceDefaults
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.picker.AndroidMediaStoreGallerySource
 import com.fmyron.exifbox.picker.AndroidReadPermissionHost
@@ -32,7 +38,9 @@ import com.fmyron.exifbox.platform.AndroidWritePermissionHost
 import com.fmyron.exifbox.ui.settings.AppearanceConfig
 import com.fmyron.exifbox.ui.settings.AppearanceDefaults
 import com.fmyron.exifbox.ui.settings.AppearanceOptions
+import com.fmyron.exifbox.ui.settings.MediaManagementOptions
 import com.fmyron.exifbox.ui.settings.PhotoPickerOptions
+import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
 import com.fmyron.exifbox.ui.settings.ThemeMode
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.coroutines.CompletableDeferred
@@ -44,7 +52,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private var pendingReadPermissionDeferred: CompletableDeferred<Boolean>? = null
     private var pendingSystemPickDeferred: CompletableDeferred<List<Uri>>? = null
     private var shareEventCounter = 0L
+    private var hasPromptedDocumentLocationPermission = false
     private val sharedImportState = mutableStateOf<SharedImportEvent?>(null)
+    private val canManageMediaState = mutableStateOf(false)
 
     private val settingsPrefs by lazy { getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE) }
 
@@ -83,9 +93,16 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         pendingSystemPickDeferred = null
     }
 
-    // 系统文件选择器，也作为系统照片选择器不可用时的兜底。
+    // 系统文件选择器（附带 SHOW_ADVANCED 以显示内部存储目录，便于直读未脱敏原图），也作为系统照片选择器不可用时的兜底。
     private val documentsPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
+        object : ActivityResultContracts.OpenMultipleDocuments() {
+            override fun createIntent(context: Context, input: Array<String>): Intent {
+                return super.createIntent(context, input).apply {
+                    putExtra("android.content.extra.SHOW_ADVANCED", true)
+                    putExtra("android.content.extra.FANCY", true)
+                }
+            }
+        },
     ) { uris ->
         pendingSystemPickDeferred?.complete(uris)
         pendingSystemPickDeferred = null
@@ -99,6 +116,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         updateEdgeToEdge(initialAppearance)
         super.onCreate(savedInstanceState)
 
+        canManageMediaState.value = AndroidExifRepository.canManageMedia(this)
         handleShareIntent(intent)
 
         val repository = AndroidExifRepository(
@@ -110,6 +128,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             permissionHost = this,
         )
         val pickerModeState = mutableStateOf(loadPickerMode())
+        val saveModePreferenceState = mutableStateOf(loadSaveModePreference())
         val appearanceState = mutableStateOf(initialAppearance)
 
         setContent {
@@ -125,6 +144,21 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                         savePickerMode(mode)
                     },
                 ),
+                mediaManagementOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    MediaManagementOptions(
+                        isGranted = canManageMediaState.value,
+                        onOpenSettings = ::openManageMediaSettings,
+                    )
+                } else {
+                    null
+                },
+                saveModePreferenceOptions = SaveModePreferenceOptions(
+                    preference = saveModePreferenceState.value,
+                    onPreferenceChange = { pref ->
+                        saveModePreferenceState.value = pref
+                        saveSaveModePreference(pref)
+                    },
+                ),
                 appearanceOptions = AppearanceOptions(
                     config = appearanceState.value,
                     onConfigChange = { next ->
@@ -134,9 +168,15 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                         updateEdgeToEdge(next)
                     },
                 ),
+                onShowToast = ::showToast,
                 appVersion = BuildConfig.VERSION_NAME,
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        canManageMediaState.value = AndroidExifRepository.canManageMedia(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -235,11 +275,12 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 return emptyList()
             }
         }
-        return try {
-            deferred.await().map { uriToAssetRef(it) }
+        val uris = try {
+            deferred.await()
         } finally {
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
         }
+        return uris.map { uriToAssetRef(it) }
     }
 
     override suspend fun pickDocuments(): List<PhotoAssetRef> {
@@ -253,10 +294,63 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
             return emptyList()
         }
-        return try {
-            deferred.await().map { uriToAssetRef(it) }
+        val uris = try {
+            deferred.await()
         } finally {
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+        }
+        ensureMediaLocationPermissionForDocuments(uris)
+        return uris.map { uriToAssetRef(it) }
+    }
+
+    /**
+     * 系统文件选择器从「最近/图片」选中照片时返回 media.documents URI，Android 10+ 会剥离 GPS，
+     * 需获得 ACCESS_MEDIA_LOCATION（及对应相册读取权限）后通过 MediaStore.setRequireOriginal 读取原图位置。
+     */
+    private suspend fun ensureMediaLocationPermissionForDocuments(uris: List<Uri>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || uris.isEmpty()) return
+        val hasMediaLocation = checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasMediaLocation || hasPromptedDocumentLocationPermission) return
+        val needsMediaStoreRead = uris.any { uri ->
+            AndroidExifRepository.resolveDocumentMediaStoreUri(this, uri) != null
+        }
+        if (!needsMediaStoreRead) return
+
+        hasPromptedDocumentLocationPermission = true
+        val permissions = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            add(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        }.toTypedArray()
+        requestReadMediaPermissions(permissions)
+    }
+
+    private fun showToast(message: String) {
+        runOnUiThread {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openManageMediaSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val manageIntent = Intent(
+            Settings.ACTION_REQUEST_MANAGE_MEDIA,
+            Uri.parse("package:$packageName"),
+        )
+        val launched = runCatching { startActivity(manageIntent) }.isSuccess
+        if (!launched) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -266,21 +360,34 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             setDataAndType(uri, asset.mimeType.ifBlank { "image/*" })
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        runCatching {
+        try {
             startActivity(Intent.createChooser(viewIntent, "用其他应用打开"))
+        } catch (_: Throwable) {
+            // 无可用图片查看器时静默忽略
         }
     }
 
     private fun loadPickerMode(): PhotoPickerMode {
         return PhotoPickerDefaults.decode(
             stored = settingsPrefs.getString(KEY_PICKER_MODE, null),
-            systemPickerSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
         )
     }
 
     private fun savePickerMode(mode: PhotoPickerMode) {
         settingsPrefs.edit()
             .putString(KEY_PICKER_MODE, PhotoPickerDefaults.encode(mode))
+            .apply()
+    }
+
+    private fun loadSaveModePreference(): SaveModePreference {
+        return SaveModePreferenceDefaults.decode(
+            stored = settingsPrefs.getString(KEY_SAVE_MODE_PREFERENCE, null),
+        )
+    }
+
+    private fun saveSaveModePreference(preference: SaveModePreference) {
+        settingsPrefs.edit()
+            .putString(KEY_SAVE_MODE_PREFERENCE, SaveModePreferenceDefaults.encode(preference))
             .apply()
     }
 
@@ -364,22 +471,39 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     }
 
     private fun uriToAssetRef(uri: Uri): PhotoAssetRef {
-        val mimeType = contentResolver.getType(uri) ?: "image/jpeg"
-        val fileName = queryDisplayName(uri) ?: fallbackFileName(mimeType)
-        val canWrite = AndroidExifRepository.isWritableMediaStoreUri(uri) &&
+        // 仅当还原后的 MediaStore URI 本身可读时直接替换；否则保留原 SAF URI 供读取预览，
+        // 写入阶段再由 AndroidExifRepository 还原并走 MediaStore.createWriteRequest 授权。
+        val resolvedMediaUri = AndroidExifRepository.resolveDocumentMediaStoreUri(this, uri)
+        val effectiveUri = if (resolvedMediaUri != null && isReadableUri(resolvedMediaUri)) {
+            resolvedMediaUri
+        } else {
+            uri
+        }
+        val mimeType = contentResolver.getType(effectiveUri)
+            ?: contentResolver.getType(uri)
+            ?: "image/jpeg"
+        val fileName = queryDisplayName(effectiveUri)
+            ?: queryDisplayName(uri)
+            ?: fallbackFileName(mimeType)
+        val canWrite = AndroidExifRepository.canAttemptInPlaceWrite(this, effectiveUri) &&
             AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName)
         return PhotoAssetRef(
-            id = uri.toString(),
-            uriOrPath = uri.toString(),
+            id = effectiveUri.toString(),
+            uriOrPath = effectiveUri.toString(),
             fileName = fileName,
             mimeType = mimeType,
             canModifyOriginal = canWrite,
         )
     }
 
+    private fun isReadableUri(uri: Uri): Boolean {
+        return runCatching {
+            contentResolver.openInputStream(uri)?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+
     private fun queryDisplayName(uri: Uri): String? {
         val candidates = buildList {
-            // Picker URI 可转换为底层 MediaStore URI，后者能拿到真实文件名。
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 uri.pathSegments.firstOrNull() == "picker"
             ) {
@@ -390,7 +514,6 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             add(uri)
         }
         val columns = buildList {
-            // Photo Picker 的 OpenableColumns 可能返回数字 ID，优先查 PickerMediaColumns。
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(MediaStore.PickerMediaColumns.DISPLAY_NAME)
                 add(MediaStore.PickerMediaColumns.DATA)
@@ -456,6 +579,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private companion object {
         const val SETTINGS_PREFS = "exif_settings"
         const val KEY_PICKER_MODE = "photo_picker_mode"
+        const val KEY_SAVE_MODE_PREFERENCE = "save_mode_preference"
         const val KEY_THEME_STYLE = "theme_style"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_ENABLE_BLUR = "enable_blur"

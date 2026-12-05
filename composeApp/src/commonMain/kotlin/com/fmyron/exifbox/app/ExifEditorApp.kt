@@ -10,6 +10,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.fmyron.exifbox.domain.PhotoPickerMode
+import com.fmyron.exifbox.domain.SaveMode
+import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
@@ -21,7 +23,9 @@ import com.fmyron.exifbox.ui.picker.GalleryPickerScreen
 import com.fmyron.exifbox.ui.rawtags.RawTagsScreen
 import com.fmyron.exifbox.ui.settings.AppearanceConfig
 import com.fmyron.exifbox.ui.settings.AppearanceOptions
+import com.fmyron.exifbox.ui.settings.MediaManagementOptions
 import com.fmyron.exifbox.ui.settings.PhotoPickerOptions
+import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
 import com.fmyron.exifbox.ui.settings.SettingsScreen
 import com.fmyron.exifbox.ui.sheets.DiscardChangesDialog
 import com.fmyron.exifbox.ui.sheets.LocationEditDialog
@@ -74,7 +78,10 @@ fun ExifEditorApp(
     gallerySource: PlatformGallerySource? = null,
     sharedImportEvent: SharedImportEvent? = null,
     photoPickerOptions: PhotoPickerOptions? = null,
+    mediaManagementOptions: MediaManagementOptions? = null,
+    saveModePreferenceOptions: SaveModePreferenceOptions? = null,
     appearanceOptions: AppearanceOptions? = null,
+    onShowToast: ((String) -> Unit)? = null,
     appVersion: String,
 ) {
     var appearance by remember(appearanceOptions?.config) {
@@ -98,11 +105,17 @@ fun ExifEditorApp(
                 repository = repository,
                 scope = scope,
                 initialPickerMode = photoPickerOptions?.mode ?: PhotoPickerMode.SYSTEM,
+                initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
+                onShowToast = { message -> onShowToast?.invoke(message) },
             )
         }
 
         LaunchedEffect(photoPickerOptions?.mode) {
             controller.syncPickerMode(photoPickerOptions?.mode)
+        }
+
+        LaunchedEffect(saveModePreferenceOptions?.preference) {
+            controller.syncSaveModePreference(saveModePreferenceOptions?.preference)
         }
 
         fun popToRoot() {
@@ -176,8 +189,10 @@ fun ExifEditorApp(
                 }
 
                 entry<EditorRoute.PhotoEditor> {
+                    // 有未保存修改或正在保存时强制拦截预测性返回，避免 NavDisplay 先行退场导致取消放弃后无法回到编辑页。
                     PredictiveBackGuard(
-                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        enabled = backStack.lastOrNull() == EditorRoute.PhotoEditor &&
+                            (!appearance.enablePredictiveBack || state.hasPendingChanges || state.isProcessing),
                         onBack = ::handleBack,
                     ) {
                         PhotoEditorScreen(
@@ -197,6 +212,8 @@ fun ExifEditorApp(
                             onSave = controller::openSaveSheet,
                             onOpenTimeSheet = controller::openTimeSheet,
                             onToggleSyncAllTimes = controller::toggleSyncAllTimes,
+                            supportsFileRename = repository.supportsInPlaceExifEdit,
+                            onToggleRenameToShootingTime = controller::toggleRenameToShootingTime,
                             onOpenLocationDialog = controller::openLocationDialog,
                             onClearLocation = controller::clearLocation,
                             onOpenArtistDialog = controller::openArtistDialog,
@@ -305,6 +322,11 @@ fun ExifEditorApp(
                             onPhotoPickerModeChange = { mode ->
                                 controller.updatePickerMode(mode, photoPickerOptions?.onModeChange)
                             },
+                            mediaManagementOptions = mediaManagementOptions,
+                            saveModePreference = controller.saveModePreference,
+                            onSaveModePreferenceChange = { pref ->
+                                controller.updateSaveModePreference(pref, saveModePreferenceOptions?.onPreferenceChange)
+                            },
                             appearanceConfig = appearance,
                             onAppearanceChange = { next ->
                                 appearance = next
@@ -394,9 +416,17 @@ fun ExifEditorApp(
                 show = state.showSaveSheet,
                 canModifyOriginal = state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit),
                 disabledReason = state.inPlaceDisableReason(repository.supportsInPlaceExifEdit),
-                selectedMode = state.selectedSaveMode,
-                onSelectMode = controller::selectSaveMode,
-                onConfirmSave = controller::confirmSave,
+                onConfirmSave = { mode, rememberChoice ->
+                    if (rememberChoice) {
+                        val nextPref = if (mode == SaveMode.MODIFY_ORIGINAL) {
+                            SaveModePreference.MODIFY_ORIGINAL
+                        } else {
+                            SaveModePreference.SAVE_AS_NEW
+                        }
+                        controller.updateSaveModePreference(nextPref, saveModePreferenceOptions?.onPreferenceChange)
+                    }
+                    controller.confirmSave(mode)
+                },
                 onDismiss = controller::dismissSaveSheet,
             )
 

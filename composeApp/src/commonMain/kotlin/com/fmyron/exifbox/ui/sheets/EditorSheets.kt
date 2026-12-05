@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.sheets
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,7 +8,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,9 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.usecase.BatchTimeMode
@@ -25,9 +33,7 @@ import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeParts
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
-import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -35,7 +41,6 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
@@ -64,12 +69,6 @@ fun TimeEditBottomSheet(
     var hour by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.hour.coerceIn(0, 23)) }
     var minute by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.minute.coerceIn(0, 59)) }
     var second by remember(show, parsedInitial) { mutableIntStateOf(parsedInitial.second.coerceIn(0, 59)) }
-
-    val initialOffsetIndex = remember(show, initialOffset) {
-        ExifDateTimeUtils.COMMON_OFFSETS.indexOf(initialOffset).takeIf { it >= 0 }
-            ?: ExifDateTimeUtils.COMMON_OFFSETS.indexOf("+08:00").coerceAtLeast(0)
-    }
-    var offsetIndex by remember(show, initialOffsetIndex) { mutableIntStateOf(initialOffsetIndex) }
 
     val initialOffsetSeconds = initialPlan?.takeIf { it.mode == BatchTimeMode.OFFSET }?.offsetSeconds ?: 0L
     val initialAbs = if (initialOffsetSeconds < 0) -initialOffsetSeconds else initialOffsetSeconds
@@ -100,24 +99,55 @@ fun TimeEditBottomSheet(
     val formattedPreview = ExifDateTimeUtils.format(
         ExifDateTimeParts(year, month, clampedDay, hour, minute, second),
     )
-    val selectedOffset = ExifDateTimeUtils.COMMON_OFFSETS[offsetIndex]
+    var isManualTimeInput by remember(show, mode) { mutableStateOf(false) }
+    var manualTimeText by remember(show, mode) { mutableStateOf(formattedPreview.replaceFirst(':', '-').replaceFirst(':', '-')) }
+    var manualTimeError by remember(show, mode) { mutableStateOf<String?>(null) }
+    val manualFocusRequester = remember { FocusRequester() }
 
-    WindowBottomSheet(
+    LaunchedEffect(isManualTimeInput) {
+        if (isManualTimeInput) {
+            try {
+                manualFocusRequester.requestFocus()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun syncManualTextFromWheels(
+        y: Int = year,
+        m: Int = month,
+        d: Int = day,
+        h: Int = hour,
+        min: Int = minute,
+        s: Int = second,
+    ) {
+        val safeDay = d.coerceIn(1, ExifDateTimeUtils.daysInMonth(y, m))
+        manualTimeText = ExifDateTimeUtils.format(ExifDateTimeParts(y, m, safeDay, h, min, s))
+            .replaceFirst(':', '-')
+            .replaceFirst(':', '-')
+        manualTimeError = null
+    }
+
+    WindowDialog(
         show = show,
         title = if (isBatchMode) "批量时间设置" else "修改拍摄时间",
         onDismissRequest = onDismiss,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 RadioButtonPreference(
                     title = "统一设置时间",
-                    summary = "为所选照片设置同一基准时间与时区",
+                    summary = "为所选照片设置同一基准时间",
                     selected = mode == BatchTimeMode.UNIFORM,
                     onClick = { mode = BatchTimeMode.UNIFORM },
                 )
@@ -144,34 +174,109 @@ fun TimeEditBottomSheet(
             }
 
             if (mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                if (isManualTimeInput) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextField(
+                            value = manualTimeText,
+                            onValueChange = { next ->
+                                manualTimeText = next
+                                manualTimeError = null
+                                ExifDateTimeUtils.parseFlexible(next)?.let { parsed ->
+                                    year = parsed.year
+                                    month = parsed.month
+                                    day = parsed.day
+                                    hour = parsed.hour
+                                    minute = parsed.minute
+                                    second = parsed.second
+                                }
+                            },
+                            label = "YYYY-MM-DD HH:mm:ss",
+                            singleLine = true,
+                            textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
+                            trailingIcon = {
+                                Text(
+                                    text = "完成",
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
+                                            if (parsed != null) {
+                                                year = parsed.year
+                                                month = parsed.month
+                                                day = parsed.day
+                                                hour = parsed.hour
+                                                minute = parsed.minute
+                                                second = parsed.second
+                                                manualTimeError = null
+                                                isManualTimeInput = false
+                                            } else {
+                                                manualTimeError = "格式无效，请按 YYYY-MM-DD HH:mm:ss 输入"
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
+                                    if (parsed != null) {
+                                        year = parsed.year
+                                        month = parsed.month
+                                        day = parsed.day
+                                        hour = parsed.hour
+                                        minute = parsed.minute
+                                        second = parsed.second
+                                        manualTimeError = null
+                                        isManualTimeInput = false
+                                    } else {
+                                        manualTimeError = "格式无效，请按 YYYY-MM-DD HH:mm:ss 输入"
+                                    }
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(manualFocusRequester),
+                        )
+                        manualTimeError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                } else {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                manualTimeText = formattedPreview.replaceFirst(':', '-').replaceFirst(':', '-')
+                                manualTimeError = null
+                                isManualTimeInput = true
+                            }
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "$formattedPreview  $selectedOffset",
+                            text = formattedPreview,
                             style = MiuixTheme.textStyles.headline2.copy(
                                 fontFeatureSettings = "tnum",
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             color = MiuixTheme.colorScheme.primary,
                         )
-                        Text(
-                            text = "年 / 月 / 日 · 时 / 分 / 秒 · 时区偏移",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
                     }
                 }
 
                 // 日期滚轮
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -183,7 +288,9 @@ fun TimeEditBottomSheet(
                             value = year,
                             onValueChange = { newYear ->
                                 year = newYear
-                                day = day.coerceIn(1, ExifDateTimeUtils.daysInMonth(newYear, month))
+                                val safeDay = day.coerceIn(1, ExifDateTimeUtils.daysInMonth(newYear, month))
+                                day = safeDay
+                                syncManualTextFromWheels(y = newYear, d = safeDay)
                             },
                             range = 1900..2100,
                             label = { "${it}年" },
@@ -195,7 +302,9 @@ fun TimeEditBottomSheet(
                             value = month,
                             onValueChange = { newMonth ->
                                 month = newMonth
-                                day = day.coerceIn(1, ExifDateTimeUtils.daysInMonth(year, newMonth))
+                                val safeDay = day.coerceIn(1, ExifDateTimeUtils.daysInMonth(year, newMonth))
+                                day = safeDay
+                                syncManualTextFromWheels(m = newMonth, d = safeDay)
                             },
                             range = 1..12,
                             label = { "${it.toString().padStart(2, '0')}月" },
@@ -206,7 +315,10 @@ fun TimeEditBottomSheet(
                         )
                         NumberPicker(
                             value = clampedDay,
-                            onValueChange = { day = it },
+                            onValueChange = { newDay ->
+                                day = newDay
+                                syncManualTextFromWheels(d = newDay)
+                            },
                             range = 1..maxDays,
                             label = { "${it.toString().padStart(2, '0')}日" },
                             visibleItemCount = 3,
@@ -217,8 +329,8 @@ fun TimeEditBottomSheet(
                     }
                 }
 
-                // 时间与时区滚轮
-                Card(modifier = Modifier.fillMaxWidth()) {
+                // 时间滚轮
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -228,7 +340,10 @@ fun TimeEditBottomSheet(
                     ) {
                         NumberPicker(
                             value = hour,
-                            onValueChange = { hour = it },
+                            onValueChange = { newHour ->
+                                hour = newHour
+                                syncManualTextFromWheels(h = newHour)
+                            },
                             range = 0..23,
                             label = { it.toString().padStart(2, '0') },
                             visibleItemCount = 3,
@@ -238,7 +353,10 @@ fun TimeEditBottomSheet(
                         )
                         NumberPicker(
                             value = minute,
-                            onValueChange = { minute = it },
+                            onValueChange = { newMinute ->
+                                minute = newMinute
+                                syncManualTextFromWheels(min = newMinute)
+                            },
                             range = 0..59,
                             label = { it.toString().padStart(2, '0') },
                             visibleItemCount = 3,
@@ -248,7 +366,10 @@ fun TimeEditBottomSheet(
                         )
                         NumberPicker(
                             value = second,
-                            onValueChange = { second = it },
+                            onValueChange = { newSecond ->
+                                second = newSecond
+                                syncManualTextFromWheels(s = newSecond)
+                            },
                             range = 0..59,
                             label = { it.toString().padStart(2, '0') },
                             visibleItemCount = 3,
@@ -256,21 +377,12 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
-                        NumberPicker(
-                            value = offsetIndex,
-                            onValueChange = { offsetIndex = it },
-                            range = 0..ExifDateTimeUtils.COMMON_OFFSETS.lastIndex,
-                            label = { ExifDateTimeUtils.COMMON_OFFSETS[it] },
-                            visibleItemCount = 3,
-                            textStyle = MiuixTheme.textStyles.body1.copy(fontFeatureSettings = "tnum"),
-                            modifier = Modifier.weight(1.35f),
-                        )
                     }
                 }
             }
 
             if (mode == BatchTimeMode.OFFSET) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     RadioButtonPreference(
                         title = "推后（+）",
                         summary = "每张照片的时间向后移动",
@@ -284,7 +396,7 @@ fun TimeEditBottomSheet(
                         onClick = { offsetIsAdvance = false },
                     )
                 }
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -340,13 +452,13 @@ fun TimeEditBottomSheet(
                     } else {
                         "偏移 ${BatchTimePlanner.formatOffsetSeconds(totalOffsetSeconds)}，分别作用于每张原拍摄时间"
                     },
-                    fontSize = 12.sp,
+                    style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
 
             if (mode == BatchTimeMode.SEQUENTIAL) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -356,7 +468,7 @@ fun TimeEditBottomSheet(
                     ) {
                         Text(
                             text = "每张递增",
-                            fontSize = 14.sp,
+                            style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         NumberPicker(
@@ -374,7 +486,7 @@ fun TimeEditBottomSheet(
             }
 
             if (mode == BatchTimeMode.FROM_FILENAME) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -383,83 +495,87 @@ fun TimeEditBottomSheet(
                     ) {
                         Text(
                             text = "逐张从文件名提取时间",
-                            fontSize = 14.sp,
+                            style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = "支持 IMG_YYYYMMDD_HHMMSS、Screenshot_…、mmexport / wx_camera 时间戳；无法匹配的照片会跳过并在保存结果中列出。",
-                            fontSize = 12.sp,
+                            style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
                 }
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        NumberPicker(
-                            value = offsetIndex,
-                            onValueChange = { offsetIndex = it },
-                            range = 0..ExifDateTimeUtils.COMMON_OFFSETS.lastIndex,
-                            label = { ExifDateTimeUtils.COMMON_OFFSETS[it] },
-                            visibleItemCount = 3,
-                            textStyle = MiuixTheme.textStyles.body1.copy(fontFeatureSettings = "tnum"),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+            }
             }
 
-            Button(
-                onClick = {
-                    if (mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L) {
-                        return@Button
-                    }
-                    when {
-                        mode == BatchTimeMode.UNIFORM ->
-                            onApplySingleTime(formattedPreview, selectedOffset)
-
-                        mode == BatchTimeMode.OFFSET -> onApplyBatchPlan(
-                            BatchTimePlan(
-                                mode = BatchTimeMode.OFFSET,
-                                offsetSeconds = totalOffsetSeconds,
-                            ),
-                        )
-
-                        mode == BatchTimeMode.SEQUENTIAL -> onApplyBatchPlan(
-                            BatchTimePlan(
-                                mode = BatchTimeMode.SEQUENTIAL,
-                                baseDateTime = formattedPreview,
-                                offsetTime = selectedOffset,
-                                stepSeconds = stepSeconds,
-                            ),
-                        )
-
-                        else -> onApplyBatchPlan(
-                            BatchTimePlan(
-                                mode = BatchTimeMode.FROM_FILENAME,
-                                offsetTime = selectedOffset,
-                                filenameOffsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(selectedOffset)
-                                    ?: 8 * 60,
-                            ),
-                        )
-                    }
-                    onDismiss()
-                },
-                enabled = !(mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L),
-                colors = ButtonDefaults.buttonColorsPrimary(),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
+                TextButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
                     text = when {
-                        mode == BatchTimeMode.UNIFORM -> "应用到待保存变更"
-                        isBatchMode -> "应用批量时间规则"
+                        mode == BatchTimeMode.UNIFORM -> "应用时间"
+                        isBatchMode -> "应用批量规则"
                         else -> "应用时间规则"
                     },
+                    enabled = !(mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        if (mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L) {
+                            return@TextButton
+                        }
+                        var effectiveDateTime = formattedPreview
+                        if ((mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) && isManualTimeInput) {
+                            val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
+                            if (parsed == null) {
+                                manualTimeError = "格式无效，请按 YYYY-MM-DD HH:mm:ss 输入"
+                                return@TextButton
+                            }
+                            year = parsed.year
+                            month = parsed.month
+                            day = parsed.day
+                            hour = parsed.hour
+                            minute = parsed.minute
+                            second = parsed.second
+                            effectiveDateTime = ExifDateTimeUtils.format(parsed)
+                        }
+                        when {
+                            mode == BatchTimeMode.UNIFORM ->
+                                onApplySingleTime(effectiveDateTime, "")
+
+                            mode == BatchTimeMode.OFFSET -> onApplyBatchPlan(
+                                BatchTimePlan(
+                                    mode = BatchTimeMode.OFFSET,
+                                    offsetSeconds = totalOffsetSeconds,
+                                ),
+                            )
+
+                            mode == BatchTimeMode.SEQUENTIAL -> onApplyBatchPlan(
+                                BatchTimePlan(
+                                    mode = BatchTimeMode.SEQUENTIAL,
+                                    baseDateTime = effectiveDateTime,
+                                    offsetTime = null,
+                                    stepSeconds = stepSeconds,
+                                ),
+                            )
+
+                            else -> onApplyBatchPlan(
+                                BatchTimePlan(
+                                    mode = BatchTimeMode.FROM_FILENAME,
+                                    offsetTime = null,
+                                    filenameOffsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(initialOffset)
+                                        ?: 8 * 60,
+                                ),
+                            )
+                        }
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -538,58 +654,60 @@ fun SaveModeBottomSheet(
     show: Boolean,
     canModifyOriginal: Boolean,
     disabledReason: String?,
-    selectedMode: SaveMode,
-    onSelectMode: (SaveMode) -> Unit,
-    onConfirmSave: (SaveMode) -> Unit,
+    onConfirmSave: (mode: SaveMode, rememberChoice: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    WindowBottomSheet(
+    var rememberChoice by remember(show) { mutableStateOf(false) }
+
+    WindowDialog(
         show = show,
         title = "选择保存方式",
+        summary = if (!canModifyOriginal && !disabledReason.isNullOrBlank()) {
+            "修改原图暂不可用：$disabledReason"
+        } else {
+            null
+        },
         onDismissRequest = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                RadioButtonPreference(
-                    title = "修改原图（原地覆写）",
-                    summary = if (canModifyOriginal) {
-                        "自动记录元数据快照，支持在“历史”中一键撤销"
-                    } else {
-                        disabledReason ?: "当前含只读分享来源或不支持原地写的格式，已禁用"
-                    },
-                    selected = canModifyOriginal && selectedMode == SaveMode.MODIFY_ORIGINAL,
-                    enabled = canModifyOriginal,
-                    onClick = { onSelectMode(SaveMode.MODIFY_ORIGINAL) },
-                )
-                RadioButtonPreference(
-                    title = "存为新图（导出副本）",
-                    summary = "无损拷贝像素流并写入新元数据，保留原图不变",
-                    selected = !canModifyOriginal || selectedMode == SaveMode.SAVE_AS_NEW,
-                    onClick = { onSelectMode(SaveMode.SAVE_AS_NEW) },
-                )
-            }
-
-            Text(
-                text = "提示：Android 非 Root 环境下同步 EXIF、相册时间与文件修改时间；iOS 改时间定位走 PhotoKit 原地保留实况，修改任意 EXIF 建议存为新图。",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CheckboxPreference(
+                title = "记住选择",
+                checked = rememberChoice,
+                onCheckedChange = { rememberChoice = it },
             )
 
-            val effectiveMode = if (canModifyOriginal) selectedMode else SaveMode.SAVE_AS_NEW
-            Button(
-                onClick = {
-                    onConfirmSave(effectiveMode)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColorsPrimary(),
+            Column(
                 modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(text = if (effectiveMode == SaveMode.MODIFY_ORIGINAL) "确认修改原图" else "确认存为新图")
+                TextButton(
+                    text = "修改原图",
+                    enabled = canModifyOriginal,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        onConfirmSave(SaveMode.MODIFY_ORIGINAL, rememberChoice)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    text = "存为新图",
+                    colors = if (canModifyOriginal) {
+                        ButtonDefaults.textButtonColors()
+                    } else {
+                        ButtonDefaults.textButtonColorsPrimary()
+                    },
+                    onClick = {
+                        onConfirmSave(SaveMode.SAVE_AS_NEW, rememberChoice)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -643,7 +761,7 @@ fun LocationEditDialog(
             errorMessage?.let { err ->
                 Text(
                     text = err,
-                    fontSize = 12.sp,
+                    style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.error,
                 )
             }

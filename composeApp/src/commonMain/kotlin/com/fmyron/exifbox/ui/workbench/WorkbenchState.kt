@@ -4,10 +4,11 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PrivacyCleanOption
-import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
+import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class HistoryBatchSummary(
@@ -39,7 +40,6 @@ data class WorkbenchUiState(
     val showPrivacySheet: Boolean = false,
     val showSaveSheet: Boolean = false,
     val selectedPrivacyOptions: Set<PrivacyCleanOption> = setOf(PrivacyCleanOption.LOCATION),
-    val selectedSaveMode: SaveMode = SaveMode.MODIFY_ORIGINAL,
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,
     val statusMessage: String? = null,
@@ -151,22 +151,39 @@ data class WorkbenchUiState(
         else -> "已选择 ${selectedBundles.size} 张照片"
     }
 
+    fun displayRenameFileName(): String? {
+        val primary = primaryBundle ?: return null
+        val effectiveTime = when {
+            batchTimePlan != null -> {
+                val preview = BatchTimePlanner.compute(batchTimePlan, selectedBundles)
+                preview.dateTimes[primary.asset.id]
+                    ?: primary.structured.dateTimeOriginal
+                    ?: primary.structured.createDate
+                    ?: primary.structured.modifyDate
+            }
+            else -> {
+                pendingPatch.newDateTimeOriginal
+                    ?: primary.structured.dateTimeOriginal
+                    ?: primary.structured.createDate
+                    ?: primary.structured.modifyDate
+            }
+        }
+        return ExifDateTimeUtils.buildShootingTimeFileName(
+            exifDateTime = effectiveTime,
+            originalFileName = primary.asset.fileName,
+        )
+    }
+
     fun displayDateTime(): String {
         batchTimePlan?.let { return it.previewLabel() }
         pendingPatch.newDateTimeOriginal?.let { date ->
-            val offset = pendingPatch.newOffsetTime ?: primaryBundle?.structured?.offsetTimeOriginal
-            val suffix = offset?.let { " $it" }.orEmpty()
-            return "${formatExifDateTimeReadable(date)}$suffix (已修改)"
+            return "${formatExifDateTimeReadable(date)} (已修改)"
         }
         val distinctDates = selectedBundles.mapNotNull { it.structured.dateTimeOriginal }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
             distinctDates.isEmpty() -> "无拍摄时间"
-            distinctDates.size == 1 -> {
-                val formatted = formatExifDateTimeReadable(distinctDates.first())
-                val offset = selectedBundles.firstOrNull()?.structured?.offsetTimeOriginal
-                if (!offset.isNullOrBlank()) "$formatted $offset" else formatted
-            }
+            distinctDates.size == 1 -> formatExifDateTimeReadable(distinctDates.first())
             else -> "多个值"
         }
     }
@@ -174,7 +191,7 @@ data class WorkbenchUiState(
     fun displayTimeDetails(): String? {
         val s = primaryBundle?.structured ?: return null
         if (isBatchMode) {
-            return "批量模式：默认同步更新拍摄时间、数字化时间、修改时间及所属时区"
+            return "批量模式：默认同步更新拍摄时间、数字化时间与修改时间"
         }
         val parts = buildList {
             s.createDate?.let { add("数字化时间：${formatExifDateTimeReadable(it)}") }
@@ -198,12 +215,12 @@ data class WorkbenchUiState(
     fun displayLocation(): String {
         if (pendingPatch.clearLocation) return "已标记清除定位"
         if (pendingPatch.newLatitudeWgs84 != null && pendingPatch.newLongitudeWgs84 != null) {
-            return "${formatCoord(pendingPatch.newLatitudeWgs84)}, ${formatCoord(pendingPatch.newLongitudeWgs84)} (已修改)"
+            return "${formatLatLon(pendingPatch.newLatitudeWgs84, pendingPatch.newLongitudeWgs84)} (已修改)"
         }
         val coords = selectedBundles.mapNotNull { b ->
             val lat = b.structured.latitudeWgs84
             val lon = b.structured.longitudeWgs84
-            if (lat != null && lon != null) "${formatCoord(lat)}, ${formatCoord(lon)}" else null
+            if (lat != null && lon != null) formatLatLon(lat, lon) else null
         }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
@@ -213,46 +230,56 @@ data class WorkbenchUiState(
         }
     }
 
-    fun displayCameraSummary(): String {
-        val models = selectedBundles.mapNotNull { it.structured.model }.distinct()
-        return when {
-            selectedBundles.isEmpty() -> "选择照片后查看拍摄参数与原始 EXIF"
-            models.isEmpty() -> "无相机信息"
-            models.size == 1 -> {
-                val s = selectedBundles.first().structured
-                val device = listOfNotNull(s.make, s.model).distinct().joinToString(" ")
-                listOfNotNull(
-                    device.takeIf { it.isNotBlank() },
-                    s.fNumber?.let { "f/${formatAperture(it)}" },
-                    s.exposureTime?.let { formatExposureTime(it) },
-                    s.iso?.let { "ISO $it" },
-                ).joinToString(" · ")
+    fun displayHeaderSpecs(): String {
+        val primary = primaryBundle ?: return ""
+        val s = primary.structured
+        val parts = buildList {
+            if (!isBatchMode) {
+                if (s.width != null && s.height != null) {
+                    add("${s.width}×${s.height}")
+                }
+                s.fileSizeBytes?.let { add(formatFileSize(it)) }
+            } else {
+                val totalBytes = selectedBundles.mapNotNull { it.structured.fileSizeBytes }.sum()
+                if (totalBytes > 0L) add("共 ${formatFileSize(totalBytes)}")
             }
-            else -> "多个机型（点击查看单张原始数据）"
+            when {
+                !canModifyAllOriginals -> add("含只读/受限格式 · 仅支持存为新图")
+                primary.asset.isLiveOrMotionPhoto -> add("实况/动态照片")
+                else -> {
+                    val mime = primary.asset.mimeType.substringAfter('/').uppercase()
+                    if (mime.isNotBlank()) add(mime)
+                }
+            }
+            if (hasPrivacyPending) add("待隐私清理")
         }
+        return parts.joinToString(" · ")
+    }
+
+    fun displayCameraSummary(): String {
+        if (selectedBundles.isEmpty()) return "选择照片后查看拍摄参数与原始 EXIF"
+        val models = selectedBundles.mapNotNull { it.structured.model }.distinct()
+        if (models.size > 1) return "多个机型（点击查看单张原始数据）"
+
+        val s = selectedBundles.first().structured
+        val device = listOfNotNull(s.make, s.model).distinct().joinToString(" ")
+        val summary = listOfNotNull(
+            device.takeIf { it.isNotBlank() },
+            s.focalLength,
+            s.fNumber?.let { "f/${formatAperture(it)}" },
+            s.exposureTime?.let { formatExposureTime(it) },
+            s.iso?.let { "ISO $it" },
+            s.exposureBias,
+            s.whiteBalance,
+            s.flash,
+        ).joinToString(" · ")
+        return summary.ifBlank { "无相机与拍摄参数" }
     }
 
     fun displayCameraDetails(): String? {
         val b = primaryBundle ?: return null
         if (isBatchMode) return null
-        val s = b.structured
-        val lines = buildList {
-            s.lensModel?.let { add("镜头：$it") }
-            val optical = listOfNotNull(
-                s.focalLength?.let { "焦距 $it" },
-                s.flash,
-            ).joinToString(" · ")
-            if (optical.isNotBlank()) add(optical)
-
-            val fileSpecs = listOfNotNull(
-                if (s.width != null && s.height != null) "${s.width}×${s.height}" else null,
-                b.asset.mimeType.substringAfter('/').uppercase(),
-                s.fileSizeBytes?.let { formatFileSize(it) },
-                if (b.asset.isLiveOrMotionPhoto) "含实况/动态数据" else null,
-            ).joinToString(" · ")
-            if (fileSpecs.isNotBlank()) add(fileSpecs)
-        }
-        return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+        return b.structured.lensModel?.let { "镜头：$it" }
     }
 
     fun displayArtist(): String {
@@ -302,6 +329,12 @@ data class WorkbenchUiState(
             val rounded = (v * 10.0).roundToInt() / 10.0
             if (rounded % 1.0 == 0.0) "${rounded.toInt()}s" else "${rounded}s"
         }
+    }
+
+    private fun formatLatLon(lat: Double, lon: Double): String {
+        val latDir = if (lat >= 0.0) "N" else "S"
+        val lonDir = if (lon >= 0.0) "E" else "W"
+        return "${formatCoord(abs(lat))}° $latDir, ${formatCoord(abs(lon))}° $lonDir"
     }
 
     private fun formatCoord(value: Double): String {

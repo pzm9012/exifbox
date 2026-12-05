@@ -148,6 +148,28 @@ class IosExifRepository : PlatformExifRepository {
             ?.intValue
             ?.let { bits -> if ((bits and 0x1) != 0) "已闪光" else "未闪光" }
 
+        val exposureBiasStr = (exifDict?.objectForKey("ExposureBiasValue") as? NSNumber)
+            ?.doubleValue
+            ?.let { ev ->
+                val rounded = (ev * 10.0).roundToInt() / 10.0
+                val numStr = if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+                when {
+                    rounded > 0.0 -> "+$numStr EV"
+                    rounded < 0.0 -> "$numStr EV"
+                    else -> "0 EV"
+                }
+            }
+
+        val whiteBalanceStr = (exifDict?.objectForKey("WhiteBalance") as? NSNumber)
+            ?.intValue
+            ?.let { wb ->
+                when (wb) {
+                    0 -> "自动白平衡"
+                    1 -> "手动白平衡"
+                    else -> null
+                }
+            }
+
         val creationEpochMs = phAsset?.creationDate?.timeIntervalSince1970?.times(1000.0)?.toLong()
         val modifiedEpochMs = phAsset?.modificationDate?.timeIntervalSince1970?.times(1000.0)?.toLong()
 
@@ -167,6 +189,8 @@ class IosExifRepository : PlatformExifRepository {
             exposureTime = (exifDict?.objectForKey(kCGImagePropertyExifExposureTime.toKotlinString()) as? NSNumber)?.stringValue,
             fNumber = (exifDict?.objectForKey(kCGImagePropertyExifFNumber.toKotlinString()) as? NSNumber)?.stringValue,
             iso = isoValue,
+            exposureBias = exposureBiasStr,
+            whiteBalance = whiteBalanceStr,
             flash = flashStr,
             width = (properties[kCGImagePropertyPixelWidth.toKotlinString()] as? NSNumber)?.intValue,
             height = (properties[kCGImagePropertyPixelHeight.toKotlinString()] as? NSNumber)?.intValue,

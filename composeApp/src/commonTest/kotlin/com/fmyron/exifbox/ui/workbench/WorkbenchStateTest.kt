@@ -258,7 +258,7 @@ class WorkbenchStateTest {
         )
         val state = WorkbenchUiState(selectedBundles = listOf(bundle))
 
-        assertEquals("2026-05-01 12:30:00 +08:00", state.displayDateTime())
+        assertEquals("2026-05-01 12:30:00", state.displayDateTime())
         val details = state.displayTimeDetails()!!
         assertTrue(details.contains("数字化时间：2026-05-01 12:30:01"))
         assertTrue(details.contains("修改时间：2026-05-02 09:00:00"))
@@ -286,5 +286,54 @@ class WorkbenchStateTest {
         assertTrue(multiPrivacy.pendingPatch.clearsDeviceMetadata())
         assertFalse(multiPrivacy.pendingPatch.clearsTimeMetadata())
         assertFalse(multiPrivacy.pendingPatch.clearsAllMetadata())
+
+        val southWest = state.copy(
+            pendingPatch = MetadataPatch(newLatitudeWgs84 = -33.8688, newLongitudeWgs84 = -151.2093),
+        )
+        assertEquals("33.8688° S, 151.2093° W (已修改)", southWest.displayLocation())
+    }
+
+    @Test
+    fun displaysMergedCameraParamsHeaderSpecsAndRenamePreview() {
+        val bundle = PhotoMetadataBundle(
+            asset = PhotoAssetRef(
+                id = "1",
+                uriOrPath = "content://media/external/images/media/1",
+                fileName = "DSC0001.jpg",
+                mimeType = "image/jpeg",
+                canModifyOriginal = true,
+            ),
+            structured = StructuredMetadata(
+                dateTimeOriginal = "2026:12:05 10:12:45",
+                make = "Nikon",
+                model = "Z8",
+                lensModel = "NIKKOR Z 24-70mm f/2.8 S",
+                focalLength = "35mm",
+                fNumber = "2.8",
+                exposureTime = "0.01",
+                iso = 100,
+                exposureBias = "+0.3 EV",
+                whiteBalance = "自动白平衡",
+                flash = "未闪光",
+                width = 4000,
+                height = 3000,
+                fileSizeBytes = 2L * 1024L * 1024L,
+            ),
+            rawTags = emptyList(),
+        )
+        val state = WorkbenchUiState(selectedBundles = listOf(bundle))
+
+        assertEquals(
+            "Nikon Z8 · 35mm · f/2.8 · 1/100s · ISO 100 · +0.3 EV · 自动白平衡 · 未闪光",
+            state.displayCameraSummary(),
+        )
+        assertEquals("镜头：NIKKOR Z 24-70mm f/2.8 S", state.displayCameraDetails())
+        assertEquals("4000×3000 · 2.0 MB · JPEG", state.displayHeaderSpecs())
+        assertEquals("IMG_20261205_101245.jpg", state.displayRenameFileName())
+
+        val renameOnly = MetadataPatch(renameToShootingTime = true)
+        assertFalse(renameOnly.hasMetadataEdits())
+        assertTrue(renameOnly.hasWritableChanges())
+        assertFalse(renameOnly.isTimeOrLocationOnly())
     }
 }

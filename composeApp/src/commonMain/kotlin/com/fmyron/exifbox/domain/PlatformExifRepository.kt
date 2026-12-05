@@ -54,6 +54,8 @@ data class StructuredMetadata(
     val exposureTime: String? = null,
     val fNumber: String? = null,
     val iso: Int? = null,
+    val exposureBias: String? = null,
+    val whiteBalance: String? = null,
     val flash: String? = null,
     val width: Int? = null,
     val height: Int? = null,
@@ -84,6 +86,7 @@ data class MetadataPatch(
     val newDateTimeOriginal: String? = null,
     val newOffsetTime: String? = null,
     val syncAllTimeFields: Boolean = true,
+    val renameToShootingTime: Boolean = false,
     val clearLocation: Boolean = false,
     val newLatitudeWgs84: Double? = null,
     val newLongitudeWgs84: Double? = null,
@@ -133,6 +136,7 @@ data class MetadataPatch(
      */
     fun isTimeOrLocationOnly(): Boolean {
         return !hasPrivacyCleanup() &&
+            !renameToShootingTime &&
             newArtist == null &&
             !clearArtist &&
             newSoftware == null &&
@@ -142,11 +146,8 @@ data class MetadataPatch(
             (newDateTimeOriginal != null || clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null))
     }
 
-    /**
-     * 是否包含可写入的实际变更。
-     * 用于跳过「时间未匹配且没有其他编辑」的照片，避免空写。
-     */
-    fun hasWritableChanges(): Boolean {
+    /** 是否包含需要写回图片 EXIF/元数据本体的变更（不含纯文件重命名）。 */
+    fun hasMetadataEdits(): Boolean {
         return newDateTimeOriginal != null ||
             newOffsetTime != null ||
             clearLocation ||
@@ -159,6 +160,12 @@ data class MetadataPatch(
             rawTagOverrides.isNotEmpty() ||
             rawTagRemovals.isNotEmpty()
     }
+
+    /**
+     * 是否包含可写入的实际变更（含按拍摄时间重命名）。
+     * 用于跳过「时间未匹配且没有其他编辑」的照片，避免空写。
+     */
+    fun hasWritableChanges(): Boolean = hasMetadataEdits() || renameToShootingTime
 }
 
 @Serializable

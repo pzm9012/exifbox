@@ -1,5 +1,9 @@
 package com.fmyron.exifbox.ui.viewer
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -58,7 +62,7 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 照片查看二级页：支持双指缩放、双击放大还原，以及多图左右滑动与底部缩略图切换。
+ * 照片查看二级页：默认避让顶栏与底栏以完整显示长截图，支持单击切换沉浸全屏、双指缩放、双击放大还原与多图切换。
  */
 @Composable
 fun PhotoViewerScreen(
@@ -75,6 +79,7 @@ fun PhotoViewerScreen(
     )
     val thumbListState = rememberLazyListState()
     var isCurrentZoomed by remember { mutableStateOf(false) }
+    var showChrome by remember { mutableStateOf(true) }
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentZoomed = false
@@ -92,25 +97,35 @@ fun PhotoViewerScreen(
 
     Scaffold(
         topBar = {
-            BlurredTopBarBox(backdrop = backdrop) {
-                TopAppBar(
-                    title = titleText,
-                    expandable = false,
-                    color = topBarContainerColor(backdrop),
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        }
-                    },
-                )
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                BlurredTopBarBox(backdrop = backdrop) {
+                    TopAppBar(
+                        title = titleText,
+                        expandable = false,
+                        color = topBarContainerColor(backdrop),
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                    contentDescription = "返回",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                )
+                            }
+                        },
+                    )
+                }
             }
         },
         bottomBar = {
-            if (assets.size > 1) {
+            AnimatedVisibility(
+                visible = showChrome && assets.size > 1,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
                 LazyRow(
                     state = thumbListState,
                     modifier = Modifier
@@ -148,11 +163,21 @@ fun PhotoViewerScreen(
                 }
             }
         },
-    ) { _ ->
+    ) { paddingValues ->
+        val contentTopPadding by animateDpAsState(
+            targetValue = if (showChrome) paddingValues.calculateTopPadding() else 0.dp,
+            label = "viewerTopPadding",
+        )
+        val contentBottomPadding by animateDpAsState(
+            targetValue = if (showChrome) paddingValues.calculateBottomPadding() else 0.dp,
+            label = "viewerBottomPadding",
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .applyTopBarBackdrop(backdrop),
+                .applyTopBarBackdrop(backdrop)
+                .padding(top = contentTopPadding, bottom = contentBottomPadding),
             contentAlignment = Alignment.Center,
         ) {
             if (assets.isEmpty()) {
@@ -170,6 +195,7 @@ fun PhotoViewerScreen(
                     ZoomablePhotoPage(
                         asset = assets[page],
                         isCurrentPage = page == pagerState.currentPage,
+                        onSingleTap = { showChrome = !showChrome },
                         onZoomStateChange = { zoomed ->
                             if (page == pagerState.currentPage) {
                                 isCurrentZoomed = zoomed
@@ -186,6 +212,7 @@ fun PhotoViewerScreen(
 private fun ZoomablePhotoPage(
     asset: PhotoAssetRef,
     isCurrentPage: Boolean,
+    onSingleTap: () -> Unit,
     onZoomStateChange: (Boolean) -> Unit,
 ) {
     var scale by remember(asset.id) { mutableFloatStateOf(1f) }
@@ -219,6 +246,7 @@ private fun ZoomablePhotoPage(
             .onSizeChanged { containerSize = it }
             .pointerInput(asset.id) {
                 detectTapGestures(
+                    onTap = { onSingleTap() },
                     onDoubleTap = {
                         if (scale > 1.02f) {
                             scale = 1f

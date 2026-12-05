@@ -10,17 +10,13 @@ object PhotoPickerDefaults {
     const val PREF_DOCUMENTS = "documents"
     const val PREF_APPLICATION = "app"
 
-    fun decode(stored: String?, systemPickerSupported: Boolean): PhotoPickerMode {
+    fun decode(stored: String?): PhotoPickerMode {
         return when (stored) {
             PREF_SYSTEM -> PhotoPickerMode.SYSTEM
             PREF_DOCUMENTS -> PhotoPickerMode.DOCUMENTS
             PREF_APPLICATION -> PhotoPickerMode.APPLICATION
-            // 高版本默认系统选择器，旧版本回落到应用内相册
-            else -> if (systemPickerSupported) {
-                PhotoPickerMode.SYSTEM
-            } else {
-                PhotoPickerMode.APPLICATION
-            }
+            // 默认系统文件选择器（SAF），无需相册权限即可直接修改原图或按需弹窗授权
+            else -> PhotoPickerMode.DOCUMENTS
         }
     }
 

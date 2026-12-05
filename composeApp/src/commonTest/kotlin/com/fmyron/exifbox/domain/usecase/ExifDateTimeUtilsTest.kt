@@ -57,4 +57,39 @@ class ExifDateTimeUtilsTest {
         assertNull(ExifDateTimeUtils.addSeconds(null, 60))
         assertNull(ExifDateTimeUtils.addSeconds("not-a-date", 60))
     }
+
+    @Test
+    fun parseFlexibleSupportsCommonKeyboardFormats() {
+        assertEquals(
+            ExifDateTimeParts(2026, 12, 5, 10, 12, 45),
+            ExifDateTimeUtils.parseFlexible("2026-12-05 10:12:45"),
+        )
+        assertEquals(
+            ExifDateTimeParts(2026, 1, 5, 8, 5, 0),
+            ExifDateTimeUtils.parseFlexible("2026/1/5 8:5"),
+        )
+        assertEquals(
+            ExifDateTimeParts(2024, 2, 29, 23, 59, 59),
+            ExifDateTimeUtils.parseFlexible("2024.02.29T23:59:59"),
+        )
+        assertNull(ExifDateTimeUtils.parseFlexible("2023-02-29 12:00:00"))
+        assertNull(ExifDateTimeUtils.parseFlexible("not-a-date"))
+    }
+
+    @Test
+    fun buildShootingTimeFileNameFormatsAndPreservesExtension() {
+        assertEquals(
+            "IMG_20261205_101245.jpg",
+            ExifDateTimeUtils.buildShootingTimeFileName("2026:12:05 10:12:45", "DSC0001.jpg"),
+        )
+        assertEquals(
+            "IMG_20261205_101245.png",
+            ExifDateTimeUtils.buildShootingTimeFileName("2026:12:05 10:12:45", "photo.png"),
+        )
+        assertEquals(
+            "IMG_20261205_101245.jpg",
+            ExifDateTimeUtils.buildShootingTimeFileName("2026:12:05 10:12:45", "noext"),
+        )
+        assertNull(ExifDateTimeUtils.buildShootingTimeFileName(null, "a.jpg"))
+    }
 }

@@ -23,7 +23,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
@@ -68,6 +67,8 @@ fun PhotoEditorScreen(
     onSave: () -> Unit,
     onOpenTimeSheet: () -> Unit,
     onToggleSyncAllTimes: (Boolean) -> Unit,
+    supportsFileRename: Boolean = true,
+    onToggleRenameToShootingTime: (Boolean) -> Unit,
     onOpenLocationDialog: () -> Unit,
     onClearLocation: () -> Unit,
     onOpenArtistDialog: () -> Unit,
@@ -213,7 +214,8 @@ fun PhotoEditorScreen(
 
             // 2. 卡片一：时间与时区
             item {
-                SmallTitle(text = "时间与相册排序")
+                val renameFileName = state.displayRenameFileName()
+                SmallTitle(text = "时间")
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -235,17 +237,34 @@ fun PhotoEditorScreen(
                         )
                     }
                     SwitchPreference(
-                        title = "同步全部时间字段与时区",
-                        summary = "同时更新拍摄、数字化、修改时间及所属时区",
+                        title = "同步全部时间信息",
+                        summary = "同时更新拍摄、数字化与修改时间",
                         checked = state.pendingPatch.syncAllTimeFields,
                         onCheckedChange = onToggleSyncAllTimes,
                     )
+                    if (supportsFileRename) {
+                        SwitchPreference(
+                            title = if (renameFileName != null) {
+                                "重命名文件为$renameFileName"
+                            } else {
+                                "按拍摄时间重命名文件"
+                            },
+                            summary = when {
+                                state.isBatchMode -> "按每张照片的拍摄时间重命名为 IMG_YYYYMMDD_HHMMSS 格式"
+                                renameFileName == null -> "当前照片无拍摄时间，请先设置拍摄时间"
+                                else -> null
+                            },
+                            enabled = renameFileName != null || state.isBatchMode,
+                            checked = state.pendingPatch.renameToShootingTime,
+                            onCheckedChange = onToggleRenameToShootingTime,
+                        )
+                    }
                 }
             }
 
             // 3. 卡片二：位置信息（WGS-84）
             item {
-                SmallTitle(text = "位置信息（WGS-84）")
+                SmallTitle(text = "位置信息")
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -275,7 +294,7 @@ fun PhotoEditorScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     ArrowPreference(
-                        title = "相机与曝光摘要",
+                        title = "相机与拍摄参数",
                         summary = state.displayCameraSummary(),
                         onClick = onOpenRawTags,
                     )
@@ -414,23 +433,14 @@ private fun CompactAssetHeaderCard(
             ) {
                 Text(
                     text = state.summaryTitle(),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val badgeText = buildString {
-                    when {
-                        !state.canModifyAllOriginals -> append("含只读/受限格式 · 仅支持存为新图")
-                        state.primaryBundle?.asset?.isLiveOrMotionPhoto == true -> append("实况/动态照片 · 改时间定位将无损保留")
-                        else -> append(state.primaryBundle?.asset?.mimeType.orEmpty().substringAfter('/').uppercase())
-                    }
-                    if (state.hasPrivacyPending) append(" · 待隐私清理")
-                }
                 Text(
-                    text = badgeText,
-                    fontSize = 12.sp,
+                    text = state.displayHeaderSpecs(),
+                    style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
                     color = if (state.hasPrivacyPending) {
                         MiuixTheme.colorScheme.primary
                     } else {

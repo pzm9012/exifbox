@@ -30,3 +30,10 @@
 ```
 
 iOS 需在 macOS + Xcode 下用 `xcodegen generate`（基于 `iosApp/project.yml`）生成工程并构建；Linux/Windows 通过 `kotlin.native.ignoreDisabledTargets=true` 自动跳过 Apple Native 目标。完整流程与验证清单见 [`docs/WORKFLOW.md`](docs/WORKFLOW.md)。开发入口与规范索引见 [AGENTS.md](AGENTS.md)。
+
+## To Do
+
+- [x] Android 手机构建测试
+- [ ] 时间修改可用性测试
+- [ ] 平板 UI 适配测试
+- [ ] iOS 构建测试

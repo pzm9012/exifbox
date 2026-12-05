@@ -4,12 +4,15 @@ import android.Manifest
 import android.app.PendingIntent
 import android.app.RecoverableSecurityException
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
@@ -19,6 +22,7 @@ import com.fmyron.exifbox.domain.RawMetadataTag
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
+import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,6 +89,28 @@ class AndroidExifRepository(
                 if ((flashBits and 0x1) != 0) "已闪光" else "未闪光"
             }
 
+        val exposureBiasFormatted = exif.getAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE)
+            ?.toDoubleOrNull()
+            ?.let { ev ->
+                val rounded = (ev * 10.0).roundToInt() / 10.0
+                val numStr = if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+                when {
+                    rounded > 0.0 -> "+$numStr EV"
+                    rounded < 0.0 -> "$numStr EV"
+                    else -> "0 EV"
+                }
+            }
+
+        val whiteBalanceSummary = exif.getAttributeInt(ExifInterface.TAG_WHITE_BALANCE, -1)
+            .takeIf { it >= 0 }
+            ?.let { wb ->
+                when (wb) {
+                    ExifInterface.WHITE_BALANCE_AUTO.toInt() -> "自动白平衡"
+                    ExifInterface.WHITE_BALANCE_MANUAL.toInt() -> "手动白平衡"
+                    else -> null
+                }
+            }
+
         val structured = StructuredMetadata(
             dateTimeOriginal = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL),
             createDate = exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED),
@@ -101,6 +127,8 @@ class AndroidExifRepository(
             exposureTime = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME),
             fNumber = exif.getAttribute(ExifInterface.TAG_F_NUMBER),
             iso = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.toIntOrNull(),
+            exposureBias = exposureBiasFormatted,
+            whiteBalance = whiteBalanceSummary,
             flash = flashSummary,
             width = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0).takeIf { it > 0 },
             height = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0).takeIf { it > 0 },
@@ -109,8 +137,8 @@ class AndroidExifRepository(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_UNDEFINED,
             ).takeIf { it != ExifInterface.ORIENTATION_UNDEFINED },
-            artist = exif.getAttribute(ExifInterface.TAG_ARTIST)?.takeIf { it.isNotBlank() },
-            software = exif.getAttribute(ExifInterface.TAG_SOFTWARE)?.takeIf { it.isNotBlank() },
+            artist = readUtf8Attribute(exif, ExifInterface.TAG_ARTIST)?.takeIf { it.isNotBlank() },
+            software = readUtf8Attribute(exif, ExifInterface.TAG_SOFTWARE)?.takeIf { it.isNotBlank() },
         )
 
         val inPlaceWritable = isInPlaceWritableFormat(asset.mimeType, asset.fileName)
@@ -125,8 +153,9 @@ class AndroidExifRepository(
 
         PhotoMetadataBundle(
             asset = asset.copy(
+                fileName = mediaInfo.displayName ?: queryOpenableDisplayName(uri) ?: asset.fileName,
                 isLiveOrMotionPhoto = isMotionPhoto,
-                canModifyOriginal = asset.canModifyOriginal && isWritableMediaStoreUri(uri) && inPlaceWritable,
+                canModifyOriginal = asset.canModifyOriginal && canAttemptInPlaceWrite(context, uri) && inPlaceWritable,
             ),
             structured = structured,
             rawTags = rawTags,
@@ -134,14 +163,22 @@ class AndroidExifRepository(
     }
 
     override suspend fun requestWritePermission(assets: List<PhotoAssetRef>): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canManageMedia(context)) {
+            return true
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val writableUris = assets
-                .map { Uri.parse(it.uriOrPath) }
-                .filter { isWritableMediaStoreUri(it) }
-            if (writableUris.isEmpty()) return false
-
-            val pendingIntent = MediaStore.createWriteRequest(contentResolver, writableUris)
-            return permissionHost.launchIntentSenderForResult(pendingIntent)
+            val parsedUris = assets.map { Uri.parse(it.uriOrPath) }
+            val writableMediaUris = parsedUris
+                .mapNotNull { resolveDocumentMediaStoreUri(context, it) }
+                .distinct()
+            if (writableMediaUris.isNotEmpty()) {
+                val pendingIntent = MediaStore.createWriteRequest(contentResolver, writableMediaUris)
+                return permissionHost.launchIntentSenderForResult(pendingIntent)
+            }
+            if (parsedUris.isNotEmpty() && parsedUris.all { isDirectSafDocumentUri(context, it) }) {
+                return true
+            }
+            return false
         }
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) return true
         // API 26-28（传统存储）：改写他人应用的照片需要 WRITE_EXTERNAL_STORAGE 运行时授权
@@ -242,7 +279,9 @@ class AndroidExifRepository(
         uri: Uri,
         patch: MetadataPatch,
     ): SaveResult {
-        if (!isWritableMediaStoreUri(uri)) {
+        val targetUri = resolveDocumentMediaStoreUri(context, uri) ?: uri
+        val canWriteTarget = isWritableMediaStoreUri(targetUri) || isDirectSafDocumentUri(context, targetUri)
+        if (!canWriteTarget) {
             return SaveResult(
                 assetId = asset.id,
                 success = false,
@@ -259,27 +298,55 @@ class AndroidExifRepository(
             )
         }
 
-        try {
-            writeAttributesToUri(uri, patch)
-        } catch (securityEx: SecurityException) {
-            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && securityEx is RecoverableSecurityException) {
-                val granted = permissionHost.launchIntentSenderForResult(securityEx.userAction.actionIntent)
-                if (!granted) {
-                    return SaveResult(
-                        assetId = asset.id,
-                        success = false,
-                        errorCode = "PERMISSION_DENIED",
-                        errorMessage = "未获得原图修改授权",
-                    )
+        if (patch.hasMetadataEdits()) {
+            try {
+                writeAttributesToUri(targetUri, patch)
+            } catch (securityEx: SecurityException) {
+                when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && isWritableMediaStoreUri(targetUri) -> {
+                        val pendingIntent = MediaStore.createWriteRequest(contentResolver, listOf(targetUri))
+                        val granted = permissionHost.launchIntentSenderForResult(pendingIntent)
+                        if (!granted) {
+                            return SaveResult(
+                                assetId = asset.id,
+                                success = false,
+                                errorCode = "PERMISSION_DENIED",
+                                errorMessage = "未获得原图修改授权",
+                            )
+                        }
+                        writeAttributesToUri(targetUri, patch)
+                    }
+                    Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && securityEx is RecoverableSecurityException -> {
+                        val granted = permissionHost.launchIntentSenderForResult(securityEx.userAction.actionIntent)
+                        if (!granted) {
+                            return SaveResult(
+                                assetId = asset.id,
+                                success = false,
+                                errorCode = "PERMISSION_DENIED",
+                                errorMessage = "未获得原图修改授权",
+                            )
+                        }
+                        writeAttributesToUri(targetUri, patch)
+                    }
+                    else -> throw securityEx
                 }
-                writeAttributesToUri(uri, patch)
-            } else {
-                throw securityEx
+            }
+
+            if (isWritableMediaStoreUri(targetUri)) {
+                syncMediaStoreTimestamps(targetUri, patch)
             }
         }
 
-        syncMediaStoreTimestamps(uri, patch)
-        return SaveResult(assetId = asset.id, success = true)
+        val renamedUri = if (patch.renameToShootingTime) {
+            renameMediaToShootingTime(asset, targetUri, patch)
+        } else {
+            null
+        }
+        return SaveResult(
+            assetId = asset.id,
+            success = true,
+            newAssetId = renamedUri?.takeIf { it.toString() != asset.uriOrPath }?.toString(),
+        )
     }
 
     private fun writeAttributesToUri(uri: Uri, patch: MetadataPatch) {
@@ -321,7 +388,16 @@ class AndroidExifRepository(
                 else -> sourceInfo.dateTakenMs
             }
 
-            val newDisplayName = buildNewFileName(asset.fileName)
+            val newDisplayName = if (patch.renameToShootingTime) {
+                val effectiveExifTime = patch.newDateTimeOriginal
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                ExifDateTimeUtils.buildShootingTimeFileName(effectiveExifTime, asset.fileName)
+                    ?: buildNewFileName(asset.fileName)
+            } else {
+                buildNewFileName(asset.fileName)
+            }
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, newDisplayName)
                 put(MediaStore.Images.Media.MIME_TYPE, asset.mimeType)
@@ -405,20 +481,26 @@ class AndroidExifRepository(
         if (patch.clearArtist) {
             exif.setAttribute(ExifInterface.TAG_ARTIST, null)
         } else if (patch.newArtist != null) {
-            exif.setAttribute(ExifInterface.TAG_ARTIST, patch.newArtist)
+            setUtf8Attribute(exif, ExifInterface.TAG_ARTIST, patch.newArtist)
         }
 
         if (patch.clearSoftware) {
             exif.setAttribute(ExifInterface.TAG_SOFTWARE, null)
         } else if (patch.newSoftware != null) {
-            exif.setAttribute(ExifInterface.TAG_SOFTWARE, patch.newSoftware)
+            setUtf8Attribute(exif, ExifInterface.TAG_SOFTWARE, patch.newSoftware)
         }
 
         patch.rawTagRemovals.forEach { tag ->
             if (tag !in PROTECTED_TAGS) exif.setAttribute(tag, null)
         }
         patch.rawTagOverrides.forEach { (tag, value) ->
-            if (tag !in PROTECTED_TAGS) exif.setAttribute(tag, value)
+            if (tag !in PROTECTED_TAGS) {
+                if (tag in UTF8_TEXT_TAGS) {
+                    setUtf8Attribute(exif, tag, value)
+                } else {
+                    exif.setAttribute(tag, value)
+                }
+            }
         }
 
         // 恢复强制保护的方向与色彩空间标签
@@ -453,29 +535,84 @@ class AndroidExifRepository(
         }
     }
 
+    private fun renameMediaToShootingTime(
+        asset: PhotoAssetRef,
+        targetUri: Uri,
+        patch: MetadataPatch,
+    ): Uri? {
+        val effectiveExifTime = patch.newDateTimeOriginal
+            ?: runCatching {
+                contentResolver.openInputStream(targetUri)?.use { stream ->
+                    val exif = ExifInterface(stream)
+                    exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                        ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                        ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                }
+            }.getOrNull()
+        val newName = ExifDateTimeUtils.buildShootingTimeFileName(effectiveExifTime, asset.fileName)
+            ?: return null
+        if (newName == asset.fileName) return null
+
+        return when {
+            isWritableMediaStoreUri(targetUri) -> {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, newName)
+                }
+                try {
+                    contentResolver.update(targetUri, values, null, null)
+                } catch (_: Throwable) {
+                }
+                null
+            }
+            isDirectSafDocumentUri(context, targetUri) -> {
+                try {
+                    DocumentsContract.renameDocument(contentResolver, targetUri, newName)
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun queryOpenableDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private data class MediaStoreInfo(
         val dateTakenMs: Long? = null,
         val dateModifiedMs: Long? = null,
         val sizeBytes: Long? = null,
+        val displayName: String? = null,
     )
 
     private fun queryMediaStoreInfo(uri: Uri): MediaStoreInfo {
-        if (!isMediaStoreUri(uri)) return MediaStoreInfo()
+        val targetUri = resolveDocumentMediaStoreUri(context, uri) ?: uri
+        if (!isMediaStoreUri(targetUri)) return MediaStoreInfo()
         val projection = arrayOf(
             MediaStore.Images.Media.DATE_TAKEN,
             MediaStore.Images.Media.DATE_MODIFIED,
             MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DISPLAY_NAME,
         )
         return runCatching {
-            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            contentResolver.query(targetUri, projection, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val dateTaken = cursor.getLong(0).takeIf { it > 0L }
                     val dateModifiedSec = cursor.getLong(1).takeIf { it > 0L }
                     val size = cursor.getLong(2).takeIf { it > 0L }
+                    val name = cursor.getString(3)?.takeIf { it.isNotBlank() }
                     MediaStoreInfo(
                         dateTakenMs = dateTaken,
                         dateModifiedMs = dateModifiedSec?.times(1000L),
                         sizeBytes = size,
+                        displayName = name,
                     )
                 } else {
                     MediaStoreInfo()
@@ -504,10 +641,12 @@ class AndroidExifRepository(
 
     private fun resolveOriginalReadUri(uri: Uri): Uri {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            isWritableMediaStoreUri(uri) &&
             context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
         ) {
-            return runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+            val mediaUri = resolveDocumentMediaStoreUri(context, uri)
+            if (mediaUri != null) {
+                return runCatching { MediaStore.setRequireOriginal(mediaUri) }.getOrDefault(uri)
+            }
         }
         return uri
     }
@@ -534,7 +673,11 @@ class AndroidExifRepository(
     ): List<RawMetadataTag> {
         val tags = mutableListOf<RawMetadataTag>()
         INSPECTED_TAGS.forEach { (group, tag) ->
-            val value = exif.getAttribute(tag) ?: return@forEach
+            val value = if (tag in UTF8_TEXT_TAGS) {
+                readUtf8Attribute(exif, tag)
+            } else {
+                exif.getAttribute(tag)
+            } ?: return@forEach
             tags += RawMetadataTag(
                 group = group,
                 key = tag,
@@ -630,6 +773,72 @@ class AndroidExifRepository(
     }
 
     companion object {
+        private const val IFD_FORMAT_STRING = 2
+
+        private val UTF8_TEXT_TAGS = setOf(
+            ExifInterface.TAG_ARTIST,
+            ExifInterface.TAG_SOFTWARE,
+            ExifInterface.TAG_COPYRIGHT,
+            ExifInterface.TAG_IMAGE_DESCRIPTION,
+            ExifInterface.TAG_CAMERA_OWNER_NAME,
+            ExifInterface.TAG_MAKE,
+            ExifInterface.TAG_MODEL,
+            ExifInterface.TAG_LENS_MAKE,
+            ExifInterface.TAG_LENS_MODEL,
+        )
+
+        /**
+         * androidx ExifInterface 默认用 US-ASCII 解码 STRING 类型标签，会导致中文变乱码或丢失；
+         * 通过公开的 getAttributeBytes 按 UTF-8 解码可正常读取其他软件或本应用写入的中文。
+         */
+        internal fun decodeUtf8ExifBytes(rawBytes: ByteArray?): String? {
+            if (rawBytes == null || rawBytes.isEmpty()) return null
+            var end = rawBytes.size
+            while (end > 0 && rawBytes[end - 1] == 0.toByte()) {
+                end -= 1
+            }
+            if (end <= 0) return null
+            val decoded = rawBytes.copyOfRange(0, end).toString(Charsets.UTF_8)
+            return decoded.takeIf { !it.contains('\uFFFD') }
+        }
+
+        internal fun readUtf8Attribute(exif: ExifInterface, tag: String): String? {
+            val rawBytes = try {
+                exif.getAttributeBytes(tag)
+            } catch (_: Throwable) {
+                null
+            }
+            return decodeUtf8ExifBytes(rawBytes) ?: exif.getAttribute(tag)
+        }
+
+        /**
+         * androidx ExifInterface.setAttribute 对 STRING 标签按 US-ASCII 编码，非 ASCII 字符会被写成 '?'；
+         * 含非 ASCII 字符时替换为等价的 UTF-8 字节 ExifAttribute，兼容主流相册与 EXIF 工具。
+         */
+        @Suppress("UNCHECKED_CAST")
+        internal fun setUtf8Attribute(exif: ExifInterface, tag: String, value: String) {
+            exif.setAttribute(tag, value)
+            if (value.none { it.code > 0x7F }) return
+            try {
+                val utf8Bytes = (value + '\u0000').toByteArray(Charsets.UTF_8)
+                val attrClass = Class.forName("androidx.exifinterface.media.ExifInterface\$ExifAttribute")
+                val ctor = attrClass.getDeclaredConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, ByteArray::class.java)
+                ctor.isAccessible = true
+                val utf8Attr = ctor.newInstance(IFD_FORMAT_STRING, utf8Bytes.size, utf8Bytes)
+
+                val mAttributesField = ExifInterface::class.java.getDeclaredField("mAttributes")
+                mAttributesField.isAccessible = true
+                val maps = mAttributesField.get(exif) as? Array<MutableMap<String, Any>> ?: return
+                for (map in maps) {
+                    if (map.containsKey(tag)) {
+                        map[tag] = utf8Attr
+                    }
+                }
+            } catch (_: Throwable) {
+                // 反射不可用时保留默认 setAttribute 行为，避免崩溃
+            }
+        }
+
 
         fun isMediaStoreUri(uri: Uri): Boolean {
             return uri.scheme == ContentResolver.SCHEME_CONTENT && uri.authority == MediaStore.AUTHORITY
@@ -640,6 +849,50 @@ class AndroidExifRepository(
             if (!isMediaStoreUri(uri)) return false
             val firstSegment = uri.pathSegments.firstOrNull()
             return firstSegment != "picker" && firstSegment != "picker_get_content"
+        }
+
+        /**
+         * 将 SAF 文档选择器返回的媒体文档 URI（如 com.android.providers.media.documents/document/image:12345）
+         * 还原为真实 MediaStore URI，供 MediaStore.createWriteRequest 与原地写入使用。
+         */
+        fun resolveDocumentMediaStoreUri(context: Context, uri: Uri): Uri? {
+            if (isWritableMediaStoreUri(uri)) return uri
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val viaApi = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
+                if (viaApi != null && isWritableMediaStoreUri(viaApi)) {
+                    return viaApi
+                }
+            }
+            if (uri.authority == "com.android.providers.media.documents") {
+                val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+                    ?: uri.lastPathSegment
+                val mediaId = docId
+                    ?.substringAfterLast(':', missingDelimiterValue = "")
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                if (mediaId != null) {
+                    return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
+                }
+            }
+            return null
+        }
+
+        fun isDirectSafDocumentUri(context: Context, uri: Uri): Boolean {
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+            if (uri.authority == MediaStore.AUTHORITY) return false
+            return DocumentsContract.isDocumentUri(context, uri) ||
+                uri.authority?.endsWith(".documents") == true
+        }
+
+        fun canAttemptInPlaceWrite(context: Context, uri: Uri): Boolean {
+            return isWritableMediaStoreUri(uri) ||
+                resolveDocumentMediaStoreUri(context, uri) != null ||
+                isDirectSafDocumentUri(context, uri)
+        }
+
+        fun canManageMedia(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+            return runCatching { MediaStore.canManageMedia(context) }.getOrDefault(false)
         }
 
         fun isRawFormat(mimeType: String, fileName: String): Boolean =
