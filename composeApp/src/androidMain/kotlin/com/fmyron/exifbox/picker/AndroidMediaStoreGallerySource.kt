@@ -89,13 +89,18 @@ class AndroidMediaStoreGallerySource(
             if (limit <= 0 || offset < 0) return@withContext emptyList()
             if (!hasReadPermission()) return@withContext emptyList()
 
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.DISPLAY_NAME,
-                MediaStore.Images.Media.MIME_TYPE,
-                MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
-                MediaStore.Images.Media.BUCKET_ID,
-            )
+            val projection = buildList {
+                add(MediaStore.Images.Media._ID)
+                add(MediaStore.Images.Media.DISPLAY_NAME)
+                add(MediaStore.Images.Media.MIME_TYPE)
+                add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                add(MediaStore.Images.Media.BUCKET_ID)
+                @Suppress("DEPRECATION")
+                add(MediaStore.Images.Media.DATA)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(MediaStore.Images.Media.RELATIVE_PATH)
+                }
+            }.toTypedArray()
             val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, " +
                 "${MediaStore.Images.Media.DATE_MODIFIED} DESC, " +
                 "${MediaStore.Images.Media._ID} DESC"
@@ -170,6 +175,13 @@ class AndroidMediaStoreGallerySource(
             val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val bucketNameIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
             val bucketIdIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+            @Suppress("DEPRECATION")
+            val dataIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+            val relPathIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+            } else {
+                -1
+            }
 
             var skipped = 0
             while (results.size < limit && cursor.moveToNext()) {
@@ -191,6 +203,9 @@ class AndroidMediaStoreGallerySource(
                     null
                 }
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                val rawDataPath = if (dataIdx >= 0) cursor.getString(dataIdx)?.takeIf { it.isNotBlank() } else null
+                val relPath = if (relPathIdx >= 0) cursor.getString(relPathIdx)?.takeIf { it.isNotBlank() } else null
+                val displayPath = rawDataPath ?: relPath?.let { "${it.trimEnd('/')}/$fileName" }
 
                 results += PhotoAssetRef(
                     id = uri.toString(),
@@ -200,6 +215,7 @@ class AndroidMediaStoreGallerySource(
                     canModifyOriginal = AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName),
                     bucketName = bucketName,
                     bucketId = bucketId,
+                    displayPath = displayPath,
                 )
             }
         }

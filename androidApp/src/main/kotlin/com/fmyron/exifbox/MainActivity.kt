@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -500,13 +501,56 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             ?: fallbackFileName(mimeType)
         val canWrite = AndroidExifRepository.canAttemptInPlaceWrite(this, effectiveUri) &&
             AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName)
+        val displayPath = queryDisplayPath(effectiveUri, uri, fileName)
         return PhotoAssetRef(
             id = effectiveUri.toString(),
             uriOrPath = effectiveUri.toString(),
             fileName = fileName,
             mimeType = mimeType,
             canModifyOriginal = canWrite,
+            displayPath = displayPath,
         )
+    }
+
+    private fun queryDisplayPath(effectiveUri: Uri, originalUri: Uri, fileName: String): String? {
+        val candidates = listOf(effectiveUri, originalUri).distinct()
+        val projection = buildList {
+            @Suppress("DEPRECATION")
+            add(MediaStore.Images.Media.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Images.Media.RELATIVE_PATH)
+            }
+        }.toTypedArray()
+        for (candidate in candidates) {
+            val resolved = runCatching {
+                contentResolver.query(candidate, projection, null, null, null)?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    @Suppress("DEPRECATION")
+                    val dataIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+                    val dataPath = if (dataIdx >= 0) cursor.getString(dataIdx)?.takeIf { it.isNotBlank() } else null
+                    if (dataPath != null) return@use dataPath
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val relIdx = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                        val relPath = if (relIdx >= 0) cursor.getString(relIdx)?.takeIf { it.isNotBlank() } else null
+                        if (relPath != null) return@use "${relPath.trimEnd('/')}/$fileName"
+                    }
+                    null
+                }
+            }.getOrNull()
+            if (!resolved.isNullOrBlank()) return resolved
+        }
+        if (DocumentsContract.isDocumentUri(this, originalUri)) {
+            val docId = runCatching { DocumentsContract.getDocumentId(originalUri) }.getOrNull()
+            if (!docId.isNullOrBlank()) {
+                return when {
+                    docId.startsWith("primary:") -> "/storage/emulated/0/${docId.removePrefix("primary:")}"
+                    docId.startsWith("raw:") -> docId.removePrefix("raw:")
+                    docId.contains(':') -> docId.substringAfter(':')
+                    else -> docId
+                }
+            }
+        }
+        return originalUri.path?.takeIf { it.startsWith("/") }
     }
 
     private fun isReadableUri(uri: Uri): Boolean {

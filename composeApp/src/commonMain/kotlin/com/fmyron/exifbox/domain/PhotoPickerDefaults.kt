@@ -15,8 +15,8 @@ object PhotoPickerDefaults {
             PREF_SYSTEM -> PhotoPickerMode.SYSTEM
             PREF_DOCUMENTS -> PhotoPickerMode.DOCUMENTS
             PREF_APPLICATION -> PhotoPickerMode.APPLICATION
-            // 默认系统文件选择器（SAF），无需相册权限即可直接修改原图或按需弹窗授权
-            else -> PhotoPickerMode.DOCUMENTS
+            // 默认应用内置选择器，支持分组浏览、快速多选与直接修改原图
+            else -> PhotoPickerMode.APPLICATION
         }
     }
 

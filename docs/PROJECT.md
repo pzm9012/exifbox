@@ -26,9 +26,9 @@
 
 | 入口 | Android | iOS | 写回能力 |
 | --- | --- | --- | --- |
-| 系统照片选择器 | Android Photo Picker（13+ 默认，设置可切换） | 系统 `PHPickerViewController`，取 `assetIdentifier` | 只读 URI，**只允许存为新图** |
-| 系统文件选择器 | SAF `OpenMultipleDocuments`（设置可选） | 不支持 | 只读 URI，**只允许存为新图** |
-| 应用内相册 | 自建 Miuix 三列相册网格，直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | —（iOS 仅 PHPicker） | 持有真实引用；能力取决于格式（见 4.1） |
+| 应用内相册 | 自建 Miuix 三列相册网格（**默认**，设置可切换），直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | —（iOS 仅 PHPicker） | 持有真实引用；能力取决于格式（见 4.1） |
+| 系统文件选择器 | SAF `OpenMultipleDocuments`（设置可选） | 不支持 | `media.documents` URI 可还原为 MediaStore URI 按需授权原地写，否则仅存为新图 |
+| 系统照片选择器 | Android Photo Picker（设置可选） | 系统 `PHPickerViewController`，取 `assetIdentifier` | 只读 URI，**只允许存为新图** |
 | 系统照片分享菜单 | `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`image/*`），`MainActivity` 接收 URI 列表 | 轻量 Swift `Share Extension` 拷入 App Group，`exifbox://import` 拉起主 App | 来源无相册关联时 `canModifyOriginal=false`，**只允许存为新图** |
 
 iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/Skiko 渲染**，只做文件中转（见 `iosApp/project.yml` 注释与 `ShareViewController.swift`）。

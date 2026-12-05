@@ -67,7 +67,7 @@ docs/                           专题文档（见上表）
 2. **隐私清理必须救回方向与色彩**：任何 `PrivacyCleanPreset`（含 `ALL_METADATA`）执行后都要保留 `Orientation`、`ColorSpace`（ICC）与宽高类 Tag。两端已实现「先备份、后恢复」，改这块要保持。
 3. **格式红线**：RAW 全平台只读；Android `ExifInterface` 写不了 HEIC（另存目前也不可用，见 `PROGRESS.md`）；Motion Photo 禁止原地 `ALL_METADATA` 清理。
 4. **GPS 一律以 WGS-84 落盘**：GCJ-02 只在展示层转换（`CoordTransform`），回写前必须逆变换；中国大陆以外坐标直接透传。
-5. **能力不足就降级**：Android 默认走系统文件选择器（SAF，可还原为 MediaStore URI 后按需 `createWriteRequest` 授权）；系统照片选择器返回只读 `picker` URI（仅支持存为新图，属设计预期而非 bug）；只读 URI / 无 `assetIdentifier` / 权限被永久拒绝 / iOS 改「非时间定位」字段 → 置灰「修改原图」或给出「去系统设置」入口，改走 `SaveMode.SAVE_AS_NEW` 并说明原因，不要静默失败。
+5. **能力不足就降级**：Android 默认走应用内置选择器（自建 `MediaStore` 相册，支持直接修改原图；设置页可切 SAF 系统文件选择器或系统照片选择器）；系统照片选择器返回只读 `picker` URI（仅支持存为新图，属设计预期而非 bug）；只读 URI / 无 `assetIdentifier` / 权限被永久拒绝 / iOS 改「非时间定位」字段 → 置灰「修改原图」或给出「去系统设置」入口，改走 `SaveMode.SAVE_AS_NEW` 并说明原因，不要静默失败。
 6. **写失败要可解释**：写回路径返回 `SaveResult`（`errorCode` + 中文 `errorMessage`），不把业务异常抛进 UI 导致闪退。
 7. **不擅自升级/新增依赖**：Miuix 处于 rc 阶段，升级必须双端真机回归；新依赖先确认必要性，版本只登记在 `libs.versions.toml`。
 8. **改完必验**：`testAndroidHostTest` + `assembleDebug` 至少跑通；涉及写回、权限、格式的改动必须在真机走一遍对应清单。

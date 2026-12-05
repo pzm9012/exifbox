@@ -49,7 +49,7 @@
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
 - **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(7) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(7) / `AndroidExifUtf8Test`(5)，共 65 例。
-- **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权；默认照片入口改为 SAF（无需相册权限即可原地写）。
+- **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权（设置页可选；当前默认照片入口已切换为应用内置选择器）。
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
 - **中文 EXIF（2026-12-05）**：读路径按 `UTF-8 → UTF-16 → GB18030` 探测解码（XMP 同样走字节），`UserComment` 先剥 8 字节字符集头；写入时用反射把 STRING 条目替换为 UTF-8 字节。作者/软件/XMP 里的中文不再显示成 `??????`（见 LEARNINGS B8）。

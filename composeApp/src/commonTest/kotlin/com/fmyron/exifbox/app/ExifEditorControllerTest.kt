@@ -408,4 +408,157 @@ class ExifEditorControllerTest {
         assertTrue(controller.state.batchTimeRetryTargets.isEmpty())
         assertEquals(null, controller.state.batchTimePlan)
     }
+
+    @Test
+    fun cloneExifSelectsTargetFromGalleryAndAppliesPatchWithSaveSheet() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
+            initialSaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+            onShowToast = { toasts += it },
+        )
+
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+
+        var openedGallery = false
+        controller.openCloneTargetPicker(
+            photoPicker = null,
+            hasGallerySource = true,
+            onOpenGallery = { openedGallery = true },
+        )
+        assertTrue(openedGallery)
+
+        var poppedGallery = false
+        var loadedCalled = false
+        controller.consumeGallerySelection(
+            assets = listOf(asset("dst1"), asset("dst2")),
+            onPopGallery = { poppedGallery = true },
+            onLoaded = { loadedCalled = true },
+        )
+        assertTrue(poppedGallery)
+        assertFalse(loadedCalled)
+        assertEquals(listOf("dst1", "dst2"), controller.cloneTargetAssets.map { it.id })
+
+        var completed = false
+        val patch = MetadataPatch(newArtist = "张三", rawTagOverrides = mapOf("Make" to "Xiaomi"))
+        controller.requestApplyClone(patch, onComplete = { completed = true })
+        assertTrue(controller.showCloneSaveSheet)
+        assertFalse(completed)
+
+        controller.confirmCloneSave(SaveMode.MODIFY_ORIGINAL, onComplete = { completed = true })
+        assertFalse(controller.showCloneSaveSheet)
+        assertTrue(completed)
+        assertEquals(1, repo.writePermissionCalls)
+        assertEquals(2, repo.applyPatchCalls)
+        assertEquals(listOf(SaveMode.MODIFY_ORIGINAL, SaveMode.MODIFY_ORIGINAL), repo.lastAppliedModes)
+        assertEquals(listOf("克隆成功 2 张"), toasts)
+        assertEquals(1, controller.state.historyBatches.size)
+        val batch = controller.state.historyBatches.first()
+        assertEquals("克隆", batch.badgeLabel)
+        assertEquals(2, batch.photoCount)
+        assertEquals(listOf("dst1", "dst2"), batch.snapshots.map { it.asset.id })
+    }
+
+    @Test
+    fun cloneExifRespectsSaveAsNewPreferenceWithoutPrompt() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            initialSaveModePreference = SaveModePreference.SAVE_AS_NEW,
+            onShowToast = { toasts += it },
+        )
+        val picker = object : PlatformPhotoPicker {
+            override suspend fun pickPhotos(): List<PhotoAssetRef> = listOf(asset("dst"))
+        }
+        controller.openCloneExif()
+        controller.openCloneTargetPicker(photoPicker = picker, hasGallerySource = false, onOpenGallery = {})
+        assertEquals(listOf("dst"), controller.cloneTargetAssets.map { it.id })
+
+        var completed = false
+        controller.requestApplyClone(
+            patch = MetadataPatch(newSoftware = "ExifBox"),
+            onComplete = { completed = true },
+        )
+        assertFalse(controller.showCloneSaveSheet)
+        assertTrue(completed)
+        assertEquals(0, repo.writePermissionCalls)
+        assertEquals(listOf(SaveMode.SAVE_AS_NEW), repo.lastAppliedModes)
+        assertEquals(listOf("克隆成功"), toasts)
+    }
+
+    @Test
+    fun cloneExifRejectsOrFiltersTargetSameAsSourcePhoto() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
+            onShowToast = { toasts += it },
+        )
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+
+        // 仅选择原照片：应拒绝并提示
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(
+            assets = listOf(asset("src")),
+            onPopGallery = {},
+            onLoaded = {},
+        )
+        assertTrue(controller.cloneTargetAssets.isEmpty())
+        assertEquals(listOf("目标照片不能与当前原照片相同"), toasts)
+
+        // 混合选择原照片与其他照片：自动排除原照片并提示
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(
+            assets = listOf(asset("src"), asset("dst")),
+            onPopGallery = {},
+            onLoaded = {},
+        )
+        assertEquals(listOf("dst"), controller.cloneTargetAssets.map { it.id })
+        assertEquals("已自动排除与原照片相同的照片", toasts.last())
+    }
+
+    @Test
+    fun cloneExifRecoversProcessingFlagOnUnexpectedExceptionAndClearsOnSharedImport() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
+            initialSaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+            onShowToast = { toasts += it },
+        )
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(assets = listOf(asset("dst")), onPopGallery = {}, onLoaded = {})
+
+        repo.nextApplyResult = { _, _, _ -> error("disk full") }
+        controller.requestApplyClone(MetadataPatch(newArtist = "李四"), onComplete = {})
+        assertTrue(controller.showCloneSaveSheet)
+
+        controller.confirmCloneSave(SaveMode.SAVE_AS_NEW, onComplete = {})
+        assertFalse(controller.state.isProcessing)
+        assertEquals("克隆失败，disk full", toasts.last())
+
+        // 分享导入应清理残留克隆状态与弹窗
+        controller.requestApplyClone(MetadataPatch(newArtist = "李四"), onComplete = {})
+        assertTrue(controller.showCloneSaveSheet)
+        controller.handleSharedImport(assets = listOf(asset("shared")), onResetToRoot = {}, onLoaded = {})
+        assertFalse(controller.showCloneSaveSheet)
+        assertTrue(controller.cloneTargetAssets.isEmpty())
+    }
 }

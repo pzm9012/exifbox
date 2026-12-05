@@ -14,6 +14,7 @@ import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
+import com.fmyron.exifbox.domain.usecase.ExifClonePlanner
 import com.fmyron.exifbox.domain.usecase.SavePlanner
 import com.fmyron.exifbox.ui.workbench.DEFAULT_PRIVACY_OPTIONS
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
@@ -31,7 +32,7 @@ import kotlinx.coroutines.launch
 class ExifEditorController(
     private val repository: PlatformExifRepository,
     private val scope: CoroutineScope,
-    initialPickerMode: PhotoPickerMode = PhotoPickerMode.SYSTEM,
+    initialPickerMode: PhotoPickerMode = PhotoPickerMode.APPLICATION,
     initialSaveModePreference: SaveModePreference = SaveModePreference.ASK_EVERY_TIME,
     private val onShowToast: (String) -> Unit = {},
 ) {
@@ -47,6 +48,12 @@ class ExifEditorController(
     var showDiscardDialog by mutableStateOf(false)
         private set
 
+    var cloneTargetAssets by mutableStateOf<List<PhotoAssetRef>>(emptyList())
+        private set
+
+    var showCloneSaveSheet by mutableStateOf(false)
+        private set
+
     private data class PendingSharedImport(
         val assets: List<PhotoAssetRef>,
         val onResetToRoot: () -> Unit,
@@ -54,8 +61,17 @@ class ExifEditorController(
     )
 
     private var appendNextSelection: Boolean = false
+    private var galleryPickForClone: Boolean = false
+    private var pendingClonePatch: MetadataPatch? = null
     private var batchIdCounter: Long = 0L
     private var pendingSharedImport: PendingSharedImport? = null
+
+    private fun clearCloneState() {
+        galleryPickForClone = false
+        cloneTargetAssets = emptyList()
+        pendingClonePatch = null
+        showCloneSaveSheet = false
+    }
 
     private fun drainPendingSharedImport() {
         val pending = pendingSharedImport ?: return
@@ -63,6 +79,7 @@ class ExifEditorController(
         pendingSharedImport = null
         pending.onResetToRoot()
         appendNextSelection = false
+        clearCloneState()
         loadAssets(pending.assets, append = false, onLoaded = pending.onLoaded)
     }
 
@@ -203,6 +220,12 @@ class ExifEditorController(
         onPopGallery: () -> Unit,
         onLoaded: () -> Unit,
     ) {
+        if (galleryPickForClone) {
+            galleryPickForClone = false
+            onPopGallery()
+            applyCloneTargetSelection(assets)
+            return
+        }
         val append = appendNextSelection
         appendNextSelection = false
         onPopGallery()
@@ -211,6 +234,245 @@ class ExifEditorController(
 
     fun cancelGallerySelection() {
         appendNextSelection = false
+        galleryPickForClone = false
+    }
+
+    fun openCloneExif() {
+        clearCloneState()
+    }
+
+    private fun applyCloneTargetSelection(picked: List<PhotoAssetRef>) {
+        if (picked.isEmpty()) return
+        val sourceAsset = state.primaryBundle?.asset
+        if (sourceAsset == null) {
+            cloneTargetAssets = picked
+            return
+        }
+        val filtered = picked.filterNot { ExifClonePlanner.isSamePhoto(it, sourceAsset) }
+        when {
+            filtered.isEmpty() -> {
+                onShowToast("目标照片不能与当前原照片相同")
+            }
+            filtered.size < picked.size -> {
+                cloneTargetAssets = filtered
+                onShowToast("已自动排除与原照片相同的照片")
+            }
+            else -> {
+                cloneTargetAssets = filtered
+            }
+        }
+    }
+
+    fun openCloneTargetPicker(
+        photoPicker: PlatformPhotoPicker?,
+        hasGallerySource: Boolean,
+        onOpenGallery: () -> Unit,
+    ) {
+        if (state.isProcessing) return
+        when {
+            pickerMode == PhotoPickerMode.DOCUMENTS && photoPicker != null -> {
+                scope.launch {
+                    applyCloneTargetSelection(photoPicker.pickDocuments())
+                }
+            }
+            pickerMode == PhotoPickerMode.APPLICATION && hasGallerySource -> {
+                galleryPickForClone = true
+                onOpenGallery()
+            }
+            pickerMode == PhotoPickerMode.SYSTEM && photoPicker != null -> {
+                scope.launch {
+                    applyCloneTargetSelection(photoPicker.pickPhotos())
+                }
+            }
+            hasGallerySource -> {
+                galleryPickForClone = true
+                onOpenGallery()
+            }
+            photoPicker != null -> {
+                scope.launch {
+                    applyCloneTargetSelection(photoPicker.pickPhotos())
+                }
+            }
+        }
+    }
+
+    fun canModifyCloneTargets(): Boolean {
+        return repository.supportsInPlaceExifEdit &&
+            cloneTargetAssets.isNotEmpty() &&
+            cloneTargetAssets.all { it.canModifyOriginal }
+    }
+
+    fun cloneInPlaceDisableReason(): String? {
+        if (!repository.supportsInPlaceExifEdit) return "当前平台暂不支持修改原图"
+        if (cloneTargetAssets.any { !it.canModifyOriginal }) {
+            return "所选目标照片包含只读或不支持原图写入的格式，请另存为新图"
+        }
+        return null
+    }
+
+    fun requestApplyClone(patch: MetadataPatch, onComplete: () -> Unit) {
+        if (state.isProcessing) return
+        if (cloneTargetAssets.isEmpty() || !patch.hasWritableChanges()) return
+        val sourceAsset = state.primaryBundle?.asset
+        if (sourceAsset != null && cloneTargetAssets.any { ExifClonePlanner.isSamePhoto(it, sourceAsset) }) {
+            onShowToast("目标照片不能与当前原照片相同")
+            return
+        }
+        pendingClonePatch = patch
+        when (saveModePreference) {
+            SaveModePreference.ASK_EVERY_TIME -> {
+                showCloneSaveSheet = true
+            }
+            SaveModePreference.MODIFY_ORIGINAL -> {
+                if (canModifyCloneTargets()) {
+                    confirmCloneSave(SaveMode.MODIFY_ORIGINAL, onComplete)
+                } else {
+                    showCloneSaveSheet = true
+                }
+            }
+            SaveModePreference.SAVE_AS_NEW -> {
+                confirmCloneSave(SaveMode.SAVE_AS_NEW, onComplete)
+            }
+        }
+    }
+
+    fun dismissCloneSaveSheet() {
+        showCloneSaveSheet = false
+        pendingClonePatch = null
+    }
+
+    fun confirmCloneSave(mode: SaveMode, onComplete: () -> Unit) {
+        if (state.isProcessing) return
+        val patch = pendingClonePatch ?: return
+        val targets = cloneTargetAssets
+        if (targets.isEmpty()) return
+
+        showCloneSaveSheet = false
+        state = state.copy(isProcessing = true, statusMessage = "正在克隆 EXIF...")
+        scope.launch {
+            try {
+                if (mode == SaveMode.MODIFY_ORIGINAL) {
+                    val granted = repository.requestWritePermission(targets)
+                    if (!granted) {
+                        pendingClonePatch = null
+                        state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
+                        onShowToast("克隆失败，未获得原图修改授权")
+                        drainPendingSharedImport()
+                        return@launch
+                    }
+                }
+
+                // 修改原图前先读取目标照片快照，便于在历史页一键撤销克隆
+                val beforeSnapshots = if (mode == SaveMode.MODIFY_ORIGINAL) {
+                    targets.mapNotNull { asset ->
+                        try {
+                            asset.id to repository.readMetadata(asset)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }.toMap()
+                } else {
+                    emptyMap()
+                }
+
+                val results = targets.map { asset ->
+                    repository.applyMetadataPatch(asset, patch, mode)
+                }
+                val successCount = results.count { it.success }
+                val failCount = results.size - successCount
+                val firstError = results.firstOrNull { !it.success }?.errorMessage
+                val warnings = results.mapNotNull { it.warningMessage }
+                val succeededIds = results.filter { it.success }.map { it.assetId }.toSet()
+
+                val succeededSnapshots = targets.mapNotNull { asset ->
+                    if (asset.id in succeededIds) beforeSnapshots[asset.id] else null
+                }
+                val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && succeededSnapshots.isNotEmpty()) {
+                    batchIdCounter += 1L
+                    val cloneBatch = HistoryBatchSummary(
+                        batchId = "batch_$batchIdCounter",
+                        title = if (targets.size == 1) {
+                            targets.first().fileName
+                        } else {
+                            "批量克隆 $successCount 张照片"
+                        },
+                        timestampLabel = "刚刚",
+                        photoCount = succeededSnapshots.size,
+                        reverted = false,
+                        snapshots = succeededSnapshots,
+                        badgeLabel = "克隆",
+                    )
+                    listOf(cloneBatch) + state.historyBatches
+                } else {
+                    state.historyBatches
+                }
+
+                // 若目标照片恰好也在当前编辑选区中，同步刷新其元数据避免展示旧值
+                val refreshedSelection = if (mode == SaveMode.MODIFY_ORIGINAL && succeededIds.isNotEmpty()) {
+                    state.selectedBundles.map { bundle ->
+                        if (bundle.asset.id !in succeededIds) {
+                            bundle
+                        } else {
+                            try {
+                                repository.readMetadata(bundle.asset)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                bundle
+                            }
+                        }
+                    }
+                } else {
+                    state.selectedBundles
+                }
+
+                val resultMsg = buildString {
+                    append("克隆完成：成功 $successCount 张，失败 $failCount 张")
+                    if (!firstError.isNullOrBlank()) append("（$firstError）")
+                    if (warnings.isNotEmpty()) {
+                        append("；${warnings.first()}")
+                        if (warnings.size > 1) append("（另有 ${warnings.size - 1} 张）")
+                    }
+                }
+
+                pendingClonePatch = null
+                state = state.copy(
+                    selectedBundles = refreshedSelection,
+                    isProcessing = false,
+                    lastSaveResults = results,
+                    historyBatches = updatedHistory,
+                    statusMessage = resultMsg,
+                )
+                when {
+                    failCount == 0 && successCount > 0 -> {
+                        val toastText = when {
+                            warnings.isNotEmpty() -> warnings.first()
+                            successCount == 1 -> "克隆成功"
+                            else -> "克隆成功 $successCount 张"
+                        }
+                        onShowToast(toastText)
+                        onComplete()
+                    }
+                    failCount > 0 -> {
+                        val reason = firstError?.takeIf { it.isNotBlank() } ?: "写入失败"
+                        onShowToast("克隆失败，$reason")
+                    }
+                }
+                drainPendingSharedImport()
+            } catch (ce: CancellationException) {
+                pendingClonePatch = null
+                state = state.copy(isProcessing = false)
+                throw ce
+            } catch (throwable: Throwable) {
+                pendingClonePatch = null
+                val reason = throwable.message?.takeIf { it.isNotBlank() } ?: "写入异常"
+                state = state.copy(isProcessing = false, statusMessage = "克隆失败：$reason")
+                onShowToast("克隆失败，$reason")
+                drainPendingSharedImport()
+            }
+        }
     }
 
     fun handleSharedImport(
@@ -230,12 +492,14 @@ class ExifEditorController(
         pendingSharedImport = null
         onResetToRoot()
         appendNextSelection = false
+        clearCloneState()
         loadAssets(assets, append = false, onLoaded = onLoaded)
     }
 
     fun discardEditorAndHome(onNavigateHome: () -> Unit) {
         showDiscardDialog = false
         appendNextSelection = false
+        clearCloneState()
         state = WorkbenchUiState(historyBatches = state.historyBatches)
         onNavigateHome()
     }

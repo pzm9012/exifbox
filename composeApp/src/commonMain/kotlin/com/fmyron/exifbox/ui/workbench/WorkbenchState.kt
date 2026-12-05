@@ -19,6 +19,8 @@ data class HistoryBatchSummary(
     val photoCount: Int,
     val reverted: Boolean,
     val snapshots: List<PhotoMetadataBundle>,
+    /** 可选小字标签（例如「克隆」），用于历史页区分操作类型。 */
+    val badgeLabel: String? = null,
 )
 
 /** 隐私清理弹窗的默认勾选（仅定位）；换照片与撤销后据此复位。 */

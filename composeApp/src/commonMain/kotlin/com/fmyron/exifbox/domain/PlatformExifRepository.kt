@@ -39,6 +39,8 @@ data class PhotoAssetRef(
     val bucketName: String? = null,
     /** 相册文件夹 ID（Android `BUCKET_ID`）；同名文件夹靠它区分。 */
     val bucketId: String? = null,
+    /** 可读文件路径（Android 物理路径或相对路径，用于克隆页等界面展示）。 */
+    val displayPath: String? = null,
 )
 
 @Serializable

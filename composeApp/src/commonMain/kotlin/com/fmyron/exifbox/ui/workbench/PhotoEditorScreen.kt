@@ -77,6 +77,7 @@ fun PhotoEditorScreen(
     onOpenRawTags: () -> Unit,
     onOpenPrivacySheet: () -> Unit,
     onOpenPhotoViewer: () -> Unit,
+    onOpenCloneExif: () -> Unit,
     onOpenWithOtherApp: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -129,6 +130,9 @@ fun PhotoEditorScreen(
                     OverlayIconDropdownMenu(
                         entry = DropdownEntry(
                             items = buildList {
+                                if (state.primaryBundle != null) {
+                                    add(DropdownItem(text = "克隆 EXIF", onClick = onOpenCloneExif))
+                                }
                                 add(DropdownItem(text = "添加照片", onClick = onAddPhotos))
                                 if (supportsOpenWithOtherApp && state.primaryBundle != null) {
                                     add(DropdownItem(text = "用其他应用打开", onClick = onOpenWithOtherApp))

@@ -50,13 +50,13 @@
 - 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` 首页 / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），用 `rememberNavBackStack` + `NavDisplay`；首页只负责选图与二级入口，编辑相关界面全部放 `PhotoEditor`。
 - 编辑页返回：有未保存修改时先弹 `DiscardChangesDialog`（取消 / 放弃，灰色按钮）；无修改直接清空选区回首页。保存中禁止返回、撤销与恢复。
 - 编辑状态：所有 `pendingPatch` / `batchTimePlan` 修改必须走 `WorkbenchUiState.applyEdit`，以便撤销/重做栈生效；新编辑清空 redo 栈，保存结束清空两栈。
-- 照片入口：设置页支持 `SYSTEM`（系统照片选择器）/ `DOCUMENTS`（系统文件选择器，**默认**）/ `APPLICATION`（应用内相册）三种模式；系统照片选择器返回只读 `picker` URI（只能存为新图），文件选择器的 `media.documents` URI 可还原成 MediaStore URI 后按需弹窗授权原地写，能力位一律以 `canModifyOriginal` 为准。
+- 照片入口：设置页支持 `APPLICATION`（应用内相册，**默认**）/ `DOCUMENTS`（系统文件选择器）/ `SYSTEM`（系统照片选择器）三种模式；系统照片选择器返回只读 `picker` URI（只能存为新图），文件选择器的 `media.documents` URI 可还原成 MediaStore URI 后按需弹窗授权原地写，能力位一律以 `canModifyOriginal` 为准。
 - 顶部标题统一用 Miuix `TopAppBar`（`largeTitle` + `MiuixScrollBehavior` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `androidApp/src/main/res/values/themes.xml`），禁止原生 ActionBar 与自绘标题叠加，也不再使用 `SmallTopAppBar`。
 - 顶部动作菜单用 `OverlayIconDropdownMenu` + `MiuixIcons.Symbol.More`；设置/关于等二级页沿用 `TopAppBar` 大标题与返回按钮，新页面路由加进 `EditorRoute`。
 - 底部操作栏调用 `navigationBarsPadding()` 延伸并避让手势提示线；没有 `bottomBar` 的滚动列表**禁止**在列表容器上加 `navigationBarsPadding()`（会截断视口导致手势提示线底部纯色），而是依赖 `Scaffold` 传入的 `paddingValues.calculateBottomPadding()` 写进 `contentPadding(bottom = ...)` 实现沉浸滚动。顶部安全区交给 `TopAppBar` 的默认 insets，不要重复加。
 - 列表滚动统一配合 `Modifier.overScrollVertical(...)` 与 `overscrollEffect = null`（带 `MiuixScrollBehavior` 时同步回传 `scrollBehavior.state.overscrollOffset = it`），保证短列表与长列表均具备一致的 Miuix 物理回弹。
 - 顶栏毛玻璃统一走 `BlurredTopBarBox(backdrop = rememberTopBarBackdrop())` + `topBarContainerColor`/`applyTopBarBackdrop`，不要在页面里直接调 `textureBlur` / `rememberLayerBackdrop`（`miuix-blur` 的 minSdk 是 33，见 LEARNINGS A13）。
-- 照片入口由 `PhotoPickerOptions` 控制：默认系统文件选择器（SAF），设置页可切「系统照片选择器」或「应用内相册」；是否可原地写只看 `canModifyOriginal`，不要按选择器类型硬编码假设。
+- 照片入口由 `PhotoPickerOptions` 控制：默认应用内置选择器（应用内相册），设置页可切「系统文件选择器」或「系统照片选择器」；是否可原地写只看 `canModifyOriginal`，不要按选择器类型硬编码假设。
 - 照片选择器默认值/编解码统一走 `PhotoPickerDefaults`（commonMain，可单测），平台只负责持久化；`PhotoPickerOptions` 是 UI 配置，放在 `ui/settings`，不要放回 domain。
 - 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标，保存用 `MiuixIcons.Symbol.Save`。
 - 所有列表页统一按 Miuix 默认分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp`（基于 `paddingValues` 实现沉浸滚动），`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp。

@@ -16,10 +16,10 @@ class PhotoPickerDefaultsTest {
     }
 
     @Test
-    fun defaultsToDocumentsWhenUnset() {
-        assertEquals(PhotoPickerMode.DOCUMENTS, PhotoPickerDefaults.decode(null))
-        assertEquals(PhotoPickerMode.DOCUMENTS, PhotoPickerDefaults.decode(""))
-        assertEquals(PhotoPickerMode.DOCUMENTS, PhotoPickerDefaults.decode("unknown"))
+    fun defaultsToApplicationWhenUnset() {
+        assertEquals(PhotoPickerMode.APPLICATION, PhotoPickerDefaults.decode(null))
+        assertEquals(PhotoPickerMode.APPLICATION, PhotoPickerDefaults.decode(""))
+        assertEquals(PhotoPickerMode.APPLICATION, PhotoPickerDefaults.decode("unknown"))
     }
 
     @Test

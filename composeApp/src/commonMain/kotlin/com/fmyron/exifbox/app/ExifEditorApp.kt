@@ -16,6 +16,7 @@ import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.ui.about.AboutScreen
+import com.fmyron.exifbox.ui.clone.CloneExifScreen
 import com.fmyron.exifbox.ui.components.LocalEnableTopBarBlur
 import com.fmyron.exifbox.ui.history.HistoryScreen
 import com.fmyron.exifbox.ui.home.HomeScreen
@@ -62,6 +63,9 @@ sealed interface EditorRoute : NavKey {
     data object RawTags : EditorRoute
 
     @Serializable
+    data object CloneExif : EditorRoute
+
+    @Serializable
     data object History : EditorRoute
 
     @Serializable
@@ -104,7 +108,7 @@ fun ExifEditorApp(
             ExifEditorController(
                 repository = repository,
                 scope = scope,
-                initialPickerMode = photoPickerOptions?.mode ?: PhotoPickerMode.SYSTEM,
+                initialPickerMode = photoPickerOptions?.mode ?: PhotoPickerMode.APPLICATION,
                 initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
                 onShowToast = { message -> onShowToast?.invoke(message) },
             )
@@ -143,10 +147,19 @@ fun ExifEditorApp(
             backStack.add(EditorRoute.PhotoEditor)
         }
 
+        fun popCloneExifIfTop() {
+            if (backStack.lastOrNull() == EditorRoute.CloneExif) {
+                popOne()
+            }
+        }
+
         fun handleBack() {
             when {
                 backStack.lastOrNull() == EditorRoute.PhotoEditor -> {
                     controller.requestExitEditor(onNavigateHome = ::popToRoot)
+                }
+                backStack.lastOrNull() == EditorRoute.CloneExif && controller.state.isProcessing -> {
+                    // 克隆写入期间禁止系统返回，避免中途退场导致回调误弹编辑页
                 }
                 backStack.lastOrNull() == EditorRoute.GalleryPicker -> {
                     controller.cancelGallerySelection()
@@ -226,6 +239,10 @@ fun ExifEditorApp(
                                 viewerInitialPage = 0
                                 pushUnique(EditorRoute.PhotoViewer)
                             },
+                            onOpenCloneExif = {
+                                controller.openCloneExif()
+                                pushUnique(EditorRoute.CloneExif)
+                            },
                             onOpenWithOtherApp = {
                                 state.primaryBundle?.asset?.let { asset ->
                                     photoPicker?.openWithOtherApp(asset)
@@ -276,6 +293,34 @@ fun ExifEditorApp(
                                 },
                             )
                         }
+                    }
+                }
+
+                entry<EditorRoute.CloneExif> {
+                    PredictiveBackGuard(
+                        enabled = backStack.lastOrNull() == EditorRoute.CloneExif &&
+                            (!appearance.enablePredictiveBack || state.isProcessing),
+                        onBack = ::handleBack,
+                    ) {
+                        CloneExifScreen(
+                            sourceBundle = state.primaryBundle,
+                            targetAssets = controller.cloneTargetAssets,
+                            isProcessing = state.isProcessing,
+                            onPickTargetPhotos = {
+                                controller.openCloneTargetPicker(
+                                    photoPicker = photoPicker,
+                                    hasGallerySource = gallerySource != null,
+                                    onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
+                                )
+                            },
+                            onApplyClone = { patch ->
+                                controller.requestApplyClone(
+                                    patch = patch,
+                                    onComplete = ::popCloneExifIfTop,
+                                )
+                            },
+                            onBack = ::popCloneExifIfTop,
+                        )
                     }
                 }
 
@@ -410,10 +455,19 @@ fun ExifEditorApp(
                 onDismiss = controller::dismissPrivacySheet,
             )
 
+            val isCloneSaveSheet = controller.showCloneSaveSheet
             SaveModeBottomSheet(
-                show = state.showSaveSheet,
-                canModifyOriginal = state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit),
-                disabledReason = state.inPlaceDisableReason(repository.supportsInPlaceExifEdit),
+                show = state.showSaveSheet || isCloneSaveSheet,
+                canModifyOriginal = if (isCloneSaveSheet) {
+                    controller.canModifyCloneTargets()
+                } else {
+                    state.canModifyOriginalForEdit(repository.supportsInPlaceExifEdit)
+                },
+                disabledReason = if (isCloneSaveSheet) {
+                    controller.cloneInPlaceDisableReason()
+                } else {
+                    state.inPlaceDisableReason(repository.supportsInPlaceExifEdit)
+                },
                 onConfirmSave = { mode, rememberChoice ->
                     if (rememberChoice) {
                         val nextPref = if (mode == SaveMode.MODIFY_ORIGINAL) {
@@ -423,9 +477,19 @@ fun ExifEditorApp(
                         }
                         controller.updateSaveModePreference(nextPref, saveModePreferenceOptions?.onPreferenceChange)
                     }
-                    controller.confirmSave(mode)
+                    if (isCloneSaveSheet) {
+                        controller.confirmCloneSave(mode, onComplete = ::popCloneExifIfTop)
+                    } else {
+                        controller.confirmSave(mode)
+                    }
                 },
-                onDismiss = controller::dismissSaveSheet,
+                onDismiss = {
+                    if (isCloneSaveSheet) {
+                        controller.dismissCloneSaveSheet()
+                    } else {
+                        controller.dismissSaveSheet()
+                    }
+                },
             )
 
             DiscardChangesDialog(
