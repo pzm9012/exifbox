@@ -40,6 +40,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -146,6 +147,16 @@ fun CloneExifScreen(
                     bottom = paddingValues.calculateBottomPadding() + 12.dp,
                 ),
             ) {
+                if (isProcessing) {
+                    item(key = "clone_progress", contentType = "progress") {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
                 // 1. 顶部：目标照片与选择照片按钮，选择后展示照片路径
                 item(key = "target_section", contentType = "target") {
                     SmallTitle(text = s.cloneTargetSectionTitle)

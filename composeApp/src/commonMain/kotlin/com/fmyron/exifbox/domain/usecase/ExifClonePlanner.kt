@@ -55,13 +55,13 @@ object ExifClonePlanner {
             )
         }
 
-        // 2. 其余可写 EXIF / TIFF 标签（排除 File/Asset、XMP、受保护字段及已合并的 GPS 原始字段）
+        // 2. 其余可克隆 EXIF / TIFF 标签：不依赖源文件的 isWritable（让 HEIC/RAW 源也可向 JPEG 克隆），
+        // 统一按分组与受保护/只读/不可往返清单过滤。
         val seenKeys = mutableSetOf<String>()
         source.rawTags.forEach { tag ->
-            if (!tag.isWritable) return@forEach
             if (tag.group == "File/Asset" || tag.group == "XMP" || tag.group == "GPS") return@forEach
             val shortKey = tag.key.substringAfter(':')
-            if (shortKey in EXCLUDED_CLONE_KEYS || shortKey in GPS_RAW_KEYS) return@forEach
+            if (shortKey in EXCLUDED_CLONE_KEYS || shortKey in GPS_RAW_KEYS || shortKey == "UserComment") return@forEach
             if (!seenKeys.add(tag.key)) return@forEach
             if (tag.rawValue.isBlank()) return@forEach
 

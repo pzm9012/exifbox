@@ -47,6 +47,7 @@ import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
+import platform.Foundation.dataWithContentsOfFile
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
@@ -166,7 +167,11 @@ private fun downsampleImageFile(path: String, maxPixelSize: Int): UIImage? {
                     }
                 }
                 val cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0u, options) ?: return null
-                return UIImage.imageWithCGImage(cgImage)
+                return try {
+                    UIImage.imageWithCGImage(cgImage)
+                } finally {
+                    CFRelease(cgImage)
+                }
             } finally {
                 CFRelease(options)
             }

@@ -389,7 +389,7 @@ fun GalleryPickerScreen(
                             ) {
                                 OverlayDropdownPreference(
                                     items = folders.map { folder ->
-                                        if (folder.count > 0) "${folder.name}（${folder.count}）" else folder.name
+                                        if (folder.count > 0) s.galleryFolderWithCount(folder.name, folder.count) else folder.name
                                     },
                                     selectedIndex = activeFolderIndex,
                                     title = s.galleryFolderTitle,

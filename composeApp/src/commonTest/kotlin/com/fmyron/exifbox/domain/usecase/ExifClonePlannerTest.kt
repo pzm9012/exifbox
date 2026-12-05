@@ -44,7 +44,7 @@ class ExifClonePlannerTest {
             RawMetadataTag("GPS", "GPSLatitude", "39/1,54/1,1512/100", "39/1,54/1,1512/100", true),
             RawMetadataTag("XMP", "Xmp", "<xmp/>", "<xmp/>", true),
             RawMetadataTag("File/Asset", "FileName", "IMG_001.jpg", "IMG_001.jpg", false),
-            RawMetadataTag("EXIF", "ReadOnlyTag", "abc", "abc", false),
+            RawMetadataTag("EXIF", "UserComment", "abc", "abc", false),
         ),
     )
 
@@ -74,7 +74,7 @@ class ExifClonePlannerTest {
         assertFalse("GPSLatitude" in ids)
         assertFalse("Xmp" in ids)
         assertFalse("FileName" in ids)
-        assertFalse("ReadOnlyTag" in ids)
+        assertFalse("UserComment" in ids)
     }
 
     @Test
@@ -160,5 +160,32 @@ class ExifClonePlannerTest {
         )
         assertTrue(timeOnlyPatch.isTimeOrLocationOnly())
         assertEquals("2026:05:01 12:30:00", timeOnlyPatch.newDateTimeOriginal)
+    }
+
+    @Test
+    fun extractsCloneableItemsFromReadOnlyHeicOrRawSource() {
+        val heicBundle = PhotoMetadataBundle(
+            asset = PhotoAssetRef(
+                id = "heic-1",
+                uriOrPath = "content://media/external/images/media/99",
+                fileName = "IMG_001.heic",
+                mimeType = "image/heic",
+                canModifyOriginal = false,
+            ),
+            structured = StructuredMetadata(
+                dateTimeOriginal = "2026:05:01 12:30:00",
+                make = "Apple",
+                model = "iPhone 16 Pro",
+            ),
+            rawTags = listOf(
+                RawMetadataTag("EXIF", "DateTimeOriginal", "2026:05:01 12:30:00", "2026:05:01 12:30:00", false),
+                RawMetadataTag("TIFF", "Make", "Apple", "Apple", false),
+                RawMetadataTag("TIFF", "Model", "iPhone 16 Pro", "iPhone 16 Pro", false),
+                RawMetadataTag("TIFF", "Orientation", "1", "1", false),
+                RawMetadataTag("EXIF", "OffsetTimeOriginal", "+08:00", "+08:00", false),
+            ),
+        )
+        val ids = ExifClonePlanner.extractCloneableItems(heicBundle).map { it.id }
+        assertEquals(listOf("DateTimeOriginal", "Make", "Model"), ids)
     }
 }

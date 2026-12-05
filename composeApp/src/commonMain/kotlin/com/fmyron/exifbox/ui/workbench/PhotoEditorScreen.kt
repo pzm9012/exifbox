@@ -92,7 +92,7 @@ fun PhotoEditorScreen(
     val displayTimeDetails = remember(state.selectedBundles, state.pendingPatch, s) {
         state.displayTimeDetails()
     }
-    val displayRenameFileName = remember(state.selectedBundles, state.pendingPatch, state.isBatchMode) {
+    val displayRenameFileName = remember(state.selectedBundles, state.pendingPatch, state.batchTimePlan, state.isBatchMode) {
         if (state.isBatchMode) null else state.displayRenameFileName()
     }
     val displayLocation = remember(state.selectedBundles, state.pendingPatch, s) {

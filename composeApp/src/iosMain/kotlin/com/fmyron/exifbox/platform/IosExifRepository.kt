@@ -1,7 +1,8 @@
 @file:OptIn(ExperimentalForeignApi::class)
 
-import com.fmyron.exifbox.i18n.appStrings
 package com.fmyron.exifbox.platform
+
+import com.fmyron.exifbox.i18n.appStrings
 
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
@@ -461,10 +462,14 @@ class IosExifRepository : PlatformExifRepository {
                 if (patch.clearLocation) {
                     removeGpsMetadataPaths(mutableMetadata)
                 } else if (patch.newLatitudeWgs84 != null && patch.newLongitudeWgs84 != null) {
+                    val latRef = if (patch.newLatitudeWgs84 >= 0.0) "N" else "S"
+                    val lonRef = if (patch.newLongitudeWgs84 >= 0.0) "E" else "W"
                     val latCoord = formatXmpGpsCoord(patch.newLatitudeWgs84, "N", "S")
                     val lonCoord = formatXmpGpsCoord(patch.newLongitudeWgs84, "E", "W")
                     setMetadataString(mutableMetadata, "exif:GPSLatitude", latCoord)
+                    setMetadataString(mutableMetadata, "exif:GPSLatitudeRef", latRef)
                     setMetadataString(mutableMetadata, "exif:GPSLongitude", lonCoord)
+                    setMetadataString(mutableMetadata, "exif:GPSLongitudeRef", lonRef)
                 }
 
                 if (patch.clearArtist) {

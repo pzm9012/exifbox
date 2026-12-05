@@ -114,6 +114,7 @@ interface AppStrings {
     val galleryEmptyPhotos: String
     val galleryFolderTitle: String
     val galleryAllFoldersName: String
+    fun galleryFolderWithCount(name: String, count: Int): String
     val galleryLoadMoreFailed: String
     val galleryLoadingMore: String
     val galleryAddMorePhotos: String
@@ -159,6 +160,7 @@ interface AppStrings {
     // --- 弹窗与对话框 ---
     val welcomeDialogTitle: String
     val welcomeDialogMessage: String
+    val welcomeDialogMessageIos: String
     val welcomeDialogConfirm: String
     val discardDialogTitle: String
     val discardDialogSummary: String

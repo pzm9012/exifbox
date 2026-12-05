@@ -514,6 +514,7 @@ fun ExifEditorApp(
 
             WelcomeDialog(
                 show = showWelcomeDialog,
+                useIosMessage = photoPickerOptions == null && mediaManagementOptions == null,
                 onDismiss = onDismissWelcomeDialog,
             )
         }

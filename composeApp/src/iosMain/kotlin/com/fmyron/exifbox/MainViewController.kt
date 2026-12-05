@@ -20,6 +20,9 @@ import platform.UIKit.UIViewController
  * 默认挂载 PHPickerViewController 桥接器；App Group 分享导入统一由
  * `IosSharedImportBridge` 的 StateFlow 承接，不再走启动参数注入。
  */
+/** 无参重载供 Swift 侧 `MainViewControllerKt.MainViewController()` 直接调用（K/N 导出 ObjC 不保留默认参数）。 */
+fun MainViewController(): UIViewController = MainViewController(photoPicker = IosPhotoPicker())
+
 fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIViewController {
     val repository = IosExifRepository()
     val appVersion = NSBundle.mainBundle

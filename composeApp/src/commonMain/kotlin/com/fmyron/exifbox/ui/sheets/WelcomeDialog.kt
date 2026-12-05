@@ -24,6 +24,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 @Composable
 fun WelcomeDialog(
     show: Boolean,
+    useIosMessage: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val s = strings()
@@ -49,7 +50,7 @@ fun WelcomeDialog(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = s.welcomeDialogMessage,
+                text = if (useIosMessage) s.welcomeDialogMessageIos else s.welcomeDialogMessage,
                 style = MiuixTheme.textStyles.body1,
                 color = MiuixTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Start,

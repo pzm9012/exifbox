@@ -77,4 +77,12 @@ class AndroidExifUtf8Test {
         )
         assertNotNull(exifClass.getDeclaredField("mAttributes"))
     }
+
+    @Test
+    fun decodesShortAsciiWithTrailingNulWithoutUtf16Misdetection() {
+        for (value in listOf("Canon", "Nikon", "Apple", "Bob", "Sony")) {
+            val bytes = (value + "\u0000").toByteArray(Charsets.US_ASCII)
+            assertEquals(value, AndroidExifRepository.decodeExifTextBytes(bytes))
+        }
+    }
 }

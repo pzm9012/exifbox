@@ -131,6 +131,7 @@ object EnStrings : AppStrings {
     override val galleryEmptyPhotos = "No photos found in gallery"
     override val galleryFolderTitle = "Album Folder"
     override val galleryAllFoldersName = "All Photos"
+    override fun galleryFolderWithCount(name: String, count: Int) = "$name ($count)"
     override val galleryLoadMoreFailed = "Failed to load more, tap to retry"
     override val galleryLoadingMore = "Loading more…"
     override val galleryAddMorePhotos = "Add More Photos"
@@ -173,6 +174,7 @@ object EnStrings : AppStrings {
 
     override val welcomeDialogTitle = "Welcome"
     override val welcomeDialogMessage = "You can switch the photo picker in Settings. To avoid permission prompts each time you edit original photos, enable Media Management permission. This app runs completely offline with no network access.\nThis app is still under development. Please report any issues to the author."
+    override val welcomeDialogMessageIos = "This app runs completely offline with no network access. All photo edits happen locally on your device.\nThis app is still under development. Please report any issues to the author."
     override val welcomeDialogConfirm = "Got it"
     override val discardDialogTitle = "Discard Changes?"
     override val discardDialogSummary = "You have unsaved metadata changes. Discard them?"

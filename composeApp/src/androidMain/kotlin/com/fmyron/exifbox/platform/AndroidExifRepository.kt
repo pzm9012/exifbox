@@ -26,6 +26,7 @@ import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -126,9 +127,9 @@ class AndroidExifRepository(
             fileModifiedEpochMs = mediaInfo.dateModifiedMs,
             latitudeWgs84 = latLong?.getOrNull(0),
             longitudeWgs84 = latLong?.getOrNull(1),
-            make = exif.getAttribute(ExifInterface.TAG_MAKE),
-            model = exif.getAttribute(ExifInterface.TAG_MODEL),
-            lensModel = exif.getAttribute(ExifInterface.TAG_LENS_MODEL),
+            make = readExifTextAttribute(exif, ExifInterface.TAG_MAKE),
+            model = readExifTextAttribute(exif, ExifInterface.TAG_MODEL),
+            lensModel = readExifTextAttribute(exif, ExifInterface.TAG_LENS_MODEL),
             focalLength = focalLengthFormatted,
             exposureTime = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME),
             fNumber = exif.getAttribute(ExifInterface.TAG_F_NUMBER),
@@ -196,7 +197,7 @@ class AndroidExifRepository(
         patch: MetadataPatch,
         mode: SaveMode,
     ): SaveResult = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val sourceUri = Uri.parse(asset.uriOrPath)
             if (isRawFormat(asset.mimeType, asset.fileName)) {
                 return@withContext SaveResult(
@@ -240,16 +241,21 @@ class AndroidExifRepository(
                     saveAsNewCopy(asset, sourceUri, patch)
                 }
             }
-        }.getOrElse { throwable ->
-            val msg = if (isHeicFormat(asset.mimeType, asset.fileName)) {
-                appStrings().androidHeicIoError(throwable.message)
-            } else {
-                throwable.message ?: appStrings().writeFailedDefault
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (throwable: Throwable) {
+            val msg = when {
+                isHeicFormat(asset.mimeType, asset.fileName) ->
+                    appStrings().androidHeicIoError(throwable.message)
+                throwable is SecurityException ->
+                    appStrings().writePermissionNotGrantedError
+                else ->
+                    throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
             }
             SaveResult(
                 assetId = asset.id,
                 success = false,
-                errorCode = "ANDROID_WRITE_ERROR",
+                errorCode = if (throwable is SecurityException) "PERMISSION_DENIED" else "ANDROID_WRITE_ERROR",
                 errorMessage = msg,
             )
         }
@@ -265,7 +271,7 @@ class AndroidExifRepository(
 
         val tagsToRemove = INSPECTED_TAGS
             .map { it.second }
-            .filter { tag -> tag !in PROTECTED_TAGS && tag !in originalWritableMap.keys }
+            .filter { tag -> tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in originalWritableMap.keys }
 
         val restorePatch = MetadataPatch(
             newDateTimeOriginal = beforeBundle.structured.dateTimeOriginal,
@@ -845,15 +851,21 @@ class AndroidExifRepository(
                     return decodeUtf16(rawBytes, littleEndian = false)
                 }
             }
-            detectUtf16Endianness(rawBytes)?.let { littleEndian ->
-                return decodeUtf16(rawBytes, littleEndian)
-            }
 
             var end = rawBytes.size
             while (end > 0 && rawBytes[end - 1] == 0.toByte()) end -= 1
             if (end <= 0) return null
             val trimmed = rawBytes.copyOfRange(0, end)
-            decodeStrict(trimmed, Charsets.UTF_8)?.let { return it }
+
+            // 先尝试严格 UTF-8（ASCII+尾 NUL 如 "Canon\0" 必直接命中，避免误判为 UTF-16LE）
+            decodeStrict(trimmed, Charsets.UTF_8)
+                ?.takeIf { decoded -> decoded.none { it == '\u0000' } }
+                ?.let { return it }
+
+            detectUtf16Endianness(rawBytes)?.let { littleEndian ->
+                return decodeUtf16(rawBytes, littleEndian)
+            }
+
             GB18030?.let { charset ->
                 decodeStrict(trimmed, charset)
                     ?.takeIf { decoded -> decoded.none(::isUnprintableChar) }
@@ -929,9 +941,10 @@ class AndroidExifRepository(
                 }
             }
             val half = bytes.size / 2
+            val minZeros = maxOf(2, (half + 2) / 3)
             return when {
-                oddZeros >= half / 2 && evenZeros == 0 -> true
-                evenZeros >= half / 2 && oddZeros == 0 -> false
+                oddZeros >= minZeros && evenZeros == 0 -> true
+                evenZeros >= minZeros && oddZeros == 0 -> false
                 else -> null
             }
         }

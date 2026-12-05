@@ -139,6 +139,7 @@ class ExifEditorController(
                         state = state.copy(cloudDownloadProgress = progress)
                     }
                 } catch (ce: CancellationException) {
+                    state = state.copy(isProcessing = false, cloudDownloadProgress = null)
                     throw ce
                 } catch (throwable: Throwable) {
                     failedCount += 1
@@ -379,23 +380,34 @@ class ExifEditorController(
                     }
                 }
 
-                // 修改原图前先读取目标照片快照，便于在历史页一键撤销克隆
-                val beforeSnapshots = if (mode == SaveMode.MODIFY_ORIGINAL) {
-                    targets.mapNotNull { asset ->
+                // 修改原图前先读取目标照片快照；快照读取失败的目标跳过写入，避免改写原图后无法撤销
+                val beforeSnapshots = mutableMapOf<String, com.fmyron.exifbox.domain.PhotoMetadataBundle>()
+                val snapshotFailures = mutableMapOf<String, String>()
+                if (mode == SaveMode.MODIFY_ORIGINAL) {
+                    targets.forEach { asset ->
                         try {
-                            asset.id to repository.readMetadata(asset)
+                            beforeSnapshots[asset.id] = repository.readMetadata(asset)
                         } catch (ce: CancellationException) {
                             throw ce
-                        } catch (_: Throwable) {
-                            null
+                        } catch (throwable: Throwable) {
+                            snapshotFailures[asset.id] = throwable.message?.takeIf { it.isNotBlank() }
+                                ?: appStrings().writeFailedDefault
                         }
-                    }.toMap()
-                } else {
-                    emptyMap()
+                    }
                 }
 
                 val results = targets.map { asset ->
-                    repository.applyMetadataPatch(asset, patch, mode)
+                    val snapErr = snapshotFailures[asset.id]
+                    if (snapErr != null) {
+                        SaveResult(
+                            assetId = asset.id,
+                            success = false,
+                            errorCode = "SNAPSHOT_READ_FAILED",
+                            errorMessage = snapErr,
+                        )
+                    } else {
+                        repository.applyMetadataPatch(asset, patch, mode)
+                    }
                 }
                 val successCount = results.count { it.success }
                 val failCount = results.size - successCount
@@ -410,10 +422,10 @@ class ExifEditorController(
                     batchIdCounter += 1L
                     val cloneBatch = HistoryBatchSummary(
                         batchId = "batch_$batchIdCounter",
-                        title = if (targets.size == 1) {
-                            targets.first().fileName
+                        title = if (succeededSnapshots.size == 1) {
+                            succeededSnapshots.first().asset.fileName
                         } else {
-                            appStrings().cloneBatchHistoryTitle(successCount)
+                            appStrings().cloneBatchHistoryTitle(succeededSnapshots.size)
                         },
                         timestampLabel = appStrings().justNow,
                         photoCount = succeededSnapshots.size,

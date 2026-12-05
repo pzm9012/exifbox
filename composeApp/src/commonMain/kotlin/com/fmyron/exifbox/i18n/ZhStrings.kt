@@ -129,6 +129,7 @@ object ZhStrings : AppStrings {
     override val galleryEmptyPhotos = "相册中暂未找到图片文件"
     override val galleryFolderTitle = "相册文件夹"
     override val galleryAllFoldersName = "全部照片"
+    override fun galleryFolderWithCount(name: String, count: Int) = "$name（$count）"
     override val galleryLoadMoreFailed = "加载更多失败，点击重试"
     override val galleryLoadingMore = "正在加载更多…"
     override val galleryAddMorePhotos = "添加更多照片"
@@ -171,6 +172,7 @@ object ZhStrings : AppStrings {
 
     override val welcomeDialogTitle = "欢迎"
     override val welcomeDialogMessage = "设置中可切换照片选择器；如需避免每次修改原图弹出授权对话框，可允许媒体管理权限。本应用纯离线运行，不具备联网功能。\n应用尚不完善，如有问题请向作者反馈。"
+    override val welcomeDialogMessageIos = "本应用纯离线运行，不具备联网功能，所有照片读写均在设备本地完成。\n应用尚不完善，如有问题请向作者反馈。"
     override val welcomeDialogConfirm = "知道了"
     override val discardDialogTitle = "提示"
     override val discardDialogSummary = "照片信息已修改，确定放弃？"

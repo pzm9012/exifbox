@@ -639,4 +639,48 @@ class ExifEditorControllerTest {
         controller.loadAssets(listOf(asset("2")), onLoaded = {})
         assertEquals(listOf("2"), controller.state.selectedBundles.map { it.asset.id })
     }
+
+    @Test
+    fun loadAssetsResetsProcessingFlagOnCancellation() {
+        val repo = FakeExifRepository()
+        repo.nextReadAction = { throw CancellationException("cancelled") }
+        val controller = newController(repo)
+
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun cloneExifSkipsTargetWhenPreWriteSnapshotReadFails() {
+        val repo = FakeExifRepository()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
+        )
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+        controller.openCloneTargetPicker(
+            photoPicker = object : PlatformPhotoPicker {
+                override suspend fun pickPhotos(): List<PhotoAssetRef> = listOf(asset("dst1"), asset("dst2"))
+            },
+            hasGallerySource = false,
+            onOpenGallery = {},
+        )
+        repo.nextReadAction = { a ->
+            if (a.id == "dst1") error("read failed")
+        }
+
+        var completed = false
+        controller.requestApplyClone(
+            patch = MetadataPatch(newArtist = "Alice"),
+            onComplete = { completed = true },
+        )
+        assertFalse(completed)
+        assertEquals(1, repo.applyPatchCalls)
+        assertEquals(1, controller.state.historyBatches.size)
+        assertEquals(1, controller.state.historyBatches.first().photoCount)
+        assertEquals(listOf("dst2"), controller.state.historyBatches.first().snapshots.map { it.asset.id })
+    }
 }
