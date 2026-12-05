@@ -171,6 +171,7 @@ object ZhStrings : AppStrings {
     override val settingsSectionOther = "其他"
     override fun aboutVersion(version: String) = "版本 $version"
     override val aboutDescription = "本地照片时间与 EXIF 元数据编辑工具，支持批量整理、分项隐私清理与原图修改撤销；所有照片读写均在设备本地完成，不上传云端。"
+    override val aboutSectionAuthor = "作者"
 
     override val discardDialogTitle = "提示"
     override val discardDialogSummary = "照片信息已修改，确定放弃？"

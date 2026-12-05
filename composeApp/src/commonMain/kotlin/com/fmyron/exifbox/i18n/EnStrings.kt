@@ -173,6 +173,7 @@ object EnStrings : AppStrings {
     override val settingsSectionOther = "Other"
     override fun aboutVersion(version: String) = "Version $version"
     override val aboutDescription = "Local photo date and EXIF metadata editor with batch adjustments, selective privacy cleanup, and snapshot undo. All processing happens locally on your device."
+    override val aboutSectionAuthor = "Author"
 
     override val discardDialogTitle = "Discard Changes?"
     override val discardDialogSummary = "You have unsaved metadata changes. Discard them?"

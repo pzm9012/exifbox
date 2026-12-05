@@ -158,6 +158,7 @@ interface AppStrings {
     val settingsSectionOther: String
     fun aboutVersion(version: String): String
     val aboutDescription: String
+    val aboutSectionAuthor: String
 
     // --- 弹窗与对话框 ---
     val discardDialogTitle: String
