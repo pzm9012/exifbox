@@ -57,6 +57,7 @@ fun SettingsScreen(
                     title = s.settings,
                     largeTitle = s.settings,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack) },
                 )

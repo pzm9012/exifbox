@@ -181,6 +181,8 @@ fun ExifEditorApp(
             LocalAppStrings provides appStrings,
             LocalEnableTopBarBlur provides appearance.enableBlur,
         ) {
+            // 导航/转场仍由 miuix-nav 提供（COUI 没有导航模块）：COUI 模式下保持 Miuix 动效，
+            // 这是双引擎的已知边界，见 docs/PROJECT.md 3.1.1。
             NavDisplay(
                 backStack = backStack,
                 onBack = ::handleBack,

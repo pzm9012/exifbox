@@ -30,6 +30,7 @@ miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur", version.ref = "miuix
 
 coui-ui = { module = "io.github.suqi8.coui.kmp:coui-ui", version.ref = "coui" }
 coui-preference = { module = "io.github.suqi8.coui.kmp:coui-preference", version.ref = "coui" }
+coui-blur = { module = "io.github.suqi8.coui.kmp:coui-blur", version.ref = "coui" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

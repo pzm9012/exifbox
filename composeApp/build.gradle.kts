@@ -49,6 +49,8 @@ kotlin {
             implementation(libs.miuix.blur)
             implementation(libs.coui.ui)
             implementation(libs.coui.preference)
+            // COUI 17 的材质层（顶栏凝光、对话框/弹层毛玻璃）在独立模块里
+            implementation(libs.coui.blur)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+    <!-- miuix-blur / coui-blur 的 AAR 都声明 minSdk 33：它们只在支持 RuntimeShader 的设备上使用，
+         运行时由 isCouiMaterialSupported()/isRuntimeShaderSupported() 守卫，低版本自动回退纯色。 -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur,io.github.suqi8.coui.kmp.blur" />
 
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />

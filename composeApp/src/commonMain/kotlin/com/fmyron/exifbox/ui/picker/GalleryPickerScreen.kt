@@ -56,6 +56,7 @@ import com.fmyron.exifbox.ui.theme.AppOverlayDropdownPreference
 import com.fmyron.exifbox.ui.theme.AppScaffold
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.squircleBorder
@@ -229,6 +230,7 @@ fun GalleryPickerScreen(
                     title = s.galleryTitle,
                     largeTitle = s.galleryTitle,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack, enabled = !isProcessing) },
                     actions = {
@@ -319,7 +321,7 @@ fun GalleryPickerScreen(
                         },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .padding(top = 8.dp),
                     )
                 }
@@ -328,7 +330,7 @@ fun GalleryPickerScreen(
                     AppCard(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = appCardHorizontalPadding())
                             .fillMaxWidth(),
                         insideMargin = PaddingValues(16.dp),
                     ) {
@@ -365,14 +367,14 @@ fun GalleryPickerScreen(
                             onRequestMore = { requestMorePermissions() },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .padding(top = 8.dp),
                         )
                     } else {
                         AppCard(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = appCardHorizontalPadding())
                                 .fillMaxWidth(),
                             insideMargin = PaddingValues(16.dp),
                         ) {

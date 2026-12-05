@@ -116,6 +116,7 @@ fun PhotoViewerScreen(
                         title = titleText,
                         expandable = false,
                         color = topBarContainerColor(backdrop),
+                        backdrop = backdrop,
                         navigationIcon = { BackNavigationIcon(onBack) },
                     )
                 }

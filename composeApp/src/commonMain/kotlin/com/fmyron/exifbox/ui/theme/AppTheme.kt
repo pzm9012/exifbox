@@ -76,7 +76,7 @@ fun ExifBoxTheme(
     }
 }
 
-private fun CouiColors.toMiuixColors(): MiuixColors {
+internal fun CouiColors.toMiuixColors(): MiuixColors {
     return if (isDark) {
         miuixDarkColorScheme(
             primary = primary,
@@ -179,7 +179,7 @@ private fun CouiColors.toMiuixColors(): MiuixColors {
  * - bodyXL(16) / bodyL(15) / bodyM(14) / bodyS(13) / bodyXS(12) -> body1 / paragraph / body2 / footnote1 / footnote2
  * - buttonL(16 Medium) -> button
  */
-private fun CouiTextStyles.toMiuixTextStyles(): MiuixTextStyles = MiuixTextStyles(
+internal fun CouiTextStyles.toMiuixTextStyles(): MiuixTextStyles = MiuixTextStyles(
     main = bodyXL,
     paragraph = bodyL,
     body1 = bodyXL,

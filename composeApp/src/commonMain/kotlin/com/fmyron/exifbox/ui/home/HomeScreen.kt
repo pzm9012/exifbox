@@ -43,6 +43,7 @@ fun HomeScreen(
                     title = "ExifBox",
                     largeTitle = "ExifBox",
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     actions = {
                         AppIconButton(onClick = onOpenHistory) {
                             Icon(

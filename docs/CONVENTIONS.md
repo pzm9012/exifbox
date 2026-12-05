@@ -44,30 +44,26 @@
 - iOS 能力差异（PhotoKit 不能改原字节流等）在仓库层返回带 `errorCode` 的结果，由 UI 决定置灰或提示，不要把错误留给用户点击后才发现。
 - 平台相关常量（RAW 扩展名、受保护 Tag、App Group ID、URL Scheme）集中在对应文件的 `companion object` / 常量里，不要散落魔法字符串。
 
-## 5. UI 与 Miuix
+## 5. UI 与主题（Miuix / COUI 双引擎）
 
-- 主题只创建一个 `ThemeController(ColorSchemeMode.System, keyColor = ...)`（跟随系统深浅色，蓝色 `keyColor` 现为 `0xFF3482FF`；动态取色 `MonetSystem/MonetLight/MonetDark` 保留为候选）；页面颜色一律取 `MiuixTheme.colorScheme.*`，文字取 `MiuixTheme.textStyles.*`，不写死色值。
-- 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` 首页 / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），用 `rememberNavBackStack` + `NavDisplay`；首页只负责选图与二级入口，编辑相关界面全部放 `PhotoEditor`。
-- 编辑页返回：有未保存修改时先弹 `DiscardChangesDialog`（取消 / 放弃，灰色按钮）；无修改直接清空选区回首页。保存中禁止返回、撤销与恢复。
-- 编辑状态：所有 `pendingPatch` / `batchTimePlan` 修改必须走 `WorkbenchUiState.applyEdit`，以便撤销/重做栈生效；新编辑清空 redo 栈，保存结束清空两栈。
-- 照片入口：设置页支持 `APPLICATION`（应用内相册，**默认**）/ `DOCUMENTS`（系统文件选择器）/ `SYSTEM`（系统照片选择器）三种模式；系统照片选择器返回只读 `picker` URI（只能存为新图），文件选择器的 `media.documents` URI 可还原成 MediaStore URI 后按需弹窗授权原地写，能力位一律以 `canModifyOriginal` 为准。
-- 顶部标题统一用 Miuix `TopAppBar`（`largeTitle` + `MiuixScrollBehavior` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `androidApp/src/main/res/values/themes.xml`），禁止原生 ActionBar 与自绘标题叠加，也不再使用 `SmallTopAppBar`。
-- 顶部动作菜单用 `OverlayIconDropdownMenu` + `MiuixIcons.Symbol.More`；设置/关于等二级页沿用 `TopAppBar` 大标题与返回按钮，新页面路由加进 `EditorRoute`。
-- 底部操作栏调用 `navigationBarsPadding()` 延伸并避让手势提示线；没有 `bottomBar` 的滚动列表**禁止**在列表容器上加 `navigationBarsPadding()`（会截断视口导致手势提示线底部纯色），而是依赖 `Scaffold` 传入的 `paddingValues.calculateBottomPadding()` 写进 `contentPadding(bottom = ...)` 实现沉浸滚动。顶部安全区交给 `TopAppBar` 的默认 insets，不要重复加。
-- 列表滚动统一配合 `Modifier.overScrollVertical(...)` 与 `overscrollEffect = null`（带 `MiuixScrollBehavior` 时同步回传 `scrollBehavior.state.overscrollOffset = it`），保证短列表与长列表均具备一致的 Miuix 物理回弹。
-- 顶栏毛玻璃统一走 `BlurredTopBarBox(backdrop = rememberTopBarBackdrop())` + `topBarContainerColor`/`applyTopBarBackdrop`，不要在页面里直接调 `textureBlur` / `rememberLayerBackdrop`（`miuix-blur` 的 minSdk 是 33，见 LEARNINGS A13）。
-- 照片入口由 `PhotoPickerOptions` 控制：默认应用内置选择器（应用内相册），设置页可切「系统文件选择器」或「系统照片选择器」；是否可原地写只看 `canModifyOriginal`，不要按选择器类型硬编码假设。
-- 照片选择器默认值/编解码统一走 `PhotoPickerDefaults`（commonMain，可单测），平台只负责持久化；`PhotoPickerOptions` 是 UI 配置，放在 `ui/settings`，不要放回 domain。
-- 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标，保存用 `MiuixIcons.Symbol.Save`。
-- 所有列表页统一按 Miuix 默认分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp`（基于 `paddingValues` 实现沉浸滚动），`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp。
-- `TopAppBar` 按钮直接复用 `TopAppBarDefaults` 默认的 16dp 边距（不给子按钮额外叠 `padding(start/end)`）；`WindowBottomSheet` 根容器不额外加水平 padding，直接复用默认 24dp 内边距。
-- 设置页需要“当前值 + 二级选择”时用 `OverlayDropdownPreference(showValue = true)`，当前值会自动显示在右侧；普通设置项用 `ArrowPreference`，需要右侧附加信息时用 `endActions`（如关于页的 `v0.1.0`），不要塞进 summary。
-- 弹窗/抽屉统一 `WindowBottomSheet` / `WindowDialog`，**始终组合、用 `show` 控制显隐**（保留退出动画与系统返回拦截），挂在 `NavDisplay` 同级，不要按条件销毁。
-- 图标用 `MiuixIcons.Symbol.*` + `rememberSymbolPainter`；圆角用 `squircleClip` / `squircleBorder`；页面留白与分组遵循现有卡片结构。
-- 数字（时间、坐标、曝光、Tag 值）统一加 `fontFeatureSettings = "tnum"`，保证纵向对齐。
-- 文案规范：用「拍摄时间 / 相册显示时间 / 文件修改时间」区分，**不得承诺修改系统底层创建时间**；格式受限时说明原因与替代路径（如「请选择存为新图」）。
-- 可用性：跟随系统深浅色；列表与输入框要能接受字体缩放；主操作按钮不用纯色硬编码；破坏性操作（清空定位、撤销批次）保留二次确认或明确反馈。
-- 列表页（原始 Tag、相册网格、历史）用 `LazyColumn` / `LazyVerticalGrid` + `remember` 做过滤缓存，不在 Composable 里做重计算。
+- 两套引擎：`Miuix 0.9.5-rc04`（默认）+ `COUI 2.1.0`（ColorOS 17 风格）。主题入口只有 `ExifBoxTheme(appearance)`（`ui/theme/AppTheme.kt`）：COUI 模式挂真实 `COUITheme`，并把 `colorScheme`/`textStyles` 精确桥接到 `MiuixTheme`，因此页面里的 `MiuixTheme.*` 原语在两种风格下都成立。新增/调整颜色或字号必须改 `toMiuixColors` / `toMiuixTextStyles`，并由 `AppThemeBridgingTest` 兜底。
+- **页面禁止直接使用 Miuix/COUI 组件**：一律走 `ui/theme/AppComponents.kt` 的 `App*` 封装（`AppScaffold` / `AppTopAppBar` / `AppCard` / `AppButton` / `AppTextButton` / `AppSwitchPreference` / `AppTextField` / `AppNumberPicker` / `AppWindowDialog` …）。例外只有 `Text` / `Icon` 原语与按风格差异化处理的绘制（如 COUI 下不画卡片内分割线）。
+- 风格判断只读 `LocalThemeStyle`（`ThemeStyle.isCoui`）；不要用平台、SDK 版本或开关判断风格。
+- 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），`rememberNavBackStack` + `NavDisplay`。**转场与预测性返回仍由 `miuix-nav` 提供**（COUI 没有导航模块），这是已知边界，不要为此引入第三个 nav 库。
+- 编辑页返回：有未保存修改先弹 `DiscardChangesDialog`；无修改直接清空选区回首页；保存中禁止返回、撤销与恢复。
+- 编辑状态：所有 `pendingPatch` / `batchTimePlan` 修改必须走 `WorkbenchUiState.applyEdit`；新编辑清空 redo 栈，保存结束清空两栈。
+- 照片入口：设置页支持 `APPLICATION`（应用内相册，**默认**）/ `DOCUMENTS`（系统文件选择器）/ `SYSTEM`（系统照片选择器）三种模式；系统照片选择器只有只读 `picker` URI；能力位一律以 `canModifyOriginal` 为准。
+- 顶部标题统一 `AppTopAppBar`（`largeTitle` + `rememberAppScrollBehavior()` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `themes.xml`），禁止原生 ActionBar。
+- 顶部动作菜单用 `AppOverlayIconDropdownMenu`；返回按钮用 `BackNavigationIcon`；新页面路由加进 `EditorRoute`。
+- 顶栏毛玻璃：Miuix 走 `BlurredTopBarBox(backdrop = rememberTopBarBackdrop())` + `topBarContainerColor` + `applyTopBarBackdrop`，COUI 另需把 `backdrop` 传给 `AppTopAppBar(backdrop = ...)`；COUI 浅色与深色均启用凝光，捕获层 `onDraw` 必须先铺不透明 `backgroundWithCard`（否则 `coui-blur` 着色器反预乘会产生深色粗描边或浅灰带）。COUI 下 `BlurredTopBarBox` 直接渲染 `content()`，不加外层 `clipToBounds()` 或额外 24dp `Spacer`，交由 `CouiTopAppBar`/`CouiSmallTopAppBar` 内置 `BarClipShape` 处理 24dp 渐隐溢出。
+- COUI 材质只在 `isCouiMaterialSupported()` 为真时启用（Android 13+ 且 RuntimeShader 可用）；`coui-blur` 的 AAR minSdk 是 33，靠 `tools:overrideLibrary` 放行，**新增任何 coui-blur API 都必须经过这个守卫**，否则会在 Android 12 及以下崩类加载。
+- 图标：COUI 只发布 9 个基础图标，返回/撤销/重做/清空/保存/筛选/锁/时钟等仍用 `MiuixIcons.Symbol.*`；新增图标优先找 COUI 对应项，找不到时接受混搭，不要为此引入整套图标库。
+- 弹窗/抽屉统一 `AppWindowDialog`，挂在 `NavDisplay` 同级、始终组合用 `show` 控制；COUI 下是窗口级 `CouiWindowDialog`（可开材质描边，窗口级毛玻璃需要 OverlayDialog 宿主，当前**不做**，对话框为实心面板）。
+- 底部操作栏 `navigationBarsPadding()`、无 `bottomBar` 时用 `paddingValues.calculateBottomPadding()` 写进 `contentPadding`、顶部安全区交给 `TopAppBar` 默认 insets，规则不变。
+- 列表滚动配合 `Modifier.appOverScrollVertical(...)` 与 `overscrollEffect = null`（Miuix 分支同步 `overscrollOffset`；COUI 分支走原生 overscroll）。
+- 列表页统一分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp`；`AppSmallTitle` 用默认内边距；卡片水平边距统一 `appCardHorizontalPadding()`（Miuix 12dp / COUI 16dp），圆角 `appCardCornerRadius()`，不要写死 12/16。
+- 设置项：`AppOverlayDropdownPreference(showValue = true)` / `AppArrowPreference` / `AppSwitchPreference` / `AppCheckboxPreference` / `AppRadioButtonPreference`；右侧附加信息用 `AppPreferenceEndValueText` 或 `endActions`。
+- 数字（时间、坐标、曝光、Tag 值）统一加 `fontFeatureSettings = "tnum"`；文案与可用性规则（深浅色、字体缩放、破坏性操作确认）不变。
 
 ## 6. 图片与缩略图
 

@@ -264,3 +264,33 @@
 现象：只改了时间，撤销却把相册日期改回 EXIF 时间；只改了定位，撤销却把原图定位删了。
 原因：`restoreSnapshot` 只看快照：快照里 `latitudeWgs84 == null` 被当成「原本没有定位」（其实可能是读不到）；iOS 用 EXIF 时间覆盖 `PHAsset.creationDate`，而相册日期本来可能与 EXIF 不同。
 做法：写入时用 `MetadataPatch.touchedRestoreScopes()` 记下 `TIME/LOCATION/TAGS`，随历史批次保存（`HistoryBatchSummary.restoreScopes`）；撤销只恢复这些分组。删除型恢复还要再用 `locationReadable` 兜底：读不到的定位绝不「清空」，只提示 `restoreLocationUnavailableWarning`。单测见 `MetadataPatchRestoreScopeTest` 与 `ExifEditorControllerTest.restoreOnlyReceivesScopesTouchedByTheBatch`。
+
+## G. COUI 主题（双引擎）
+
+**G1. 双引擎主题必须用「组件层 + 语义桥接」，不要在页面里判断风格**
+现象：新增 COUI 后，若页面直接调 `MiuixTopAppBar`/`MiuixButton`，COUI 模式下会出现「COUI 背景 + Miuix 控件」的混搭；若只换 `COUITheme` 而不桥接，页面里的 `Text`/`Icon` 颜色字号不会跟随。
+做法：页面统一走 `ui/theme/AppComponents.kt` 的 `App*` 封装（按 `LocalThemeStyle` 分支）；`AppTheme.kt` 把 COUI `colorScheme`/`textStyles` 桥接给 `MiuixTheme`，桥接关系由 `AppThemeBridgingTest` 锁住（改颜色/字号必须同步改测试）。新增页面/组件时先加 `App*` 封装，再改页面。
+
+**G2. `coui-blur` 的 AAR 声明 minSdk 33，必须双保险**
+现象：直接加 `coui-blur` 依赖，`processDebugMainManifest` 报 `uses-sdk:minSdkVersion 26 cannot be smaller than version 33`。
+做法：`AndroidManifest.xml` 的 `<uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur,io.github.suqi8.coui.kmp.blur" />` 放行；运行时再用 `isCouiMaterialSupported()`（commonMain expect/actual：Android 判 `SDK_INT >= 33 && isRuntimeShaderSupported()`，iOS 直接问 coui-blur）守卫。**不要在没有守卫的路径调用任何 coui-blur API**，Android 12 及以下会类加载失败。
+
+**G3. COUI 17 材质分三处，能力不同**
+- 顶栏「凝光」：`AppTopAppBar` 内用 `TopAppBarGlow(backdrop, scrollOffsetPx, isDark, baseColor)`，需要内容根 `Modifier.layerBackdrop(backdrop)` 捕获（`rememberTopBarBackdrop` 在 COUI + 支持 RuntimeShader 时创建，浅色与深色均启用）。可滚动页面（含编辑页）通过 `ScrollBehavior.glowScrollOffsetPx()` 随滚动渐显，无 `scrollBehavior` 的顶栏（查看器/首页）按 30dp 满强度喂值。**关键坑点**：`coui-blur` 的渐进模糊着色器会对 `alpha > 0.0039` 的像素做反预乘 `half4(color.rgb / color.a, 1.0)`，若捕获层未铺不透明底色，浅色下深色元素边缘会被还原成 100% 不透明粗黑边，深色下白字会被拉成浅灰带；因此在 `rememberCouiLayerBackdrop(onDraw = { drawRect(backgroundWithCard); drawContent() })` 先铺页面底色即可彻底消除。此外 `CouiTopAppBar`/`CouiSmallTopAppBar` 已内置 `BarClipShape`（高 + 24dp）负责 24dp 渐隐溢出，`BlurredTopBarBox` 在 COUI 下不可再套 `clipToBounds()` 或额外 `Spacer(24dp)`，否则会撑高 `topPadding`。
+- 对话框：`CouiWindowDialog(materialStroke = true)` 只能做材质描边；窗口级毛玻璃要 `OverlayDialog` + `CouiScaffold` 的 PopupHost/`LocalPopupMaterialBlur`，Compose `Dialog` 拿不到另一个窗口的 backdrop，所以窗口对话框保持实心面板（已记录为产品边界）。
+- 弹层/下拉：`CouiScaffold` 自带 `COUIPopupHost`，`OverlayDropdownPreference`/`OverlayIconDropdownMenu` 必须放在 `AppScaffold` 内。
+做法：材质只在 `isCouiMaterialSupported()` 为真时启用，且受「毛玻璃」开关（`LocalEnableTopBarBlur`）控制；不支持的设备回退纯色。
+
+**G4. COUI 只发布了 9 个基础图标**
+`coui-ui` 的 `COUIIcons.Basic` 只有 ArrowRight/ArrowUpDown/Check/Close/More/Reset/Search/SearchCleanup/Sidebar；返回、撤销、重做、保存、筛选、锁、时钟等没有对应项。现状是这些位置继续用 `MiuixIcons.Symbol.*`（`BackNavigationIcon`、`PhotoEditorScreen` 工具栏、`RawTagsScreen` 等），属可接受的混搭；要彻底一致需自绘矢量图标，别为了图标再引入一套库。
+
+**G5. COUI 没有导航模块**
+`coui-ui`/`coui-preference`/`coui-blur` 都不含 nav，项目的 `NavDisplay` + `PredictiveBackHandler` 仍来自 `miuix-nav`。COUI 模式下的转场/预测性返回保持 Miuix 动效，是已知边界；不要为「完整 COUI」引入第三个导航库。
+
+**G6. iOS 外观配置要自己持久化，布尔值不能用 `boolForKey` 判断「有没有存过」**
+现象：`MainViewController` 不传 `appearanceOptions` 时，iOS 上切 COUI/COUI Monet、切明暗只存在内存里，重启回默认。
+做法：`MainViewController` 用 `NSUserDefaults` 读写 `theme_style` / `theme_mode` / `enable_blur` / `enable_predictive_back`，经 `AppearanceOptions.onConfigChange` 回写；`boolForKey` 对缺失键返回 false，**开关类必须先用 `objectForKey` 判断「有没有存过」**，否则默认 true 的开关会被读成 false。
+
+**G7. 启动窗口背景要跟随「用户强制主题」，不是系统夜间模式**
+现象：`themes.xml` 只有 values / values-night 两套 `windowBackground`；用户强制浅色（系统深色）或强制深色（系统浅色）时，首帧会闪一下反色。
+做法：`MainActivity.updateEdgeToEdge()` 里同时 `window.setBackgroundDrawable(ColorDrawable(...))`，颜色按「风格 + 明暗」取首帧底色（Miuix 白/#242424，COUI 灰/#000000）。这不能替代 Compose 主题，只负责第一帧。

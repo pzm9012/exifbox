@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import com.fmyron.exifbox.ui.theme.AppSwitchPreference
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.LocalThemeStyle
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -87,6 +89,7 @@ fun PhotoEditorScreen(
     onOpenSettings: () -> Unit,
 ) {
     val s = strings()
+    val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
     val displayDateTime = remember(state.selectedBundles, state.pendingPatch, state.batchTimePlan, s) {
         state.displayDateTime()
@@ -120,6 +123,8 @@ fun PhotoEditorScreen(
                     title = "",
                     expandable = false,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -210,7 +215,8 @@ fun PhotoEditorScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .appOverScrollVertical(),
+                .appOverScrollVertical(scrollBehavior)
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
             overscrollEffect = null,
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,

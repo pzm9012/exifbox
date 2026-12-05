@@ -65,6 +65,7 @@ fun HistoryScreen(
                     title = s.historyTitle,
                     largeTitle = s.historyTitle,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack) },
                 )

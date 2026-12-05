@@ -59,6 +59,7 @@ fun AboutScreen(
                     title = s.about,
                     largeTitle = s.about,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack) },
                 )

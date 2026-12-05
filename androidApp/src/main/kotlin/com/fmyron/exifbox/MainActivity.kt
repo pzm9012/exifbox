@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -457,6 +458,17 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             }
         }
         enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+        // 启动窗口背景跟随「用户强制主题」而不是系统夜间模式：
+        // themes.xml 的 windowBackground 只有 values / values-night 两套，强制浅色/深色时首帧会闪一下。
+        // 这里用与 Compose 主题一致的首帧背景覆盖，颜色取 Miuix 默认（白 / #242424）
+        // 与 COUI 页面底色（灰 / 纯黑，见 COUI Colors.kt）。
+        val launchBackground = when {
+            config.style.isCoui && isDark -> 0xFF000000.toInt()
+            config.style.isCoui -> 0xFFF2F2F2.toInt()
+            isDark -> 0xFF242424.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
+        window.setBackgroundDrawable(ColorDrawable(launchBackground))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }

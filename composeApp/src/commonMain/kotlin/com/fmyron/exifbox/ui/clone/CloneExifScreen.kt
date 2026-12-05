@@ -100,6 +100,7 @@ fun CloneExifScreen(
                     title = s.cloneExifTitle,
                     largeTitle = s.cloneExifTitle,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack, enabled = !isProcessing) },
                     actions = {

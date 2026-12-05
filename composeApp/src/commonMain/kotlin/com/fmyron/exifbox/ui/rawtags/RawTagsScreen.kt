@@ -97,6 +97,7 @@ fun RawTagsScreen(
                     title = s.rawTagsTitle,
                     largeTitle = s.rawTagsTitle,
                     color = topBarContainerColor(backdrop),
+                    backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                 navigationIcon = { BackNavigationIcon(onBack) },
                 actions = {

@@ -2,6 +2,7 @@ package com.fmyron.exifbox.ui.theme
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,9 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.fmyron.exifbox.platform.isCouiMaterialSupported
+import com.fmyron.exifbox.ui.components.AppBackdrop
+import com.fmyron.exifbox.ui.components.LocalEnableTopBarBlur
 import io.github.suqi8.coui.kmp.basic.BasicComponent as CouiBasicComponent
 import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults as CouiBasicComponentDefaults
 import io.github.suqi8.coui.kmp.basic.Button as CouiButton
@@ -34,6 +39,8 @@ import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator as CouiLinearProgr
 import io.github.suqi8.coui.kmp.basic.NumberPicker as CouiNumberPicker
 import io.github.suqi8.coui.kmp.basic.Surface as CouiSurface
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
+import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.Check as CouiCheckIcon
 import io.github.suqi8.coui.kmp.icon.basic.More as CouiMoreIcon
@@ -183,27 +190,62 @@ fun AppTopAppBar(
     actions: @Composable RowScope.() -> Unit = {},
     scrollBehavior: AppScrollBehavior? = null,
     expandable: Boolean = true,
+    backdrop: AppBackdrop? = null,
 ) {
     if (LocalThemeStyle.current.isCoui) {
         val couiBehavior = (scrollBehavior as? AppScrollBehavior.Coui)?.delegate
+        val couiBackdrop = backdrop as? AppBackdrop.Coui
+        // COUI 17 的「凝光」材质：顶栏内部自绘 backdrop 模糊 + 渐变底色，
+        // 而不是像 Miuix 那样在顶栏下面铺一层 textureBlur。
+        // 捕获层已铺不透明页面底色，浅色与深色方案均可启用凝光。
+        val isDark = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.isDark
+        val glowOffset = if (couiBehavior != null) {
+            couiBehavior.glowScrollOffsetPx()
+        } else {
+            with(LocalDensity.current) { 30.dp.toPx() }
+        }
+        val glow: (@Composable BoxScope.() -> Unit)? =
+            if (couiBackdrop != null) {
+                {
+                    TopAppBarGlow(
+                        backdrop = couiBackdrop.delegate,
+                        scrollOffsetPx = glowOffset,
+                        isDark = isDark,
+                        // 底色必须取页面色（浅色 #F0F1F2 / 深色 #000）；取 surface 会在浅色下变成白条、与灰页面割裂。
+                        baseColor = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.backgroundWithCard,
+                        enabled = true,
+                    )
+                }
+            } else {
+                null
+            }
+        // 没有凝光（深色方案 / 关闭毛玻璃 / 不支持 shader）时用实心顶栏；
+        // 深色取 backgroundWithCard（#000）而不是 surface（#1E1E1E），与页面底色一致，避免顶栏割裂。
+        val barColor = if (glow == null && backdrop != null) {
+            io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.backgroundWithCard
+        } else {
+            color
+        }
         if (expandable) {
             CouiTopAppBar(
                 title = title,
                 modifier = modifier,
-                color = color,
+                color = barColor,
                 largeTitle = largeTitle ?: title,
                 navigationIcon = navigationIcon,
                 actions = actions,
                 scrollBehavior = couiBehavior,
+                glow = glow,
             )
         } else {
             CouiSmallTopAppBar(
                 title = title,
                 modifier = modifier,
-                color = color,
+                color = barColor,
                 navigationIcon = navigationIcon,
                 actions = actions,
                 scrollBehavior = couiBehavior,
+                glow = glow,
             )
         }
     } else {
@@ -951,12 +993,16 @@ fun AppWindowDialog(
 ) {
     val hasActions = negativeAction != null || neutralAction != null || positiveAction != null
     if (LocalThemeStyle.current.isCoui) {
+        // COUI 17 对话框材质（边缘高光 + 内阴影）。窗口级毛玻璃需要 OverlayDialog + CouiScaffold 宿主，
+        // 这里用 WindowDialog 只能拿到材质描边；不支持 RuntimeShader 的设备自动回退为纯色面板。
+        val materialEffectsEnabled = LocalEnableTopBarBlur.current && isCouiMaterialSupported()
         if (hasActions) {
             CouiWindowDialog(
                 show = show,
                 title = title,
                 summary = summary,
                 onDismissRequest = onDismissRequest,
+                materialStroke = materialEffectsEnabled,
                 customContent = {
                     Box(modifier = Modifier.padding(horizontal = 24.dp)) {
                         content()
@@ -997,6 +1043,7 @@ fun AppWindowDialog(
                 title = title,
                 summary = summary,
                 onDismissRequest = onDismissRequest,
+                materialStroke = materialEffectsEnabled,
                 customContent = {
                     Box(
                         modifier = Modifier
