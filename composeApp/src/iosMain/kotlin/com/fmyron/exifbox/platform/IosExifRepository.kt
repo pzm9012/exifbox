@@ -12,6 +12,7 @@ import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
+import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -411,14 +412,9 @@ class IosExifRepository : PlatformExifRepository {
         try {
             val uti = CGImageSourceGetType(imageSource) ?: error(appStrings().iosUnknownUtiError)
             val existingMetadata = CGImageSourceCopyMetadataAtIndex(imageSource, 0u, null)
-            val protectedPaths = listOf(
-                "tiff:Orientation",
-                "exif:ColorSpace",
-                "exif:PixelXDimension",
-                "exif:PixelYDimension",
-            )
+            // 全清前备份保护清单（与写保护判断用同一个 PROTECTED_IOS_KEYS，避免两份清单漂移）
             val savedProtectedTags = existingMetadata?.let { existing ->
-                protectedPaths.mapNotNull { path ->
+                PROTECTED_IOS_KEYS.mapNotNull { path ->
                     val tag = withCFString(path) { cfPath ->
                         CGImageMetadataCopyTagWithPath(existing, null, cfPath)
                     }
@@ -484,12 +480,12 @@ class IosExifRepository : PlatformExifRepository {
                 }
 
                 patch.rawTagRemovals.forEach { path ->
-                    if (path !in PROTECTED_IOS_KEYS) {
+                    if (path !in PROTECTED_IOS_KEYS && path !in READ_ONLY_IOS_KEYS) {
                         removeMetadataPath(mutableMetadata, path)
                     }
                 }
                 patch.rawTagOverrides.forEach { (path, value) ->
-                    if (path !in PROTECTED_IOS_KEYS) {
+                    if (path !in PROTECTED_IOS_KEYS && path !in READ_ONLY_IOS_KEYS) {
                         setMetadataString(mutableMetadata, path, value)
                     }
                 }
@@ -661,7 +657,7 @@ class IosExifRepository : PlatformExifRepository {
                     key = fullKey,
                     displayValue = v,
                     rawValue = v,
-                    isWritable = canWrite && fullKey !in PROTECTED_IOS_KEYS,
+                    isWritable = canWrite && fullKey !in PROTECTED_IOS_KEYS && fullKey !in READ_ONLY_IOS_KEYS,
                 )
             }
         }
@@ -736,52 +732,30 @@ class IosExifRepository : PlatformExifRepository {
     }
 
     private fun removeGpsMetadataPaths(metadata: CGMutableImageMetadataRef) {
-        listOf(
-            "exif:GPSLatitude",
-            "exif:GPSLatitudeRef",
-            "exif:GPSLongitude",
-            "exif:GPSLongitudeRef",
-            "exif:GPSAltitude",
-            "exif:GPSAltitudeRef",
-            "exif:GPSTimeStamp",
-            "exif:GPSDateStamp",
-            "exif:GPSSpeed",
-            "exif:GPSSpeedRef",
-            "exif:GPSImgDirection",
-            "exif:GPSImgDirectionRef",
-            "exif:GPSProcessingMethod",
-            "exif:GPSAreaInformation",
-        ).forEach { removeMetadataPath(metadata, it) }
+        // 全集来自 commonMain ExifTagCatalog；iOS 的 GPS 元数据路径统一挂在 exif: 命名空间下
+        ExifTagCatalog.GPS_TAG_NAMES.map { "exif:$it" }
+            .forEach { removeMetadataPath(metadata, it) }
     }
 
     private fun removeTimeMetadataPaths(metadata: CGMutableImageMetadataRef) {
-        listOf(
-            "exif:DateTimeOriginal",
-            "exif:DateTimeDigitized",
-            "tiff:DateTime",
-            "exif:OffsetTimeOriginal",
-            "exif:OffsetTimeDigitized",
-            "exif:OffsetTime",
-            "xmp:CreateDate",
-            "xmp:ModifyDate",
-        ).forEach { removeMetadataPath(metadata, it) }
+        // 核心时间标签来自 ExifTagCatalog；xmp 侧的创建/修改时间是 iOS ImageIO 特有路径
+        (ExifTagCatalog.TIME_TAG_NAMES.map(::timeMetadataPath) + IOS_EXTRA_TIME_PATHS)
+            .forEach { removeMetadataPath(metadata, it) }
     }
 
+    private fun timeMetadataPath(name: String): String =
+        if (name == "DateTime") "tiff:$name" else "exif:$name"
+
     private fun removeDeviceMetadataPaths(metadata: CGMutableImageMetadataRef) {
-        listOf(
-            "tiff:Make",
-            "tiff:Model",
-            "tiff:Software",
-            "tiff:Artist",
-            "tiff:Copyright",
-            "exifEX:LensMake",
-            "exifEX:LensModel",
-            "exifEX:BodySerialNumber",
-            "exifEX:LensSerialNumber",
-            "exifEX:CameraOwnerName",
-            "exif:UserComment",
-            "xmp:CreatorTool",
-        ).forEach { removeMetadataPath(metadata, it) }
+        // 核心设备标签来自 ExifTagCatalog；xmp:CreatorTool 为 iOS 特有补充路径
+        (ExifTagCatalog.DEVICE_TAG_NAMES.map(::deviceMetadataPath) + "xmp:CreatorTool")
+            .forEach { removeMetadataPath(metadata, it) }
+    }
+
+    private fun deviceMetadataPath(name: String): String = when (name) {
+        "Make", "Model", "Software", "Artist", "Copyright" -> "tiff:$name"
+        "UserComment" -> "exif:$name"
+        else -> "exifEX:$name"
     }
 
     /** 按 XMP GPSCoordinate 规范格式化为 DDD,MM.mmmmmmK，避免原始 Double 浮点尾数。 */
@@ -824,6 +798,9 @@ class IosExifRepository : PlatformExifRepository {
     }
 
     companion object {
+        // 保护与只读清单的裸名来源是 commonMain ExifTagCatalog；iOS 的 ImageIO 元数据
+        // 路径带命名空间前缀，这里负责裸名 → 路径的映射（PixelX/YDimension 为 iOS
+        // ImageIO 特有的宽高路径，随 tiff:ImageWidth/Length 一并保护）。
         private val PROTECTED_IOS_KEYS = setOf(
             "tiff:Orientation",
             "exif:ColorSpace",
@@ -831,6 +808,16 @@ class IosExifRepository : PlatformExifRepository {
             "exif:PixelYDimension",
             "tiff:ImageWidth",
             "tiff:ImageLength",
+        )
+
+        /** 业务约定只读标签（不提供时区编辑；隐私清理 TIME 模式仍可清除）。 */
+        private val READ_ONLY_IOS_KEYS: Set<String> =
+            ExifTagCatalog.READ_ONLY_TAG_NAMES.map { "exif:$it" }.toSet()
+
+        /** iOS ImageIO 特有的 XMP 时间路径，与目录 TIME 清单一同清除。 */
+        private val IOS_EXTRA_TIME_PATHS = listOf(
+            "xmp:CreateDate",
+            "xmp:ModifyDate",
         )
 
         fun isRawFormat(mimeType: String, fileName: String): Boolean =

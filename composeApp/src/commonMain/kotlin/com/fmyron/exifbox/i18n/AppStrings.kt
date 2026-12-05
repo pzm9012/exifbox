@@ -263,7 +263,6 @@ interface AppStrings {
     fun loadedPhotosStatus(append: Boolean, loadedCount: Int, failedCount: Int, firstError: String?): String
     val cloneTargetSameAsSourceToast: String
     val cloneTargetAutoExcludedToast: String
-    val clonePlatformUnsupportedReason: String
     val cloneTargetsReadOnlyReason: String
     val cloningExifStatus: String
     val userCancelledWritePermissionStatus: String
@@ -289,11 +288,13 @@ interface AppStrings {
     ): String
     fun saveSuccessToast(count: Int): String
     fun saveFailedToast(reason: String): String
+    fun saveFailedStatus(reason: String): String
     val writeFailedDefault: String
     val writeExceptionDefault: String
     val restoringHistoryStatus: String
     fun restoredBatchStatus(title: String): String
     fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?): String
+    fun restoreFailedStatus(reason: String): String
     val restorePermissionDeniedStatus: String
 
     // --- 平台仓库（Android / iOS）展示与错误文案 ---

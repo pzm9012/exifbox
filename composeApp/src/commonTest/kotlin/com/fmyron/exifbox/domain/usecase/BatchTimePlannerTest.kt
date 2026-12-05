@@ -3,7 +3,7 @@ package com.fmyron.exifbox.domain.usecase
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
+import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.i18n.AppLanguage
 import com.fmyron.exifbox.i18n.AppStringsProvider
@@ -162,11 +162,11 @@ class BatchTimePlannerTest {
 
     @Test
     fun mergeIntoWithoutPlannedTimeKeepsOtherEdits() {
-        val base = MetadataPatch(privacyPreset = PrivacyCleanPreset.LOCATION_ONLY)
+        val base = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.LOCATION))
         val merged = BatchTimePlan(mode = BatchTimeMode.FROM_FILENAME).mergeInto(base, null)
 
         assertNull(merged.newDateTimeOriginal)
-        assertEquals(PrivacyCleanPreset.LOCATION_ONLY, merged.privacyPreset)
+        assertEquals(setOf(PrivacyCleanOption.LOCATION), merged.privacyOptions)
     }
 
     @Test

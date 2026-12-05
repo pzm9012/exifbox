@@ -67,7 +67,7 @@ object ZhStrings : AppStrings {
     override val cloneEmptyExifMessage = "当前源照片没有可克隆的 EXIF 信息"
     override val selectAll = "全选"
     override fun selectedItemsSummary(selected: Int, total: Int) = "已选择 $selected / $total 项"
-    override val cloneLocationLabel = "位置信息 (GPS)"
+    override val cloneLocationLabel = "位置信息（仅经纬度）"
 
     private val tagLabels = mapOf(
         "DateTimeOriginal" to "拍摄时间",
@@ -284,7 +284,6 @@ object ZhStrings : AppStrings {
         }
     override val cloneTargetSameAsSourceToast = "目标照片不能与当前原照片相同"
     override val cloneTargetAutoExcludedToast = "已自动排除与原照片相同的照片"
-    override val clonePlatformUnsupportedReason = "当前平台暂不支持修改原图"
     override val cloneTargetsReadOnlyReason = "所选目标照片包含只读或不支持原图写入的格式，请另存为新图"
     override val cloningExifStatus = "正在克隆 EXIF..."
     override val userCancelledWritePermissionStatus = "用户取消了原图修改授权"
@@ -337,12 +336,14 @@ object ZhStrings : AppStrings {
     }
     override fun saveSuccessToast(count: Int) = if (count == 1) "保存成功" else "保存成功 $count 张"
     override fun saveFailedToast(reason: String) = "保存失败，$reason"
+    override fun saveFailedStatus(reason: String) = "保存失败：$reason"
     override val writeFailedDefault = "写入失败"
     override val writeExceptionDefault = "写入异常"
     override val restoringHistoryStatus = "正在撤销修改..."
     override fun restoredBatchStatus(title: String) = "已撤销批次：$title"
     override fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?) =
         "撤销部分失败（成功 $restoredCount/$totalCount）：${errorMessage ?: writeFailedDefault}"
+    override fun restoreFailedStatus(reason: String) = "撤销失败：$reason"
     override val restorePermissionDeniedStatus = "未获得写入权限，撤销已取消"
 
     override val flashFired = "已闪光"

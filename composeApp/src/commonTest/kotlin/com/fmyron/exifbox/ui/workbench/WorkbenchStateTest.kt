@@ -4,7 +4,6 @@ import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PrivacyCleanOption
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.BatchTimeMode
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
@@ -38,7 +37,7 @@ class WorkbenchStateTest {
         assertFalse(
             MetadataPatch(
                 newDateTimeOriginal = "2025:06:01 10:00:00",
-                privacyPreset = PrivacyCleanPreset.LOCATION_ONLY,
+                privacyOptions = setOf(PrivacyCleanOption.LOCATION),
             ).isTimeOrLocationOnly(),
         )
         assertFalse(MetadataPatch(rawTagOverrides = mapOf("UserComment" to "test")).isTimeOrLocationOnly())
@@ -113,7 +112,7 @@ class WorkbenchStateTest {
         assertTrue(state.canModifyOriginalForEdit(platformSupportsExifInPlace = true))
 
         val privacyState = state.copy(
-            pendingPatch = MetadataPatch(privacyPreset = PrivacyCleanPreset.ALL_METADATA),
+            pendingPatch = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.ALL_METADATA)),
         )
         assertFalse(privacyState.canModifyOriginalForEdit(platformSupportsExifInPlace = false))
         assertTrue(privacyState.canModifyOriginalForEdit(platformSupportsExifInPlace = true))
@@ -152,7 +151,7 @@ class WorkbenchStateTest {
         assertTrue(MetadataPatch(newDateTimeOriginal = "2024:05:01 10:00:00").hasWritableChanges())
         assertTrue(MetadataPatch(newArtist = "张三").hasWritableChanges())
         assertTrue(MetadataPatch(clearLocation = true).hasWritableChanges())
-        assertTrue(MetadataPatch(privacyPreset = PrivacyCleanPreset.LOCATION_ONLY).hasWritableChanges())
+        assertTrue(MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.LOCATION)).hasWritableChanges())
         assertTrue(MetadataPatch(rawTagOverrides = mapOf("Make" to "X")).hasWritableChanges())
     }
 
@@ -178,7 +177,7 @@ class WorkbenchStateTest {
 
         val motionPhoto = WorkbenchUiState(
             selectedBundles = listOf(bundle("2", canModifyOriginal = true, isMotionPhoto = true)),
-            pendingPatch = MetadataPatch(privacyPreset = PrivacyCleanPreset.ALL_METADATA),
+            pendingPatch = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.ALL_METADATA)),
         )
         assertFalse(motionPhoto.canModifyOriginalForEdit(platformSupportsExifInPlace = true))
         assertTrue(
@@ -294,7 +293,7 @@ class WorkbenchStateTest {
                 privacyOptions = setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.DEVICE),
             ),
         )
-        assertEquals("位置、设备与软件", multiPrivacy.privacyPresetLabel())
+        assertEquals("位置、设备与软件", multiPrivacy.privacyCleanLabel())
         assertTrue(multiPrivacy.hasPrivacyPending)
         assertTrue(multiPrivacy.pendingPatch.clearsLocationMetadata())
         assertTrue(multiPrivacy.pendingPatch.clearsDeviceMetadata())

@@ -24,6 +24,7 @@ import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
+import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -497,10 +498,10 @@ class AndroidExifRepository(
         }
 
         patch.rawTagRemovals.forEach { tag ->
-            if (tag !in PROTECTED_TAGS) exif.setAttribute(tag, null)
+            if (tag !in PROTECTED_TAGS && tag !in READ_ONLY_TAGS) exif.setAttribute(tag, null)
         }
         patch.rawTagOverrides.forEach { (tag, value) ->
-            if (tag !in PROTECTED_TAGS) {
+            if (tag !in PROTECTED_TAGS && tag !in READ_ONLY_TAGS) {
                 when {
                     tag == ExifInterface.TAG_XMP -> setUtf8XmpAttribute(exif, value)
                     tag in TEXT_TAGS -> setUtf8Attribute(exif, tag, value)
@@ -706,7 +707,7 @@ class AndroidExifRepository(
                 key = tag,
                 displayValue = value,
                 rawValue = value,
-                isWritable = canWrite && tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS,
+                isWritable = canWrite && tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in READ_ONLY_TAGS,
             )
         }
 
@@ -1095,67 +1096,18 @@ class AndroidExifRepository(
             return isInPlaceWritableFormat(mimeType, fileName)
         }
 
-        private val PROTECTED_TAGS = setOf(
-            ExifInterface.TAG_ORIENTATION,
-            ExifInterface.TAG_COLOR_SPACE,
-            ExifInterface.TAG_IMAGE_WIDTH,
-            ExifInterface.TAG_IMAGE_LENGTH,
-        )
+        // 裸名清单统一来自 commonMain 的 ExifTagCatalog；androidx ExifInterface 的
+        // TAG_* 常量值与目录裸名完全一致，两者可互为替换（见 ExifTagCatalogTest）。
+        private val PROTECTED_TAGS: Set<String> = ExifTagCatalog.PROTECTED_TAG_NAMES
 
-        private val GPS_TAGS = listOf(
-            ExifInterface.TAG_GPS_VERSION_ID,
-            ExifInterface.TAG_GPS_LATITUDE,
-            ExifInterface.TAG_GPS_LATITUDE_REF,
-            ExifInterface.TAG_GPS_LONGITUDE,
-            ExifInterface.TAG_GPS_LONGITUDE_REF,
-            ExifInterface.TAG_GPS_ALTITUDE,
-            ExifInterface.TAG_GPS_ALTITUDE_REF,
-            ExifInterface.TAG_GPS_TIMESTAMP,
-            ExifInterface.TAG_GPS_DATESTAMP,
-            ExifInterface.TAG_GPS_SATELLITES,
-            ExifInterface.TAG_GPS_STATUS,
-            ExifInterface.TAG_GPS_MEASURE_MODE,
-            ExifInterface.TAG_GPS_DOP,
-            ExifInterface.TAG_GPS_SPEED_REF,
-            ExifInterface.TAG_GPS_SPEED,
-            ExifInterface.TAG_GPS_TRACK_REF,
-            ExifInterface.TAG_GPS_TRACK,
-            ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
-            ExifInterface.TAG_GPS_IMG_DIRECTION,
-            ExifInterface.TAG_GPS_MAP_DATUM,
-            ExifInterface.TAG_GPS_DEST_LATITUDE_REF,
-            ExifInterface.TAG_GPS_DEST_LATITUDE,
-            ExifInterface.TAG_GPS_DEST_LONGITUDE_REF,
-            ExifInterface.TAG_GPS_DEST_LONGITUDE,
-            ExifInterface.TAG_GPS_PROCESSING_METHOD,
-            ExifInterface.TAG_GPS_AREA_INFORMATION,
-        )
+        /** 业务约定只读标签（不提供时区编辑；隐私清理 TIME 模式仍可按 TIME_TAGS 清除）。 */
+        private val READ_ONLY_TAGS: Set<String> = ExifTagCatalog.READ_ONLY_TAG_NAMES
 
-        private val TIME_TAGS = listOf(
-            ExifInterface.TAG_DATETIME_ORIGINAL,
-            ExifInterface.TAG_DATETIME_DIGITIZED,
-            ExifInterface.TAG_DATETIME,
-            ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
-            ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
-            ExifInterface.TAG_OFFSET_TIME,
-            ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
-            ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
-            ExifInterface.TAG_SUBSEC_TIME,
-        )
+        private val GPS_TAGS: List<String> = ExifTagCatalog.GPS_TAG_NAMES.toList()
 
-        private val DEVICE_TAGS = listOf(
-            ExifInterface.TAG_MAKE,
-            ExifInterface.TAG_MODEL,
-            ExifInterface.TAG_LENS_MAKE,
-            ExifInterface.TAG_LENS_MODEL,
-            ExifInterface.TAG_BODY_SERIAL_NUMBER,
-            ExifInterface.TAG_LENS_SERIAL_NUMBER,
-            ExifInterface.TAG_CAMERA_OWNER_NAME,
-            ExifInterface.TAG_SOFTWARE,
-            ExifInterface.TAG_ARTIST,
-            ExifInterface.TAG_COPYRIGHT,
-            ExifInterface.TAG_USER_COMMENT,
-        )
+        private val TIME_TAGS: List<String> = ExifTagCatalog.TIME_TAG_NAMES.toList()
+
+        private val DEVICE_TAGS: List<String> = ExifTagCatalog.DEVICE_TAG_NAMES.toList()
 
         private val ALL_CLEANABLE_TAGS = (GPS_TAGS + TIME_TAGS + DEVICE_TAGS + listOf(
             ExifInterface.TAG_EXPOSURE_TIME,

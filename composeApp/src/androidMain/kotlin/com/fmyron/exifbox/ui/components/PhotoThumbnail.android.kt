@@ -24,8 +24,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 全屏查看器的解码上限（边长）；与 iOS 侧 VIEWER_MAX_PIXEL_SIZE 保持一致。 */
-private const val VIEWER_MAX_PIXEL_SIZE = 2048
+/** 缩略图（网格/卡片）解码上限（边长）；查看器上限用 commonMain 的 VIEWER_MAX_PIXEL_SIZE。 */
 private const val THUMB_MAX_PIXEL_SIZE = 256
 
 @Composable

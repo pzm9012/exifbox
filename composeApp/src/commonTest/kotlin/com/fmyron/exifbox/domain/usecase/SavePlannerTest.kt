@@ -3,7 +3,7 @@ package com.fmyron.exifbox.domain.usecase
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
-import com.fmyron.exifbox.domain.PrivacyCleanPreset
+import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.StructuredMetadata
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,7 +35,7 @@ class SavePlannerTest {
         val unmatched = bundle("2", fileName = "vacation.jpg")
         val plan = BatchTimePlan(mode = BatchTimeMode.FROM_FILENAME)
         val planResult = BatchTimePlanner.compute(plan, listOf(matched, unmatched))
-        val basePatch = MetadataPatch(privacyPreset = PrivacyCleanPreset.LOCATION_ONLY)
+        val basePatch = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.LOCATION))
 
         val savePlan = SavePlanner.buildPlan(
             selectedBundles = listOf(matched, unmatched),
@@ -48,11 +48,11 @@ class SavePlannerTest {
         // 时间匹配：计划时间 + 其他编辑
         val matchedWrite = savePlan.writes.first { it.bundle.asset.id == "1" }
         assertEquals("2023:05:01 14:30:22", matchedWrite.patch.newDateTimeOriginal)
-        assertEquals(PrivacyCleanPreset.LOCATION_ONLY, matchedWrite.patch.privacyPreset)
+        assertEquals(setOf(PrivacyCleanOption.LOCATION), matchedWrite.patch.privacyOptions)
         // 时间未匹配：定位/隐私等其他编辑仍然写入
         val unmatchedWrite = savePlan.writes.first { it.bundle.asset.id == "2" }
         assertEquals(null, unmatchedWrite.patch.newDateTimeOriginal)
-        assertEquals(PrivacyCleanPreset.LOCATION_ONLY, unmatchedWrite.patch.privacyPreset)
+        assertEquals(setOf(PrivacyCleanOption.LOCATION), unmatchedWrite.patch.privacyOptions)
         assertTrue(savePlan.skipped.isEmpty())
     }
 

@@ -44,11 +44,11 @@
   - 红线：RAW 拒绝、HEIC 拒绝原地、Motion Photo 拒绝原地 `ALL_METADATA`、只读 URI 拒绝原地；隐私清理后恢复 `Orientation` / `ColorSpace`。
 - **iOS**：
   - `PHPickerViewController` 选图与 `PHImageManager` 缩略图。
-  - 双写回路径：仅时间/定位走 `PHAssetChangeRequest`；其他改动走 `CGImageDestinationCopyImageSource` + `PHAssetCreationRequest`；全清时显式保留 `tiff:Orientation`。
+  - 双写回路径：仅时间/定位走 `PHAssetChangeRequest`；其他改动走 `CGImageDestinationCopyImageSource` + `PHAssetCreationRequest`；全清前备份并恢复 `PROTECTED_IOS_KEYS` 全部 6 项（Orientation/ColorSpace/PixelX/PixelY/ImageWidth/ImageLength），备份清单与写保护判断同源。
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
-- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(7) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(7) / `AndroidExifUtf8Test`(5)，共 65 例。
+- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `ExifTagCatalogTest`(5) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(16) / `ExifClonePlannerTest`(4) / `AppStringsTest`(2) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(10) / `AndroidExifUtf8Test`(5) / `ExifTagCatalogAndroidParityTest`(3)，共 91 例。
 - **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权（设置页可选；当前默认照片入口已切换为应用内置选择器）。
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
@@ -56,6 +56,15 @@
 - **照片查看器与顶栏模糊（2026-12-05）**：全屏查看器支持双击/双指缩放与翻页，手机编辑页缩略图可点开；8 个页面顶栏统一 `BlurredTopBarBox` 毛玻璃（`isRuntimeShaderSupported()` 守卫，见 LEARNINGS A13）；设置页新增界面风格、主题明暗、模糊、预测性返回开关。
 - **内置选择器分页与权限降级（2026-12-05）**：相册按页增量加载（`PlatformGallerySource.DEFAULT_PAGE_SIZE`，滚到底自动续页，没有总量上限），文件夹清单通过 `loadGalleryFolders()` 向 MediaStore 全量查询并显示张数，选中后按 `bucketId` 重新分页；分页/合并/文件夹拼接抽到 `GalleryPaging` 并有单测；支持 Android 14 部分授权（`READ_MEDIA_VISUAL_USER_SELECTED`）；权限被永久拒绝时给出「去设置」入口。
 - **移除时区编辑能力（2026-12-05）**：产品决定不提供时区修改，`MetadataPatch.newOffsetTime`、`BatchTimePlan.offsetTime`、`COMMON_OFFSETS`、时间弹窗偏移列与两端 `OffsetTime*` 写入全部删除；`OffsetTime*` 只读，换算统一用 `currentUtcOffsetMinutes()`（设备当前时区），文件名时间戳解析也用它。
+- **克隆 EXIF（2026-12-05）**：照片编辑页菜单首位新增「克隆 EXIF」二级页（`CloneExifScreen` + `ExifClonePlanner`），支持选择目标照片（校验不能与原照片相同，展示可读路径）、按项懒加载 EXIF 勾选列表（默认全选、勾选状态上提至 Controller 防丢失，自动排除方向/色彩空间/宽高/XMP/时区，位置项注明仅经纬度）、顶栏对勾应用；原图克隆前落盘快照进 `historyBatches` 并在历史页带「克隆」小字标签支持一键撤销；iOS 端仅时间/位置克隆放开原地快速写入。
+- **中英多语言支持（2026-12-05）**：新增 `i18n` 模块（`AppLanguage` / `AppStrings` / `ZhStrings` / `EnStrings`），中文系统语言展示中文，其余非中文语言自动切换为英语，覆盖全部页面、弹窗、控制器状态/Toast 与 Android/iOS 平台错误提示。
+- **冗余实现收敛（2026-12-05）**：
+  - 新增 commonMain `ExifTagCatalog` 作为 GPS/TIME/DEVICE/PROTECTED/READ_ONLY 标签裸名唯一来源，Android/iOS 仓储与 `ExifClonePlanner` 全部改为引用目录；**修复两端清单漂移**：iOS「位置」清理补齐 12 项缺失 GPS 标签（含 GPSDest 目的地坐标、GPSSatellites/Status/DOP 等）、「时间」清理补齐 3 个 SubSec；iOS 全清备份清单与 `PROTECTED_IOS_KEYS` 统一（新增恢复 tiff:ImageWidth/ImageLength）。
+  - `confirmSave` / `restoreBatch` 补上与克隆路径一致的取消透传 + 未预期异常兜底（此前写入协程抛异常会把 `isProcessing` 永久卡死）；写入体抽为 `executeSaveWrites`。
+  - 「iOS 仅时间/定位可原地」判定去重：`WorkbenchState.hasNonTimeEdits` 改由 `MetadataPatch.hasMetadataEdits()/isTimeOrLocationOnly()` 推导，不再逐字段重复枚举。
+  - 顶栏返回按钮样板抽取 `BackNavigationIcon`，8 个 Screen 统一引用；`VIEWER_MAX_PIXEL_SIZE` 上提 commonMain 双端共用。
+  - 死代码与依赖清理：删除 `PrivacyCleanPreset` 枚举与 `MetadataPatch.privacyPreset`（UI 全走 `PrivacyCleanOption` 多选，`privacyPresetLabel` 更名 `privacyCleanLabel`）、`MainViewController` 参数化死路径、`formatEpochMillisTo*` 的 UTC 默认参数；移除 composeApp 未用的 `androidx-activity-compose` 与 `kotlinx-serialization-json`（后者由 miuix-nav 传递提供，构建已验证）、`coil-compose` 归位 androidMain。
+  - 依据：代码 + 单测 91/91（新增 `ExifTagCatalogTest` 语义守护 5 例 + `ExifTagCatalogAndroidParityTest` 常量对齐 3 例 + 保存异常恢复 1 例）+ Debug APK 构建成功；**iOS 未编译验证**（清单派生改动需 macOS 过编译，隐私清理语义需真机复核）。
 
 ## 4. 部分完成与缺口（重要）
 
@@ -140,3 +149,4 @@
 - 2026-12-05：**修复内置相册 500 张上限（缺口 7）**——`PlatformGallerySource` 改为分页接口（`limit` / `offset` / `bucketId`，每页 `DEFAULT_PAGE_SIZE = 120`），Android 侧**不把 `LIMIT/OFFSET` 拼进 `sortOrder`**（HyperOS 会抛 `Invalid token LIMIT`），改为查询后在游标上跳过 `offset` 行、只读 `limit` 行；`BUCKET_ID` 参与投影；新增 commonMain `GalleryPaging`（`append` / `folders` / `withAllFolder` / `filter`）与 `GalleryPagingTest`（7 例），选图页滚到底部自动续页、失败可重试。依据：代码 + 单测；真机翻页仍需回归（见已知风险）。
 - 2026-12-05：**修复文件夹下拉只列部分相册**——新增 `PlatformGallerySource.loadGalleryFolders()`，Android 只查 `BUCKET_ID` + `BUCKET_DISPLAY_NAME` 两列并累加张数，下拉显示「名称（张数）」且「全部照片」显示可访问总数；选中文件夹后按 `bucketId` 重新从第一页分页（不再在已加载集合里过滤），跨相册多选保持不变。平台接口为空时退回 `GalleryPaging.withAllFolder` 的推导逻辑。依据：代码 + 单测（`GalleryPagingTest` 新增 2 例）；真机待确认。
   - 本轮验证：`:composeApp:testAndroidHostTest` 63/63、`:androidApp:assembleDebug` 成功（JDK 21）；iOS 未编译验证。
+- 2026-12-05：**冗余实现收敛（清单漂移修复 + 保存异常兜底 + 样板/死代码清理）**——GPS/TIME/DEVICE/PROTECTED/READ_ONLY 标签清单上提 commonMain `ExifTagCatalog`，两端仓储与克隆排除全部改引用：iOS 位置清理补齐 12 项缺失 GPS 标签、TIME 清理补齐 3 个 SubSec、全清备份清单与 `PROTECTED_IOS_KEYS` 统一；`confirmSave`/`restoreBatch` 补取消透传与未预期异常兜底（修 `isProcessing` 可能卡死）；`hasNonTimeEdits` 改由 `MetadataPatch` 原语推导；抽 `BackNavigationIcon` 替换 8 处顶栏样板；删除 `PrivacyCleanPreset`/`privacyPreset`/`MainViewController` 参数化死路径/UTC 默认参数；移除 composeApp 未用的 activity-compose 与 serialization-json、coil 归位 androidMain。依据：代码 + 单测 91/91 + Debug APK 构建成功；iOS 未编译验证。

@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fmyron.exifbox.ui.components.BackNavigationIcon
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
@@ -41,7 +42,6 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Redo
 import top.yukonga.miuix.kmp.icon.symbol.Save
@@ -94,16 +94,7 @@ fun PhotoEditorScreen(
                     color = topBarContainerColor(backdrop),
                 navigationIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onBack,
-                            enabled = !state.isProcessing,
-                        ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = s.back,
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        }
+                        BackNavigationIcon(onBack, enabled = !state.isProcessing)
                         IconButton(onClick = onUndo, enabled = state.canUndo && !state.isProcessing) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
@@ -345,7 +336,7 @@ fun PhotoEditorScreen(
                 ) {
                     ArrowPreference(
                         title = s.privacyCleanTitle,
-                        summary = state.privacyPresetLabel()?.let { s.privacySelectedSummary(it) }
+                        summary = state.privacyCleanLabel()?.let { s.privacySelectedSummary(it) }
                             ?: s.privacyCleanDefaultSummary,
                         onClick = onOpenPrivacySheet,
                     )

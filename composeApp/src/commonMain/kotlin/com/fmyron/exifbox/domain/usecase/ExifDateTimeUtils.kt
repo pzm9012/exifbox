@@ -129,13 +129,13 @@ object ExifDateTimeUtils {
         return sign * (hours * 60 + minutes)
     }
 
-    fun formatEpochMillisToDisplay(epochMs: Long, offsetMinutes: Int = 0): String {
+    fun formatEpochMillisToDisplay(epochMs: Long, offsetMinutes: Int): String {
         val parts = epochMillisToParts(epochMs, offsetMinutes)
         return "${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)} " +
             "${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}"
     }
 
-    fun formatEpochMillisToExif(epochMs: Long, offsetMinutes: Int = 0): String {
+    fun formatEpochMillisToExif(epochMs: Long, offsetMinutes: Int): String {
         return format(epochMillisToParts(epochMs, offsetMinutes))
     }
 

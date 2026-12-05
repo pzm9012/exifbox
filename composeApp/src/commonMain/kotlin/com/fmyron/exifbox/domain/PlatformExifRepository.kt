@@ -9,14 +9,6 @@ enum class SaveMode {
     SAVE_AS_NEW,
 }
 
-@Serializable
-enum class PrivacyCleanPreset {
-    LOCATION_ONLY,
-    TIME_ONLY,
-    LOCATION_AND_DEVICE,
-    ALL_METADATA,
-}
-
 /** 隐私清理多选项。 */
 @Serializable
 enum class PrivacyCleanOption {
@@ -99,22 +91,12 @@ data class MetadataPatch(
     val clearArtist: Boolean = false,
     val newSoftware: String? = null,
     val clearSoftware: Boolean = false,
-    val privacyPreset: PrivacyCleanPreset? = null,
     val privacyOptions: Set<PrivacyCleanOption> = emptySet(),
     val rawTagOverrides: Map<String, String> = emptyMap(),
     val rawTagRemovals: List<String> = emptyList(),
 ) {
-    /** 兼容单选预设与多选集合的统一清理项。 */
-    fun effectivePrivacyOptions(): Set<PrivacyCleanOption> {
-        if (privacyOptions.isNotEmpty()) return privacyOptions
-        return when (privacyPreset) {
-            PrivacyCleanPreset.LOCATION_ONLY -> setOf(PrivacyCleanOption.LOCATION)
-            PrivacyCleanPreset.TIME_ONLY -> setOf(PrivacyCleanOption.TIME)
-            PrivacyCleanPreset.LOCATION_AND_DEVICE -> setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.DEVICE)
-            PrivacyCleanPreset.ALL_METADATA -> setOf(PrivacyCleanOption.ALL_METADATA)
-            null -> emptySet()
-        }
-    }
+    /** 统一的清理项集合；UI 一律走多选 [PrivacyCleanOption]，不再维护单选预设。 */
+    fun effectivePrivacyOptions(): Set<PrivacyCleanOption> = privacyOptions
 
     fun hasPrivacyCleanup(): Boolean = effectivePrivacyOptions().isNotEmpty()
 

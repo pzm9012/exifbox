@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import com.fmyron.exifbox.domain.RawMetadataTag
+import com.fmyron.exifbox.ui.components.BackNavigationIcon
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
@@ -40,7 +41,6 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Filter
 import top.yukonga.miuix.kmp.icon.symbol.Lock
@@ -96,15 +96,7 @@ fun RawTagsScreen(
                     largeTitle = s.rawTagsTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                            contentDescription = s.back,
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
+                navigationIcon = { BackNavigationIcon(onBack) },
                 actions = {
                     IconButton(onClick = { onlyModified = !onlyModified }) {
                         Icon(

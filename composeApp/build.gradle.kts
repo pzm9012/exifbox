@@ -39,20 +39,19 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.kotlinx.coroutines.core)
-            implementation(libs.kotlinx.serialization.json)
             implementation(libs.miuix.ui)
             implementation(libs.miuix.preference)
             implementation(libs.miuix.icons.symbol)
             implementation(libs.miuix.squircle)
             implementation(libs.miuix.nav)
             implementation(libs.miuix.blur)
-            implementation(libs.coil.compose)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
         androidMain.dependencies {
-            implementation(libs.androidx.activity.compose)
+            // Coil 仅 Android 缩略图使用（iOS 走 PHImageManager），留在平台源集
+            implementation(libs.coil.compose)
             implementation(libs.androidx.exifinterface)
         }
     }

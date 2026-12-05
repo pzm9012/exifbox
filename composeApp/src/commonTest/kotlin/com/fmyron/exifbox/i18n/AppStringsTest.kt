@@ -68,7 +68,7 @@ class AppStringsTest {
             ),
         )
         val cloneItems = ExifClonePlanner.extractCloneableItems(bundle)
-        assertEquals("Location (GPS)", cloneItems.first().label)
+        assertEquals("Location (Lat/Lon only)", cloneItems.first().label)
         assertTrue(cloneItems[1].label.startsWith("Date Taken"))
 
         val state = WorkbenchUiState(

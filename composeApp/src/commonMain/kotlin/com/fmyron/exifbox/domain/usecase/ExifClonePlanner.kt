@@ -26,42 +26,16 @@ object ExifClonePlanner {
 
     const val LOCATION_ITEM_ID: String = "__LOCATION__"
 
-    private val GPS_RAW_KEYS = setOf(
-        "GPSVersionID",
-        "GPSLatitude",
-        "GPSLatitudeRef",
-        "GPSLongitude",
-        "GPSLongitudeRef",
-        "GPSAltitude",
-        "GPSAltitudeRef",
-        "GPSTimeStamp",
-        "GPSDateStamp",
-        "GPSSatellites",
-        "GPSStatus",
-        "GPSMeasureMode",
-        "GPSDOP",
-        "GPSSpeedRef",
-        "GPSSpeed",
-        "GPSTrackRef",
-        "GPSTrack",
-        "GPSImgDirectionRef",
-        "GPSImgDirection",
-        "GPSMapDatum",
-        "GPSDestLatitudeRef",
-        "GPSDestLatitude",
-        "GPSDestLongitudeRef",
-        "GPSDestLongitude",
-        "GPSProcessingMethod",
-        "GPSAreaInformation",
-    )
+    /** 位置走 structured 字段整块克隆，全部 GPS 原始 Tag 不进入逐项克隆列表。 */
+    private val GPS_RAW_KEYS: Set<String> = ExifTagCatalog.GPS_TAG_NAMES
 
-    private val EXCLUDED_CLONE_KEYS = setOf(
-        "Xmp",
-        "Orientation",
-        "ColorSpace",
-        "ImageWidth",
-        "ImageLength",
-    )
+    /** 保护/只读/XMP/宽高不参与克隆（防止把源照片的方向写进尺寸不同的目标照片）。 */
+    private val EXCLUDED_CLONE_KEYS: Set<String> =
+        ExifTagCatalog.PROTECTED_TAG_NAMES + ExifTagCatalog.READ_ONLY_TAG_NAMES + setOf(
+            "Xmp",
+            "PixelXDimension",
+            "PixelYDimension",
+        )
 
     fun extractCloneableItems(source: PhotoMetadataBundle, strings: AppStrings = appStrings()): List<CloneExifItem> {
         val items = mutableListOf<CloneExifItem>()
@@ -85,13 +59,14 @@ object ExifClonePlanner {
         val seenKeys = mutableSetOf<String>()
         source.rawTags.forEach { tag ->
             if (!tag.isWritable) return@forEach
-            if (tag.group == "File/Asset" || tag.group == "XMP") return@forEach
-            if (tag.key in EXCLUDED_CLONE_KEYS || tag.key in GPS_RAW_KEYS) return@forEach
+            if (tag.group == "File/Asset" || tag.group == "XMP" || tag.group == "GPS") return@forEach
+            val shortKey = tag.key.substringAfter(':')
+            if (shortKey in EXCLUDED_CLONE_KEYS || shortKey in GPS_RAW_KEYS) return@forEach
             if (!seenKeys.add(tag.key)) return@forEach
             if (tag.rawValue.isBlank()) return@forEach
 
-            val friendly = strings.exifTagLabel(tag.key)
-            val label = if (friendly != null) "$friendly (${tag.key})" else tag.key
+            val friendly = strings.exifTagLabel(shortKey)
+            val label = if (friendly != null) "$friendly ($shortKey)" else tag.key
             items += CloneExifItem(
                 id = tag.key,
                 label = label,
@@ -126,7 +101,7 @@ object ExifClonePlanner {
             }
             val key = item.tagKey ?: return@forEach
             val value = item.rawValue ?: return@forEach
-            when (key) {
+            when (key.substringAfter(':')) {
                 "DateTimeOriginal" -> newDateTimeOriginal = value
                 "Artist" -> newArtist = value
                 "Software" -> newSoftware = value

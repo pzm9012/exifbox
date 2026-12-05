@@ -38,8 +38,9 @@ class ExifEditorControllerTest {
     }
 
 
-    private class FakeExifRepository : PlatformExifRepository {
-        override val supportsInPlaceExifEdit: Boolean = true
+    private class FakeExifRepository(
+        override val supportsInPlaceExifEdit: Boolean = true,
+    ) : PlatformExifRepository {
 
         var readCalls: Int = 0
         var writePermissionCalls: Int = 0
@@ -574,5 +575,68 @@ class ExifEditorControllerTest {
         controller.handleSharedImport(assets = listOf(asset("shared")), onResetToRoot = {}, onLoaded = {})
         assertFalse(controller.showCloneSaveSheet)
         assertTrue(controller.cloneTargetAssets.isEmpty())
+    }
+
+    @Test
+    fun cloneExifAllowsIosInPlaceOnlyForTimeOrLocationAndPreservesSelectedItemIds() {
+        val iosRepo = FakeExifRepository(supportsInPlaceExifEdit = false)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = iosRepo,
+            scope = scope,
+            initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
+            initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
+        )
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+        controller.updateCloneSelectedItemIds(setOf("DateTimeOriginal"))
+
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(assets = listOf(asset("dst")), onPopGallery = {}, onLoaded = {})
+        assertEquals(setOf("DateTimeOriginal"), controller.cloneSelectedItemIds)
+
+        // 仅时间/位置克隆：iOS 允许原地修改，不弹保存方式弹窗
+        var completed = false
+        controller.requestApplyClone(
+            patch = MetadataPatch(newDateTimeOriginal = "2026:05:01 12:00:00", syncAllTimeFields = false),
+            onComplete = { completed = true },
+        )
+        assertFalse(controller.showCloneSaveSheet)
+        assertTrue(completed)
+        assertEquals(listOf(SaveMode.MODIFY_ORIGINAL), iosRepo.lastAppliedModes)
+
+        // 包含非时间/位置字段（如 Artist）：iOS 禁用原地修改并弹出保存方式弹窗
+        controller.requestApplyClone(
+            patch = MetadataPatch(newArtist = "Alice"),
+            onComplete = {},
+        )
+        assertTrue(controller.showCloneSaveSheet)
+        assertFalse(controller.canModifyCloneTargets())
+    }
+
+    @Test
+    fun saveRecoversProcessingFlagOnUnexpectedException() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            onShowToast = { toasts += it },
+        )
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applySingleTime("2026:02:02 08:00:00")
+
+        // 写入路径抛出未预期异常：isProcessing 必须复位并给出可解释提示，不能卡死界面
+        repo.nextApplyResult = { _, _, _ -> error("disk full") }
+        controller.confirmSave(SaveMode.SAVE_AS_NEW)
+
+        assertFalse(controller.state.isProcessing)
+        assertTrue(controller.state.statusMessage!!.contains("disk full"))
+        assertTrue(toasts.last().contains("disk full"))
+
+        // 异常恢复后控制器应可继续工作（选区可加载、后续保存不再被 isProcessing 卡住）
+        controller.loadAssets(listOf(asset("2")), onLoaded = {})
+        assertEquals(listOf("2"), controller.state.selectedBundles.map { it.asset.id })
     }
 }

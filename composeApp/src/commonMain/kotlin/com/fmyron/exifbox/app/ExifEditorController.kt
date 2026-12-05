@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
+import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PrivacyCleanOption
@@ -15,6 +16,7 @@ import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
+import com.fmyron.exifbox.domain.usecase.BatchTimePlanResult
 import com.fmyron.exifbox.domain.usecase.ExifClonePlanner
 import com.fmyron.exifbox.domain.usecase.SavePlanner
 import com.fmyron.exifbox.ui.workbench.DEFAULT_PRIVACY_OPTIONS
@@ -52,6 +54,9 @@ class ExifEditorController(
     var cloneTargetAssets by mutableStateOf<List<PhotoAssetRef>>(emptyList())
         private set
 
+    var cloneSelectedItemIds by mutableStateOf<Set<String>?>(null)
+        private set
+
     var showCloneSaveSheet by mutableStateOf(false)
         private set
 
@@ -70,8 +75,14 @@ class ExifEditorController(
     private fun clearCloneState() {
         galleryPickForClone = false
         cloneTargetAssets = emptyList()
+        cloneSelectedItemIds = null
         pendingClonePatch = null
         showCloneSaveSheet = false
+    }
+
+    fun updateCloneSelectedItemIds(ids: Set<String>) {
+        if (state.isProcessing) return
+        cloneSelectedItemIds = ids
     }
 
     private fun drainPendingSharedImport() {
@@ -287,16 +298,18 @@ class ExifEditorController(
         }
     }
 
-    fun canModifyCloneTargets(): Boolean {
-        return repository.supportsInPlaceExifEdit &&
-            cloneTargetAssets.isNotEmpty() &&
-            cloneTargetAssets.all { it.canModifyOriginal }
+    fun canModifyCloneTargets(patch: MetadataPatch? = pendingClonePatch): Boolean {
+        if (cloneTargetAssets.isEmpty() || !cloneTargetAssets.all { it.canModifyOriginal }) return false
+        if (repository.supportsInPlaceExifEdit) return true
+        return patch != null && patch.isTimeOrLocationOnly()
     }
 
-    fun cloneInPlaceDisableReason(): String? {
-        if (!repository.supportsInPlaceExifEdit) return appStrings().clonePlatformUnsupportedReason
+    fun cloneInPlaceDisableReason(patch: MetadataPatch? = pendingClonePatch): String? {
         if (cloneTargetAssets.any { !it.canModifyOriginal }) {
             return appStrings().cloneTargetsReadOnlyReason
+        }
+        if (!repository.supportsInPlaceExifEdit && (patch == null || !patch.isTimeOrLocationOnly())) {
+            return appStrings().inPlaceIosLimitedReason
         }
         return null
     }
@@ -768,7 +781,6 @@ class ExifEditorController(
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
-                    privacyPreset = null,
                     privacyOptions = normalized,
                 ),
             ),
@@ -800,156 +812,199 @@ class ExifEditorController(
 
         state = state.copy(isProcessing = true, statusMessage = appStrings().savingStatus)
         scope.launch {
-            if (mode == SaveMode.MODIFY_ORIGINAL) {
-                val granted = repository.requestWritePermission(writes.map { it.first.asset })
-                if (!granted) {
-                    state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
-                    onShowToast(appStrings().savePermissionDeniedToast)
-                    drainPendingSharedImport()
-                    return@launch
-                }
-            }
-
-            val results = writes.map { (bundle, patch) ->
-                repository.applyMetadataPatch(bundle.asset, patch, mode)
-            }
-            val attempts = writes.zip(results)
-            val succeededBundles = attempts.filter { it.second.success }.map { it.first.first }
-            val failedBundles = attempts.filterNot { it.second.success }.map { it.first.first }
-            val successCount = succeededBundles.size
-            val failCount = failedBundles.size
-            val firstError = results.firstOrNull { !it.success }?.errorMessage
-            val warnings = results.mapNotNull { it.warningMessage }
-
-            val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
-                batchIdCounter += 1L
-                val newBatch = HistoryBatchSummary(
-                    batchId = "batch_$batchIdCounter",
-                    title = if (selected.size == 1) {
-                        selected.first().asset.fileName
-                    } else {
-                        appStrings().saveBatchHistoryTitle(successCount)
-                    },
-                    timestampLabel = appStrings().justNow,
-                    photoCount = successCount,
-                    reverted = false,
-                    snapshots = succeededBundles,
-                )
-                listOf(newBatch) + state.historyBatches
-            } else {
-                state.historyBatches
-            }
-
-            // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
-            // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
-            val resultByAssetId = results.associateBy { it.assetId }
-            val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
-                selected.map { bundle ->
-                    val renamedId = resultByAssetId[bundle.asset.id]?.newAssetId
-                    val targetAsset = if (!renamedId.isNullOrBlank() && renamedId != bundle.asset.uriOrPath) {
-                        bundle.asset.copy(id = renamedId, uriOrPath = renamedId)
-                    } else {
-                        bundle.asset
-                    }
-                    try {
-                        repository.readMetadata(targetAsset)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Throwable) {
-                        bundle.copy(asset = targetAsset)
-                    }
-                }
-            } else {
-                selected
-            }
-            // 失败项保留在选区：下次重试只作用于它们，避免把已成功的修改重复写一遍。
-            val nextSelection = if (failCount > 0) failedBundles else refreshed
-
-            // 按序递增部分失败时冻结失败项的目标时间，重试不会从 0 重新编号而撞时间。
-            val nextRetryTargets = if (failCount > 0) {
-                SavePlanner.nextRetryTargets(
-                    batchTimePlan = plan,
+            try {
+                executeSaveWrites(
+                    mode = mode,
+                    writes = writes,
+                    skipped = skipped,
+                    selected = selected,
+                    plan = plan,
                     planResult = planResult,
                     retryTargets = retryTargets,
-                    failedAssetIds = failedBundles.map { it.asset.id },
+                    basePatch = basePatch,
                 )
-            } else {
-                emptyMap()
+            } catch (ce: CancellationException) {
+                // 取消透传；未预期异常兜底与克隆路径一致，保证 isProcessing 不会卡死
+                state = state.copy(isProcessing = false)
+                throw ce
+            } catch (throwable: Throwable) {
+                val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                state = state.copy(isProcessing = false, statusMessage = appStrings().saveFailedStatus(reason))
+                onShowToast(appStrings().saveFailedToast(reason))
+                drainPendingSharedImport()
             }
-
-            val skippedResults = skipped.map {
-                SaveResult(
-                    assetId = it.asset.id,
-                    success = false,
-                    errorCode = "SKIPPED",
-                    errorMessage = appStrings().skippedNoTimeError,
-                )
-            }
-
-            val resultMsg = appStrings().saveCompletedStatus(successCount, failCount, skipped.size, firstError, warnings)
-
-            state = state.copy(
-                selectedBundles = nextSelection,
-                isProcessing = false,
-                batchTimePlan = if (failCount > 0) plan else null,
-                batchTimeRetryTargets = nextRetryTargets,
-                pendingPatch = if (failCount > 0) basePatch else MetadataPatch(),
-                undoStack = emptyList(),
-                redoStack = emptyList(),
-                lastSaveResults = results + skippedResults,
-                historyBatches = updatedHistory,
-                statusMessage = resultMsg,
-            )
-            when {
-                failCount == 0 && successCount > 0 -> {
-                    val toastText = when {
-                        warnings.isNotEmpty() -> warnings.first()
-                        else -> appStrings().saveSuccessToast(successCount)
-                    }
-                    onShowToast(toastText)
-                }
-                failCount > 0 -> {
-                    val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                    onShowToast(appStrings().saveFailedToast(reason))
-                }
-            }
-            drainPendingSharedImport()
         }
+    }
+
+    /** [confirmSave] 的协程写入体；取消透传，未预期异常由调用方统一兜底。 */
+    private suspend fun executeSaveWrites(
+        mode: SaveMode,
+        writes: List<Pair<PhotoMetadataBundle, MetadataPatch>>,
+        skipped: List<PhotoMetadataBundle>,
+        selected: List<PhotoMetadataBundle>,
+        plan: BatchTimePlan?,
+        planResult: BatchTimePlanResult?,
+        retryTargets: Map<String, String>,
+        basePatch: MetadataPatch,
+    ) {
+        if (mode == SaveMode.MODIFY_ORIGINAL) {
+            val granted = repository.requestWritePermission(writes.map { it.first.asset })
+            if (!granted) {
+                state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
+                onShowToast(appStrings().savePermissionDeniedToast)
+                drainPendingSharedImport()
+                return
+            }
+        }
+
+        val results = writes.map { (bundle, patch) ->
+            repository.applyMetadataPatch(bundle.asset, patch, mode)
+        }
+        val attempts = writes.zip(results)
+        val succeededBundles = attempts.filter { it.second.success }.map { it.first.first }
+        val failedBundles = attempts.filterNot { it.second.success }.map { it.first.first }
+        val successCount = succeededBundles.size
+        val failCount = failedBundles.size
+        val firstError = results.firstOrNull { !it.success }?.errorMessage
+        val warnings = results.mapNotNull { it.warningMessage }
+
+        val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
+            batchIdCounter += 1L
+            val newBatch = HistoryBatchSummary(
+                batchId = "batch_$batchIdCounter",
+                title = if (selected.size == 1) {
+                    selected.first().asset.fileName
+                } else {
+                    appStrings().saveBatchHistoryTitle(successCount)
+                },
+                timestampLabel = appStrings().justNow,
+                photoCount = successCount,
+                reverted = false,
+                snapshots = succeededBundles,
+            )
+            listOf(newBatch) + state.historyBatches
+        } else {
+            state.historyBatches
+        }
+
+        // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
+        // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
+        val resultByAssetId = results.associateBy { it.assetId }
+        val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
+            selected.map { bundle ->
+                val renamedId = resultByAssetId[bundle.asset.id]?.newAssetId
+                val targetAsset = if (!renamedId.isNullOrBlank() && renamedId != bundle.asset.uriOrPath) {
+                    bundle.asset.copy(id = renamedId, uriOrPath = renamedId)
+                } else {
+                    bundle.asset
+                }
+                try {
+                    repository.readMetadata(targetAsset)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    bundle.copy(asset = targetAsset)
+                }
+            }
+        } else {
+            selected
+        }
+        // 失败项保留在选区：下次重试只作用于它们，避免把已成功的修改重复写一遍。
+        val nextSelection = if (failCount > 0) failedBundles else refreshed
+
+        // 按序递增部分失败时冻结失败项的目标时间，重试不会从 0 重新编号而撞时间。
+        val nextRetryTargets = if (failCount > 0) {
+            SavePlanner.nextRetryTargets(
+                batchTimePlan = plan,
+                planResult = planResult,
+                retryTargets = retryTargets,
+                failedAssetIds = failedBundles.map { it.asset.id },
+            )
+        } else {
+            emptyMap()
+        }
+
+        val skippedResults = skipped.map {
+            SaveResult(
+                assetId = it.asset.id,
+                success = false,
+                errorCode = "SKIPPED",
+                errorMessage = appStrings().skippedNoTimeError,
+            )
+        }
+
+        val resultMsg = appStrings().saveCompletedStatus(successCount, failCount, skipped.size, firstError, warnings)
+
+        state = state.copy(
+            selectedBundles = nextSelection,
+            isProcessing = false,
+            batchTimePlan = if (failCount > 0) plan else null,
+            batchTimeRetryTargets = nextRetryTargets,
+            pendingPatch = if (failCount > 0) basePatch else MetadataPatch(),
+            undoStack = emptyList(),
+            redoStack = emptyList(),
+            lastSaveResults = results + skippedResults,
+            historyBatches = updatedHistory,
+            statusMessage = resultMsg,
+        )
+        when {
+            failCount == 0 && successCount > 0 -> {
+                val toastText = when {
+                    warnings.isNotEmpty() -> warnings.first()
+                    else -> appStrings().saveSuccessToast(successCount)
+                }
+                onShowToast(toastText)
+            }
+            failCount > 0 -> {
+                val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                onShowToast(appStrings().saveFailedToast(reason))
+            }
+        }
+        drainPendingSharedImport()
     }
 
     fun restoreBatch(batch: HistoryBatchSummary) {
         if (state.isProcessing || batch.reverted) return
         state = state.copy(isProcessing = true, statusMessage = appStrings().restoringHistoryStatus)
         scope.launch {
-            val assets = batch.snapshots.map { it.asset }
-            val granted = repository.requestWritePermission(assets)
-            if (granted) {
-                val restoreResults = batch.snapshots.map { snap ->
-                    repository.restoreSnapshot(snap.asset, snap)
-                }
-                val restoredCount = restoreResults.count { it.success }
-                val failedResults = restoreResults.filterNot { it.success }
-                val allSucceeded = failedResults.isEmpty()
+            try {
+                val assets = batch.snapshots.map { it.asset }
+                val granted = repository.requestWritePermission(assets)
+                if (granted) {
+                    val restoreResults = batch.snapshots.map { snap ->
+                        repository.restoreSnapshot(snap.asset, snap)
+                    }
+                    val restoredCount = restoreResults.count { it.success }
+                    val failedResults = restoreResults.filterNot { it.success }
+                    val allSucceeded = failedResults.isEmpty()
 
-                state = state.copy(
-                    isProcessing = false,
-                    statusMessage = if (allSucceeded) {
-                        appStrings().restoredBatchStatus(batch.title)
-                    } else {
-                        appStrings().restorePartialFailedStatus(restoredCount, batch.snapshots.size, failedResults.firstOrNull()?.errorMessage)
-                    },
-                    historyBatches = if (allSucceeded) {
-                        state.historyBatches.map {
-                            if (it.batchId == batch.batchId) it.copy(reverted = true) else it
-                        }
-                    } else {
-                        state.historyBatches
-                    },
-                )
-            } else {
-                state = state.copy(isProcessing = false, statusMessage = appStrings().restorePermissionDeniedStatus)
+                    state = state.copy(
+                        isProcessing = false,
+                        statusMessage = if (allSucceeded) {
+                            appStrings().restoredBatchStatus(batch.title)
+                        } else {
+                            appStrings().restorePartialFailedStatus(restoredCount, batch.snapshots.size, failedResults.firstOrNull()?.errorMessage)
+                        },
+                        historyBatches = if (allSucceeded) {
+                            state.historyBatches.map {
+                                if (it.batchId == batch.batchId) it.copy(reverted = true) else it
+                            }
+                        } else {
+                            state.historyBatches
+                        },
+                    )
+                } else {
+                    state = state.copy(isProcessing = false, statusMessage = appStrings().restorePermissionDeniedStatus)
+                }
+                drainPendingSharedImport()
+            } catch (ce: CancellationException) {
+                state = state.copy(isProcessing = false)
+                throw ce
+            } catch (throwable: Throwable) {
+                val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                state = state.copy(isProcessing = false, statusMessage = appStrings().restoreFailedStatus(reason))
+                drainPendingSharedImport()
             }
-            drainPendingSharedImport()
         }
     }
 }

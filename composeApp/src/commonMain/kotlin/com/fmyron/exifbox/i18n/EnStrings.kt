@@ -67,7 +67,7 @@ object EnStrings : AppStrings {
     override val cloneEmptyExifMessage = "No cloneable EXIF metadata found in this photo"
     override val selectAll = "Select All"
     override fun selectedItemsSummary(selected: Int, total: Int) = "$selected / $total selected"
-    override val cloneLocationLabel = "Location (GPS)"
+    override val cloneLocationLabel = "Location (Lat/Lon only)"
 
     private val tagLabels = mapOf(
         "DateTimeOriginal" to "Date Taken",
@@ -286,7 +286,6 @@ object EnStrings : AppStrings {
         }
     override val cloneTargetSameAsSourceToast = "Target photo cannot be the same as the source photo"
     override val cloneTargetAutoExcludedToast = "Automatically excluded photos identical to the source"
-    override val clonePlatformUnsupportedReason = "In-place editing is not supported on this platform"
     override val cloneTargetsReadOnlyReason = "Selected target photos contain read-only or unsupported formats; please save as new"
     override val cloningExifStatus = "Cloning EXIF..."
     override val userCancelledWritePermissionStatus = "Write permission was cancelled"
@@ -339,12 +338,14 @@ object EnStrings : AppStrings {
     }
     override fun saveSuccessToast(count: Int) = if (count == 1) "Saved successfully" else "Saved $count photos"
     override fun saveFailedToast(reason: String) = "Save failed: $reason"
+    override fun saveFailedStatus(reason: String) = "Save failed: $reason"
     override val writeFailedDefault = "Write failed"
     override val writeExceptionDefault = "Write error"
     override val restoringHistoryStatus = "Undoing changes..."
     override fun restoredBatchStatus(title: String) = "Reverted batch: $title"
     override fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?) =
         "Partial undo failure ($restoredCount/$totalCount): ${errorMessage ?: writeFailedDefault}"
+    override fun restoreFailedStatus(reason: String) = "Restore failed: $reason"
     override val restorePermissionDeniedStatus = "Write permission denied; undo cancelled"
 
     override val flashFired = "Flash fired"

@@ -107,7 +107,7 @@ data class WorkbenchUiState(
         )
     }
 
-    fun privacyPresetLabel(): String? {
+    fun privacyCleanLabel(): String? {
         val opts = pendingPatch.effectivePrivacyOptions()
         if (opts.isEmpty()) return null
         val s = appStrings()
@@ -136,13 +136,9 @@ data class WorkbenchUiState(
         }
         if (!platformSupportsExifInPlace) {
             val onlyTimeEdits = batchTimePlan != null || pendingPatch.isTimeOrLocationOnly()
-            val hasNonTimeEdits = pendingPatch.hasPrivacyCleanup() ||
-                pendingPatch.newArtist != null ||
-                pendingPatch.clearArtist ||
-                pendingPatch.newSoftware != null ||
-                pendingPatch.clearSoftware ||
-                pendingPatch.rawTagOverrides.isNotEmpty() ||
-                pendingPatch.rawTagRemovals.isNotEmpty()
+            // 「存在时间/定位之外的编辑」直接由契约原语推导，
+            // 与 MetadataPatch.isTimeOrLocationOnly 保持单一事实源，不再逐字段重复枚举。
+            val hasNonTimeEdits = pendingPatch.hasMetadataEdits() && !pendingPatch.isTimeOrLocationOnly()
             if (!onlyTimeEdits || hasNonTimeEdits) {
                 return s.inPlaceIosLimitedReason
             }
