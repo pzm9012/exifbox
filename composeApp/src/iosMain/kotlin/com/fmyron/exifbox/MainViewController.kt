@@ -2,6 +2,9 @@ package com.fmyron.exifbox
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.ComposeUIViewController
 import com.fmyron.exifbox.app.ExifEditorApp
 import com.fmyron.exifbox.picker.IosPhotoPicker
@@ -9,6 +12,7 @@ import com.fmyron.exifbox.platform.IosExifRepository
 import com.fmyron.exifbox.share.IosSharedImportBridge
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import platform.Foundation.NSBundle
+import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIViewController
 
 /**
@@ -23,10 +27,19 @@ fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIV
         ?: "0.1.0"
     return ComposeUIViewController {
         val incomingEvent by IosSharedImportBridge.sharedImportEvents.collectAsState()
+        val userDefaults = remember { NSUserDefaults.standardUserDefaults }
+        var showWelcome by remember {
+            mutableStateOf(!userDefaults.boolForKey("welcome_dialog_shown"))
+        }
         ExifEditorApp(
             repository = repository,
             photoPicker = photoPicker,
             sharedImportEvent = incomingEvent,
+            showWelcomeDialog = showWelcome,
+            onDismissWelcomeDialog = {
+                showWelcome = false
+                userDefaults.setBool(true, forKey = "welcome_dialog_shown")
+            },
             appVersion = appVersion,
         )
     }

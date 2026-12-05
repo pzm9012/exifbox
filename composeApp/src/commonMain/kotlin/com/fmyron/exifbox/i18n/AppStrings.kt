@@ -62,11 +62,7 @@ interface AppStrings {
     val artistTitle: String
     val softwareTitle: String
     val rawTagsEntryTitle: String
-    val rawTagsEntrySummary: String
-    val sectionPrivacyClean: String
     val privacyCleanTitle: String
-    fun privacySelectedSummary(label: String): String
-    val privacyCleanDefaultSummary: String
 
     // --- 克隆 EXIF 页 ---
     val cloneExifTitle: String
@@ -161,6 +157,9 @@ interface AppStrings {
     val aboutSectionAuthor: String
 
     // --- 弹窗与对话框 ---
+    val welcomeDialogTitle: String
+    val welcomeDialogMessage: String
+    val welcomeDialogConfirm: String
     val discardDialogTitle: String
     val discardDialogSummary: String
     val discardAction: String

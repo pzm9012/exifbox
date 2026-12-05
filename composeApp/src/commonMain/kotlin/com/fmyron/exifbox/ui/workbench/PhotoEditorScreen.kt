@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Clear
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Redo
 import top.yukonga.miuix.kmp.icon.symbol.Save
@@ -84,6 +86,30 @@ fun PhotoEditorScreen(
 ) {
     val s = strings()
     val backdrop = rememberTopBarBackdrop()
+    val displayDateTime = remember(state.selectedBundles, state.pendingPatch, state.batchTimePlan, s) {
+        state.displayDateTime()
+    }
+    val displayTimeDetails = remember(state.selectedBundles, state.pendingPatch, s) {
+        state.displayTimeDetails()
+    }
+    val displayRenameFileName = remember(state.selectedBundles, state.pendingPatch, state.isBatchMode) {
+        if (state.isBatchMode) null else state.displayRenameFileName()
+    }
+    val displayLocation = remember(state.selectedBundles, state.pendingPatch, s) {
+        state.displayLocation()
+    }
+    val displayCameraSummary = remember(state.selectedBundles, s) {
+        state.displayCameraSummary()
+    }
+    val displayCameraDetails = remember(state.selectedBundles, s) {
+        state.displayCameraDetails()
+    }
+    val displayArtist = remember(state.selectedBundles, state.pendingPatch, s) {
+        state.displayArtist()
+    }
+    val displaySoftware = remember(state.selectedBundles, state.pendingPatch, s) {
+        state.displaySoftware()
+    }
 
     Scaffold(
         topBar = {
@@ -120,6 +146,20 @@ fun PhotoEditorScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onOpenPrivacySheet,
+                        enabled = !state.isProcessing,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Clear),
+                            contentDescription = s.privacyCleanTitle,
+                            tint = if (state.hasPrivacyPending && !state.isProcessing) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
                     OverlayIconDropdownMenu(
                         entry = DropdownEntry(
                             items = buildList {
@@ -221,10 +261,10 @@ fun PhotoEditorScreen(
                 ) {
                     ArrowPreference(
                         title = if (state.isBatchMode) s.batchTimeAdjustTitle else s.captureTimeTitle,
-                        summary = state.displayDateTime(),
+                        summary = displayDateTime,
                         onClick = onOpenTimeSheet,
                     )
-                    state.displayTimeDetails()?.let { details ->
+                    displayTimeDetails?.let { details ->
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         Text(
                             text = details,
@@ -241,7 +281,7 @@ fun PhotoEditorScreen(
                     )
                     if (supportsFileRename) {
                         // 批量模式只给通用标题：逐张文件名预览要遍历全部照片，不在组合期做重计算
-                        val renameFileName = if (state.isBatchMode) null else state.displayRenameFileName()
+                        val renameFileName = displayRenameFileName
                         SwitchPreference(
                             title = if (!state.isBatchMode && renameFileName != null) {
                                 s.renameFileTo(renameFileName)
@@ -273,7 +313,7 @@ fun PhotoEditorScreen(
                 ) {
                     ArrowPreference(
                         title = s.gpsCoordsTitle,
-                        summary = state.displayLocation(),
+                        summary = displayLocation,
                         onClick = onOpenLocationDialog,
                     )
                     ArrowPreference(
@@ -295,10 +335,10 @@ fun PhotoEditorScreen(
                 ) {
                     ArrowPreference(
                         title = s.cameraAndParamsTitle,
-                        summary = state.displayCameraSummary(),
+                        summary = displayCameraSummary,
                         onClick = onOpenRawTags,
                     )
-                    state.displayCameraDetails()?.let { details ->
+                    displayCameraDetails?.let { details ->
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         Text(
                             text = details,
@@ -309,36 +349,18 @@ fun PhotoEditorScreen(
                     }
                     ArrowPreference(
                         title = s.artistTitle,
-                        summary = state.displayArtist(),
+                        summary = displayArtist,
                         onClick = onOpenArtistDialog,
                     )
                     ArrowPreference(
                         title = s.softwareTitle,
-                        summary = state.displaySoftware(),
+                        summary = displaySoftware,
                         onClick = onOpenSoftwareDialog,
                     )
                     ArrowPreference(
                         title = s.rawTagsEntryTitle,
-                        summary = s.rawTagsEntrySummary,
+                        summary = "EXIF / TIFF / GPS / XMP",
                         onClick = onOpenRawTags,
-                    )
-                }
-            }
-
-            // 5. 卡片四：隐私清理
-            item {
-                SmallTitle(text = s.sectionPrivacyClean)
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    ArrowPreference(
-                        title = s.privacyCleanTitle,
-                        summary = state.privacyCleanLabel()?.let { s.privacySelectedSummary(it) }
-                            ?: s.privacyCleanDefaultSummary,
-                        onClick = onOpenPrivacySheet,
                     )
                 }
             }

@@ -70,6 +70,7 @@ fun GalleryPickerScreen(
     gallerySource: PlatformGallerySource,
     onConfirmSelection: (List<PhotoAssetRef>) -> Unit,
     onBack: () -> Unit,
+    isProcessing: Boolean = false,
     onPreviewPhoto: (assets: List<PhotoAssetRef>, index: Int) -> Unit = { _, _ -> },
 ) {
     val s = strings()
@@ -211,11 +212,12 @@ fun GalleryPickerScreen(
                     largeTitle = s.galleryTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = { BackNavigationIcon(onBack) },
+                    navigationIcon = { BackNavigationIcon(onBack, enabled = !isProcessing) },
                     actions = {
                         if (selectedAssets.isNotEmpty()) {
                             TextButton(
                                 text = s.galleryClear,
+                                enabled = !isProcessing,
                                 onClick = { selectedAssets = emptyList() },
                             )
                         }
@@ -242,7 +244,7 @@ fun GalleryPickerScreen(
                     )
                     Button(
                         onClick = { onConfirmSelection(selectedAssets) },
-                        enabled = selectedAssets.isNotEmpty(),
+                        enabled = selectedAssets.isNotEmpty() && !isProcessing,
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
                         Text(text = s.confirm)

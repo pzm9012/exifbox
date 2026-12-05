@@ -30,6 +30,7 @@ import com.fmyron.exifbox.ui.settings.PhotoPickerOptions
 import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
 import com.fmyron.exifbox.ui.settings.SettingsScreen
 import com.fmyron.exifbox.ui.sheets.DiscardChangesDialog
+import com.fmyron.exifbox.ui.sheets.WelcomeDialog
 import com.fmyron.exifbox.ui.sheets.LocationEditDialog
 import com.fmyron.exifbox.ui.sheets.PrivacyCleanDialog
 import com.fmyron.exifbox.ui.sheets.SaveModeBottomSheet
@@ -87,6 +88,8 @@ fun ExifEditorApp(
     saveModePreferenceOptions: SaveModePreferenceOptions? = null,
     appearanceOptions: AppearanceOptions? = null,
     onShowToast: ((String) -> Unit)? = null,
+    showWelcomeDialog: Boolean = false,
+    onDismissWelcomeDialog: () -> Unit = {},
     appVersion: String,
 ) {
     var appearance by remember(appearanceOptions?.config) {
@@ -163,8 +166,10 @@ fun ExifEditorApp(
                     // 克隆写入期间禁止系统返回，避免中途退场导致回调误弹编辑页
                 }
                 backStack.lastOrNull() == EditorRoute.GalleryPicker -> {
-                    controller.cancelGallerySelection()
-                    popOne()
+                    if (!controller.state.isProcessing) {
+                        controller.cancelGallerySelection()
+                        popOne()
+                    }
                 }
                 else -> popOne()
             }
@@ -273,13 +278,15 @@ fun ExifEditorApp(
 
                 entry<EditorRoute.GalleryPicker> {
                     PredictiveBackGuard(
-                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        enabled = backStack.lastOrNull() == EditorRoute.GalleryPicker &&
+                            (!appearance.enablePredictiveBack || state.isProcessing),
                         onBack = ::handleBack,
                     ) {
                         val source = gallerySource
                         if (source != null) {
                             GalleryPickerScreen(
                                 gallerySource = source,
+                                isProcessing = state.isProcessing,
                                 onPreviewPhoto = { assets, index ->
                                     viewerAssets = assets
                                     viewerInitialPage = index
@@ -503,6 +510,11 @@ fun ExifEditorApp(
                 show = controller.showDiscardDialog,
                 onCancel = controller::dismissDiscardDialog,
                 onDiscard = { controller.discardEditorAndHome(onNavigateHome = ::popToRoot) },
+            )
+
+            WelcomeDialog(
+                show = showWelcomeDialog,
+                onDismiss = onDismissWelcomeDialog,
             )
         }
     }

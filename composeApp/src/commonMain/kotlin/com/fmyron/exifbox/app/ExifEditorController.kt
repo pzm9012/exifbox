@@ -148,11 +148,13 @@ class ExifEditorController(
             }
 
             if (loaded.isEmpty()) {
+                val failMsg = appStrings().loadPhotosFailedStatus(failedCount, firstError)
                 state = state.copy(
                     isProcessing = false,
                     cloudDownloadProgress = null,
-                    statusMessage = appStrings().loadPhotosFailedStatus(failedCount, firstError),
+                    statusMessage = failMsg,
                 )
+                onShowToast(failMsg)
                 drainPendingSharedImport()
                 return@launch
             }
@@ -230,8 +232,19 @@ class ExifEditorController(
         }
         val append = appendNextSelection
         appendNextSelection = false
-        onPopGallery()
-        loadAssets(assets, append = append, onLoaded = onLoaded)
+        if (assets.isEmpty()) {
+            onPopGallery()
+            return
+        }
+        // 等元数据读取完成并提交最终 state 后再执行单次页面切换，
+        // 避免先 pop 回首页再中途打断动画推入编辑页造成双动画掉帧。
+        loadAssets(assets, append = append) {
+            if (append) {
+                onPopGallery()
+            } else {
+                onLoaded()
+            }
+        }
     }
 
     fun cancelGallerySelection() {

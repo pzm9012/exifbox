@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         val pickerModeState = mutableStateOf(loadPickerMode())
         val saveModePreferenceState = mutableStateOf(loadSaveModePreference())
         val appearanceState = mutableStateOf(initialAppearance)
+        val showWelcomeState = mutableStateOf(!loadWelcomeShown())
 
         setContent {
             ExifEditorApp(
@@ -178,6 +179,11 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                     },
                 ),
                 onShowToast = ::showToast,
+                showWelcomeDialog = showWelcomeState.value,
+                onDismissWelcomeDialog = {
+                    showWelcomeState.value = false
+                    saveWelcomeShown()
+                },
                 appVersion = BuildConfig.VERSION_NAME,
             )
         }
@@ -388,6 +394,18 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private fun savePickerMode(mode: PhotoPickerMode) {
         settingsPrefs.edit()
             .putString(KEY_PICKER_MODE, PhotoPickerDefaults.encode(mode))
+            .apply()
+    }
+
+    private fun loadWelcomeShown(): Boolean {
+        return getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
+            .getBoolean(KEY_WELCOME_SHOWN, false)
+    }
+
+    private fun saveWelcomeShown() {
+        getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WELCOME_SHOWN, true)
             .apply()
     }
 
@@ -642,5 +660,6 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_ENABLE_BLUR = "enable_blur"
         const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
+        const val KEY_WELCOME_SHOWN = "welcome_dialog_shown"
     }
 }

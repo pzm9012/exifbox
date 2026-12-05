@@ -21,8 +21,8 @@ object EnStrings : AppStrings {
     override fun modifiedSuffix(value: String) = "$value (Modified)"
 
     override val historyTitle = "History"
-    override val selectPhotosCardTitle = "Select one or more photos to edit"
-    override val selectPhotosCardSummary = "Edit date/location, raw EXIF tags, batch time offsets, selective privacy cleanup, and undo snapshots"
+    override val selectPhotosCardTitle = "Select photos to edit"
+    override val selectPhotosCardSummary = "Select one or more photos to edit date, location, raw EXIF data, privacy cleanup, and more."
     override val selectPhotosButton = "Select Photos"
 
     override val undo = "Undo"
@@ -51,12 +51,8 @@ object EnStrings : AppStrings {
     override val cameraAndParamsTitle = "Camera & Shooting Info"
     override val artistTitle = "Artist"
     override val softwareTitle = "Software"
-    override val rawTagsEntryTitle = "View & Edit Raw Metadata"
-    override val rawTagsEntrySummary = "Grouped EXIF / TIFF / GPS / XMP tags with search and per-tag editing"
-    override val sectionPrivacyClean = "Privacy Cleanup"
+    override val rawTagsEntryTitle = "Raw EXIF Data"
     override val privacyCleanTitle = "Privacy Cleanup"
-    override fun privacySelectedSummary(label: String) = "Selected: $label"
-    override val privacyCleanDefaultSummary = "Selectively remove location, device, date, or all metadata"
 
     override val cloneExifTitle = "Clone EXIF"
     override val cloneApplyContentDescription = "Apply Clone"
@@ -175,6 +171,9 @@ object EnStrings : AppStrings {
     override val aboutDescription = "Local photo date and EXIF metadata editor with batch adjustments, selective privacy cleanup, and snapshot undo. All processing happens locally on your device."
     override val aboutSectionAuthor = "Author"
 
+    override val welcomeDialogTitle = "Welcome"
+    override val welcomeDialogMessage = "You can switch the photo picker in Settings. To avoid permission prompts each time you edit original photos, enable Media Management permission. This app runs completely offline with no network access.\nThis app is still under development. Please report any issues to the author."
+    override val welcomeDialogConfirm = "Got it"
     override val discardDialogTitle = "Discard Changes?"
     override val discardDialogSummary = "You have unsaved metadata changes. Discard them?"
     override val discardAction = "Discard"
