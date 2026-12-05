@@ -8,8 +8,11 @@ import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
+import com.fmyron.exifbox.domain.usecase.BatchTimeMode
+import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +33,7 @@ class ExifEditorControllerTest {
         var restoreCalls: Int = 0
 
         var pendingReadGate: CompletableDeferred<Unit>? = null
+        var nextReadAction: ((PhotoAssetRef) -> Unit)? = null
         var pendingApplyGate: CompletableDeferred<Unit>? = null
         var grantWritePermission: Boolean = true
         var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
@@ -40,6 +44,7 @@ class ExifEditorControllerTest {
             onCloudDownloadProgress: ((Float) -> Unit)?,
         ): PhotoMetadataBundle {
             readCalls += 1
+            nextReadAction?.invoke(asset)
             pendingReadGate?.await()
             return PhotoMetadataBundle(
                 asset = asset,
@@ -136,7 +141,7 @@ class ExifEditorControllerTest {
         val repo = FakeExifRepository()
         val controller = newController(repo)
         controller.loadAssets(listOf(asset("1")), onLoaded = {})
-        controller.applySingleTime("2026:05:01 10:00:00", "+08:00")
+        controller.applySingleTime("2026:05:01 10:00:00")
 
         val saveGate = CompletableDeferred<Unit>()
         repo.pendingApplyGate = saveGate
@@ -297,5 +302,110 @@ class ExifEditorControllerTest {
             "content://com.android.externalstorage.documents/document/renamed_1.jpg",
             controller.state.selectedBundles.first().asset.uriOrPath,
         )
+    }
+
+    @Test
+    fun surfacesRenameWarningInsteadOfSilentSuccess() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            onShowToast = { toasts += it },
+        )
+
+        val picker = object : PlatformPhotoPicker {
+            override suspend fun pickPhotos(): List<PhotoAssetRef> = listOf(asset("1"))
+        }
+        controller.openPhotoPicker(
+            append = false,
+            photoPicker = picker,
+            hasGallerySource = false,
+            onOpenGallery = {},
+            onLoaded = {},
+        )
+
+        // 元数据写入成功但重命名失败：必须提示原因，不能报「保存成功」
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(
+                assetId = a.id,
+                success = true,
+                warningMessage = "重命名为 IMG_20260101_120000.jpg 失败（媒体库未接受改名）",
+            )
+        }
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        assertEquals("重命名为 IMG_20260101_120000.jpg 失败（媒体库未接受改名）", toasts.last())
+        assertTrue(controller.state.statusMessage.orEmpty().contains("重命名"))
+    }
+
+    @Test
+    fun editsAreBlockedWhileSaveIsProcessing() {
+        val repo = FakeExifRepository()
+        val applyGate = CompletableDeferred<Unit>()
+        repo.pendingApplyGate = applyGate
+        val controller = newController(repo)
+
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("OriginalEdit")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        assertTrue(controller.state.isProcessing)
+
+        // 保存进行中的编辑必须被拦截，避免被保存结束时清空
+        controller.applyArtist("LostEdit")
+        controller.applyLocation(39.9, 116.4)
+        assertEquals("OriginalEdit", controller.state.pendingPatch.newArtist)
+        assertEquals(null, controller.state.pendingPatch.newLatitudeWgs84)
+
+        applyGate.complete(Unit)
+        assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun loadAssetsPropagatesCancellationExceptionWithoutSwallowing() {
+        val repo = FakeExifRepository()
+        repo.nextReadAction = { a ->
+            if (a.id == "1") throw CancellationException("cancelled")
+        }
+        val controller = newController(repo)
+        var loadedCalled = false
+
+        controller.loadAssets(listOf(asset("1"), asset("2")), onLoaded = { loadedCalled = true })
+        // 取消后不应继续读取第 2 张，也不应触发 onLoaded 导航副作用
+        assertEquals(1, repo.readCalls)
+        assertFalse(loadedCalled)
+    }
+
+    @Test
+    fun partialFailureFreezesRetryTargetsAndAppendClearsThemToAvoidCollision() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1"), asset("2"), asset("3")), onLoaded = {})
+
+        controller.applyBatchTimePlan(
+            BatchTimePlan(
+                mode = BatchTimeMode.SEQUENTIAL,
+                baseDateTime = "2026:01:01 12:00:00",
+                stepSeconds = 10,
+            ),
+        )
+        // 第 1 张成功，第 2、3 张失败
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(assetId = a.id, success = a.id == "1", errorMessage = if (a.id == "1") null else "IO error")
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        assertEquals(listOf("2", "3"), controller.state.selectedBundles.map { it.asset.id })
+        assertEquals("2026:01:01 12:00:10", controller.state.batchTimeRetryTargets["2"])
+        assertEquals("2026:01:01 12:00:20", controller.state.batchTimeRetryTargets["3"])
+        assertFalse(controller.state.canUndo)
+
+        // 追加新照片 4 时，应清空冻结表与顺序计划防止撞时间
+        controller.loadAssets(listOf(asset("4")), append = true, onLoaded = {})
+        assertEquals(listOf("2", "3", "4"), controller.state.selectedBundles.map { it.asset.id })
+        assertTrue(controller.state.batchTimeRetryTargets.isEmpty())
+        assertEquals(null, controller.state.batchTimePlan)
     }
 }

@@ -26,10 +26,13 @@ enum class BatchTimeMode {
 data class BatchTimePlan(
     val mode: BatchTimeMode,
     val baseDateTime: String? = null,
-    val offsetTime: String? = null,
     val offsetSeconds: Long = 0L,
     val stepSeconds: Int = 1,
-    val filenameOffsetMinutes: Int = 8 * 60,
+    /**
+     * 文件名只带毫秒时间戳时用于还原墙钟时间的时区偏移（分钟）。
+     * 应用不提供时区编辑能力，保存时一律由 [currentUtcOffsetMinutes] 取设备当前时区。
+     */
+    val filenameOffsetMinutes: Int = currentUtcOffsetMinutes(),
 ) {
     /** 展示在时间卡片上的规则摘要。 */
     fun previewLabel(): String = when (mode) {
@@ -43,15 +46,11 @@ data class BatchTimePlan(
     /**
      * 把计划算出的时间合并进既有 patch。
      * - 未算出时间（文件名不匹配/缺少原时间）时原样返回，保留定位、隐私与 Tag 等其他编辑；
-     * - 保留用户在工作台设置的 `syncAllTimeFields`，不强行覆写其他时间字段；
-     * - OFFSET 模式 `offsetTime == null`，会清掉旧的统一时区，避免沿用上一次设置。
+     * - 保留用户在工作台设置的 `syncAllTimeFields`，不强行覆写其他时间字段。
      */
     fun mergeInto(basePatch: MetadataPatch, plannedDateTime: String?): MetadataPatch {
         if (plannedDateTime == null) return basePatch
-        return basePatch.copy(
-            newDateTimeOriginal = plannedDateTime,
-            newOffsetTime = offsetTime,
-        )
+        return basePatch.copy(newDateTimeOriginal = plannedDateTime)
     }
 }
 

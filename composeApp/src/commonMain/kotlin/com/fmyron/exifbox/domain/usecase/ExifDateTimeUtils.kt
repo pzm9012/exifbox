@@ -14,6 +14,9 @@ data class ExifDateTimeParts(
  */
 object ExifDateTimeUtils {
 
+    const val MIN_VALID_YEAR: Int = 1900
+    const val MAX_VALID_YEAR: Int = 2100
+
     private val EXIF_DATE_TIME_REGEX =
         Regex("""^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$""")
 
@@ -21,43 +24,6 @@ object ExifDateTimeUtils {
         Regex("""^(\d{4})[-:/.](\d{1,2})[-:/.](\d{1,2})[\sT]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$""")
 
     private val OFFSET_REGEX = Regex("""^([+-])(\d{2}):(\d{2})$""")
-
-    val COMMON_OFFSETS: List<String> = listOf(
-        "-12:00",
-        "-11:00",
-        "-10:00",
-        "-09:00",
-        "-08:00",
-        "-07:00",
-        "-06:00",
-        "-05:00",
-        "-04:00",
-        "-03:30",
-        "-03:00",
-        "-02:00",
-        "-01:00",
-        "+00:00",
-        "+01:00",
-        "+02:00",
-        "+03:00",
-        "+03:30",
-        "+04:00",
-        "+04:30",
-        "+05:00",
-        "+05:30",
-        "+05:45",
-        "+06:00",
-        "+06:30",
-        "+07:00",
-        "+08:00",
-        "+09:00",
-        "+09:30",
-        "+10:00",
-        "+11:00",
-        "+12:00",
-        "+13:00",
-        "+14:00",
-    )
 
     fun parse(exifString: String?): ExifDateTimeParts? {
         val raw = exifString?.trim() ?: return null
@@ -70,7 +36,7 @@ object ExifDateTimeUtils {
         val minute = minStr.toIntOrNull() ?: return null
         val second = sStr.toIntOrNull() ?: return null
 
-        if (year !in 1900..2100) return null
+        if (year !in MIN_VALID_YEAR..MAX_VALID_YEAR) return null
         if (month !in 1..12) return null
         if (day !in 1..daysInMonth(year, month)) return null
         if (hour !in 0..23) return null
@@ -105,7 +71,7 @@ object ExifDateTimeUtils {
         val minute = minStr.toIntOrNull() ?: return null
         val second = if (sStr.isEmpty()) 0 else (sStr.toIntOrNull() ?: return null)
 
-        if (year !in 1900..2100) return null
+        if (year !in MIN_VALID_YEAR..MAX_VALID_YEAR) return null
         if (month !in 1..12) return null
         if (day !in 1..daysInMonth(year, month)) return null
         if (hour !in 0..23) return null
@@ -181,7 +147,9 @@ object ExifDateTimeUtils {
         val parts = parse(exifDateTime) ?: return null
         val totalSeconds = daysFromCivil(parts.year, parts.month, parts.day) * 86400L +
             parts.hour * 3600L + parts.minute * 60L + parts.second + deltaSeconds
-        return format(partsFromEpochSeconds(totalSeconds))
+        val shifted = partsFromEpochSeconds(totalSeconds)
+        if (shifted.year !in MIN_VALID_YEAR..MAX_VALID_YEAR) return null
+        return format(shifted)
     }
 
     private fun epochMillisToParts(epochMs: Long, offsetMinutes: Int): ExifDateTimeParts {

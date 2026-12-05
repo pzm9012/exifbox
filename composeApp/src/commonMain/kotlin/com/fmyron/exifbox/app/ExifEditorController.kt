@@ -15,9 +15,11 @@ import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.SavePlanner
+import com.fmyron.exifbox.ui.workbench.DEFAULT_PRIVACY_OPTIONS
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import com.fmyron.exifbox.ui.workbench.WorkbenchUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -103,11 +105,13 @@ class ExifEditorController(
             var failedCount = 0
             var firstError: String? = null
             val loaded = assets.mapNotNull { asset ->
-                runCatching {
+                try {
                     repository.readMetadata(asset) { progress ->
                         state = state.copy(cloudDownloadProgress = progress)
                     }
-                }.getOrElse { throwable ->
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (throwable: Throwable) {
                     failedCount += 1
                     if (firstError == null) firstError = throwable.message
                     null
@@ -134,13 +138,21 @@ class ExifEditorController(
             } else {
                 loaded
             }
+            // 部分失败后追加新照片时清空冻结时间与顺序计划，避免重编号与冻结项撞时间
+            val hadFrozenRetry = effectiveAppend && state.batchTimeRetryTargets.isNotEmpty()
             state = state.copy(
                 selectedBundles = merged,
                 pendingPatch = if (effectiveAppend) state.pendingPatch else MetadataPatch(),
-                batchTimePlan = if (effectiveAppend) state.batchTimePlan else null,
-                batchTimeRetryTargets = if (effectiveAppend) state.batchTimeRetryTargets else emptyMap(),
+                batchTimePlan = if (effectiveAppend && !hadFrozenRetry) state.batchTimePlan else null,
+                batchTimeRetryTargets = emptyMap(),
                 undoStack = if (effectiveAppend) state.undoStack else emptyList(),
                 redoStack = if (effectiveAppend) state.redoStack else emptyList(),
+                // 换一批照片时把隐私清理勾选复位，避免弹窗沿用上一批的选择
+                selectedPrivacyOptions = if (effectiveAppend) {
+                    state.selectedPrivacyOptions
+                } else {
+                    DEFAULT_PRIVACY_OPTIONS
+                },
                 isProcessing = false,
                 cloudDownloadProgress = null,
                 statusMessage = buildString {
@@ -243,13 +255,17 @@ class ExifEditorController(
 
     fun undo() {
         if (state.isProcessing) return
-        state = state.undoEdit()
+        state = state.undoEdit().syncPrivacySelection()
     }
 
     fun redo() {
         if (state.isProcessing) return
-        state = state.redoEdit()
+        state = state.redoEdit().syncPrivacySelection()
     }
+
+    /** 撤销/重做把待清理项一起回滚后，弹窗勾选也要跟着复位，否则与卡片展示不一致。 */
+    private fun WorkbenchUiState.syncPrivacySelection(): WorkbenchUiState =
+        if (hasPrivacyPending) this else copy(selectedPrivacyOptions = DEFAULT_PRIVACY_OPTIONS)
 
     fun openTimeSheet() {
         state = state.copy(showTimeSheet = true)
@@ -315,6 +331,7 @@ class ExifEditorController(
     }
 
     fun toggleSyncAllTimes(checked: Boolean) {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(syncAllTimeFields = checked),
@@ -323,6 +340,7 @@ class ExifEditorController(
     }
 
     fun toggleRenameToShootingTime(checked: Boolean) {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(renameToShootingTime = checked),
@@ -330,7 +348,8 @@ class ExifEditorController(
         )
     }
 
-    fun applySingleTime(dateTime: String, offset: String) {
+    fun applySingleTime(dateTime: String) {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 batchTimePlan = null,
@@ -338,13 +357,13 @@ class ExifEditorController(
                 statusMessage = "已设置统一时间：$dateTime",
                 pendingPatch = state.pendingPatch.copy(
                     newDateTimeOriginal = dateTime.ifBlank { null },
-                    newOffsetTime = offset.ifBlank { null },
                 ),
             ),
         )
     }
 
     fun applyBatchTimePlan(plan: BatchTimePlan) {
+        if (state.isProcessing) return
         val preview = BatchTimePlanner.compute(plan, state.selectedBundles)
         state = state.applyEdit(
             state.copy(
@@ -358,13 +377,13 @@ class ExifEditorController(
                 },
                 pendingPatch = state.pendingPatch.copy(
                     newDateTimeOriginal = null,
-                    newOffsetTime = plan.offsetTime,
                 ),
             ),
         )
     }
 
     fun applyLocation(lat: Double, lon: Double) {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
@@ -377,6 +396,7 @@ class ExifEditorController(
     }
 
     fun clearLocation() {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
@@ -389,6 +409,7 @@ class ExifEditorController(
     }
 
     fun applyArtist(artist: String) {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
@@ -400,6 +421,7 @@ class ExifEditorController(
     }
 
     fun clearArtist() {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
@@ -411,6 +433,7 @@ class ExifEditorController(
     }
 
     fun applySoftware(software: String) {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
@@ -422,6 +445,7 @@ class ExifEditorController(
     }
 
     fun clearSoftware() {
+        if (state.isProcessing) return
         state = state.applyEdit(
             state.copy(
                 pendingPatch = state.pendingPatch.copy(
@@ -433,6 +457,7 @@ class ExifEditorController(
     }
 
     fun setRawTagOverride(key: String, newValue: String) {
+        if (state.isProcessing) return
         val updatedOverrides = state.pendingPatch.rawTagOverrides + (key to newValue)
         val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
         state = state.applyEdit(
@@ -446,6 +471,7 @@ class ExifEditorController(
     }
 
     fun markRawTagRemoval(key: String) {
+        if (state.isProcessing) return
         val updatedOverrides = state.pendingPatch.rawTagOverrides - key
         val updatedRemovals = (state.pendingPatch.rawTagRemovals + key).distinct()
         state = state.applyEdit(
@@ -459,6 +485,7 @@ class ExifEditorController(
     }
 
     fun revertRawTag(key: String) {
+        if (state.isProcessing) return
         val updatedOverrides = state.pendingPatch.rawTagOverrides - key
         val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
         state = state.applyEdit(
@@ -472,6 +499,7 @@ class ExifEditorController(
     }
 
     fun togglePrivacyOption(option: PrivacyCleanOption, checked: Boolean) {
+        if (state.isProcessing) return
         val current = state.selectedPrivacyOptions
         val updated = when {
             option == PrivacyCleanOption.ALL_METADATA && checked -> setOf(
@@ -488,6 +516,7 @@ class ExifEditorController(
     }
 
     fun confirmPrivacyClean(options: Set<PrivacyCleanOption>) {
+        if (state.isProcessing) return
         if (options.isEmpty()) return
         val normalized = if (PrivacyCleanOption.ALL_METADATA in options) {
             setOf(PrivacyCleanOption.ALL_METADATA)
@@ -553,6 +582,7 @@ class ExifEditorController(
             val successCount = succeededBundles.size
             val failCount = failedBundles.size
             val firstError = results.firstOrNull { !it.success }?.errorMessage
+            val warnings = results.mapNotNull { it.warningMessage }
 
             val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
                 batchIdCounter += 1L
@@ -584,7 +614,13 @@ class ExifEditorController(
                     } else {
                         bundle.asset
                     }
-                    runCatching { repository.readMetadata(targetAsset) }.getOrDefault(bundle.copy(asset = targetAsset))
+                    try {
+                        repository.readMetadata(targetAsset)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        bundle.copy(asset = targetAsset)
+                    }
                 }
             } else {
                 selected
@@ -618,6 +654,10 @@ class ExifEditorController(
                 if (skipped.isNotEmpty()) append("，跳过 ${skipped.size} 张")
                 if (failCount > 0) append("；失败项已保留在选区，可直接重试")
                 if (!firstError.isNullOrBlank()) append("（$firstError）")
+                if (warnings.isNotEmpty()) {
+                    append("；${warnings.first()}")
+                    if (warnings.size > 1) append("（另有 ${warnings.size - 1} 张）")
+                }
             }
 
             state = state.copy(
@@ -634,7 +674,11 @@ class ExifEditorController(
             )
             when {
                 failCount == 0 && successCount > 0 -> {
-                    val toastText = if (successCount == 1) "保存成功" else "保存成功 $successCount 张"
+                    val toastText = when {
+                        warnings.isNotEmpty() -> warnings.first()
+                        successCount == 1 -> "保存成功"
+                        else -> "保存成功 $successCount 张"
+                    }
                     onShowToast(toastText)
                 }
                 failCount > 0 -> {

@@ -136,7 +136,7 @@ class WorkbenchStateTest {
         assertFalse(MetadataPatch().hasWritableChanges())
         assertFalse(MetadataPatch(syncAllTimeFields = false).hasWritableChanges())
         assertTrue(MetadataPatch(newDateTimeOriginal = "2024:05:01 10:00:00").hasWritableChanges())
-        assertTrue(MetadataPatch(newOffsetTime = "+08:00").hasWritableChanges())
+        assertTrue(MetadataPatch(newArtist = "张三").hasWritableChanges())
         assertTrue(MetadataPatch(clearLocation = true).hasWritableChanges())
         assertTrue(MetadataPatch(privacyPreset = PrivacyCleanPreset.LOCATION_ONLY).hasWritableChanges())
         assertTrue(MetadataPatch(rawTagOverrides = mapOf("Make" to "X")).hasWritableChanges())

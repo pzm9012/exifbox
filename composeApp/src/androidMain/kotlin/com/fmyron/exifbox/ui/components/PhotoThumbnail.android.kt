@@ -15,12 +15,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/** 全屏查看器的解码上限（边长）；与 iOS 侧 VIEWER_MAX_PIXEL_SIZE 保持一致。 */
+private const val VIEWER_MAX_PIXEL_SIZE = 2048
+private const val THUMB_MAX_PIXEL_SIZE = 256
 
 @Composable
 actual fun PhotoThumbnail(
@@ -31,12 +37,21 @@ actual fun PhotoThumbnail(
 ) {
     var showPlaceholder by remember(asset.uriOrPath) { mutableStateOf(false) }
     val bgColor = if (highResolution) Color.Transparent else MiuixTheme.colorScheme.secondaryContainer
+    val platformContext = LocalPlatformContext.current
+    // 全屏查看按 2048 边长解码，网格与缩略图条显式限定 256 边长以降低内存与解码开销
+    val model = remember(asset.uriOrPath, highResolution, platformContext) {
+        val maxSide = if (highResolution) VIEWER_MAX_PIXEL_SIZE else THUMB_MAX_PIXEL_SIZE
+        ImageRequest.Builder(platformContext)
+            .data(asset.uriOrPath)
+            .size(maxSide, maxSide)
+            .build()
+    }
     Box(
         modifier = modifier.background(bgColor),
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
-            model = asset.uriOrPath,
+            model = model,
             contentDescription = asset.fileName,
             contentScale = contentScale,
             onLoading = { showPlaceholder = false },

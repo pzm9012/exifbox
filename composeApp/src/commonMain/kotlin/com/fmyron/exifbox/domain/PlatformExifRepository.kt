@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.domain
 
+import com.fmyron.exifbox.domain.usecase.GalleryFolder
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -34,7 +35,10 @@ data class PhotoAssetRef(
     val canModifyOriginal: Boolean,
     val isLiveOrMotionPhoto: Boolean = false,
     val isCloudAsset: Boolean = false,
+    /** 相册文件夹显示名（Android `BUCKET_DISPLAY_NAME`）。 */
     val bucketName: String? = null,
+    /** 相册文件夹 ID（Android `BUCKET_ID`）；同名文件夹靠它区分。 */
+    val bucketId: String? = null,
 )
 
 @Serializable
@@ -84,7 +88,6 @@ data class PhotoMetadataBundle(
 @Serializable
 data class MetadataPatch(
     val newDateTimeOriginal: String? = null,
-    val newOffsetTime: String? = null,
     val syncAllTimeFields: Boolean = true,
     val renameToShootingTime: Boolean = false,
     val clearLocation: Boolean = false,
@@ -149,7 +152,6 @@ data class MetadataPatch(
     /** 是否包含需要写回图片 EXIF/元数据本体的变更（不含纯文件重命名）。 */
     fun hasMetadataEdits(): Boolean {
         return newDateTimeOriginal != null ||
-            newOffsetTime != null ||
             clearLocation ||
             (newLatitudeWgs84 != null && newLongitudeWgs84 != null) ||
             newArtist != null ||
@@ -175,6 +177,8 @@ data class SaveResult(
     val newAssetId: String? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null,
+    /** 写入成功但有部分操作被跳过（例如重命名失败）时的中文说明，UI 需展示，不能静默。 */
+    val warningMessage: String? = null,
 )
 
 data class SharedImportEvent(
@@ -183,6 +187,11 @@ data class SharedImportEvent(
 )
 
 interface PlatformGallerySource {
+    companion object {
+        /** 内置相册每页装载张数；滚到底部继续加载，不再有总量上限。 */
+        const val DEFAULT_PAGE_SIZE: Int = 120
+    }
+
     suspend fun hasReadPermission(): Boolean
 
     /** Android 14+ 仅授予了部分照片/视频访问权限时返回 true。 */
@@ -190,7 +199,27 @@ interface PlatformGallerySource {
 
     suspend fun requestReadPermission(): Boolean
 
-    suspend fun loadGalleryPhotos(limit: Int = 500): List<PhotoAssetRef>
+    /**
+     * 分页读取相册，按拍摄时间倒序。[bucketId] 不为 null 时只读该文件夹。
+     * 返回条数小于 [limit] 即表示到底，调用方据此停止继续加载。
+     */
+    suspend fun loadGalleryPhotos(
+        limit: Int = DEFAULT_PAGE_SIZE,
+        offset: Int = 0,
+        bucketId: String? = null,
+    ): List<PhotoAssetRef>
+
+    /**
+     * 相册文件夹清单（含张数）。默认返回空，由 UI 用已加载照片推导；
+     * Android 会直接向 MediaStore 查询，保证下拉里列出全部相册而不是只列已加载过的。
+     */
+    suspend fun loadGalleryFolders(): List<GalleryFolder> = emptyList()
+
+    /** 是否支持跳转系统「应用设置」页，供权限被永久拒绝后手动恢复。 */
+    val canOpenAppSettings: Boolean get() = false
+
+    /** 跳转系统「应用设置」页；不支持的平台为空实现。 */
+    fun openAppSettings() = Unit
 }
 
 /**

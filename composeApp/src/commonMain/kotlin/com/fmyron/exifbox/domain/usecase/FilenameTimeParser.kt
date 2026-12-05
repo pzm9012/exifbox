@@ -17,7 +17,8 @@ object FilenameTimeParser {
             val hour = h.toIntOrNull() ?: return@let
             val minute = min.toIntOrNull() ?: return@let
             val second = s.toIntOrNull() ?: return@let
-            if (month in 1..12 &&
+            if (year in ExifDateTimeUtils.MIN_VALID_YEAR..ExifDateTimeUtils.MAX_VALID_YEAR &&
+                month in 1..12 &&
                 day in 1..ExifDateTimeUtils.daysInMonth(year, month) &&
                 hour in 0..23 &&
                 minute in 0..59 &&
@@ -33,7 +34,11 @@ object FilenameTimeParser {
         return WECHAT_MILLIS_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toLongOrNull()
     }
 
-    fun extractExifDateTimeOrWechat(fileName: String, offsetMinutes: Int = 8 * 60): String? {
+    /** 文件名只带毫秒时间戳时，用设备当前时区还原墙钟时间（应用不提供时区编辑）。 */
+    fun extractExifDateTimeOrWechat(
+        fileName: String,
+        offsetMinutes: Int = currentUtcOffsetMinutes(),
+    ): String? {
         extractExifDateTime(fileName)?.let { return it }
         val wechatMillis = extractWechatEpochMillis(fileName) ?: return null
         return ExifDateTimeUtils.formatEpochMillisToExif(wechatMillis, offsetMinutes)

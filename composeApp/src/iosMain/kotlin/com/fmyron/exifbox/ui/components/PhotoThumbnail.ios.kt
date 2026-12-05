@@ -22,20 +22,43 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
+import platform.CoreFoundation.CFDictionaryCreateMutable
+import platform.CoreFoundation.CFDictionarySetValue
+import platform.CoreFoundation.CFNumberCreate
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFDataRef
+import platform.CoreFoundation.kCFAllocatorDefault
+import platform.CoreFoundation.kCFBooleanTrue
+import platform.CoreFoundation.kCFNumberSInt32Type
+import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
+import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.CoreGraphics.CGSizeMake
+import platform.Foundation.CFBridgingRelease
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
+import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
+import platform.ImageIO.CGImageSourceCreateWithData
+import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
+import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
+import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
 import platform.Photos.PHAsset
 import platform.Photos.PHImageContentModeAspectFill
 import platform.Photos.PHImageContentModeAspectFit
 import platform.Photos.PHImageManager
 import platform.Photos.PHImageRequestOptions
 import platform.Photos.PHImageRequestOptionsDeliveryModeHighQualityFormat
+import platform.Photos.PHImageRequestOptionsResizeModeExact
 import platform.Photos.PHImageRequestOptionsResizeModeFast
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
@@ -46,6 +69,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Image as SymbolImage
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.coroutines.resume
+
+/** 全屏查看器允许的最大解码边长；超出即降采样，避免多份全尺寸位图叠在内存里。 */
+private const val VIEWER_MAX_PIXEL_SIZE = 2048
 
 @Composable
 actual fun PhotoThumbnail(
@@ -93,7 +119,11 @@ private suspend fun loadIosThumbnailBitmap(
         requestThumbnailUiImage(phAsset, highResolution)
     } else {
         withContext(Dispatchers.Default) {
-            UIImage.imageWithContentsOfFile(asset.uriOrPath)
+            if (highResolution) {
+                downsampleImageFile(asset.uriOrPath, VIEWER_MAX_PIXEL_SIZE)
+            } else {
+                UIImage.imageWithContentsOfFile(asset.uriOrPath)
+            }
         }
     }
     if (uiImage == null) return null
@@ -109,6 +139,48 @@ private suspend fun loadIosThumbnailBitmap(
     }
 }
 
+/**
+ * 把磁盘上的图片降采样到 [maxPixelSize] 以内再交给 Compose。
+ * 之前对文件型资产直接 `UIImage.imageWithContentsOfFile` 全尺寸解码、整图 JPEG 重编码，
+ * 全屏查看 48MP 级别照片时会同时存在多份全尺寸缓冲，容易触发 OOM。
+ * 这里只做显示用途的降采样，不写回文件，不触碰「像素零重编码」红线。
+ */
+private fun downsampleImageFile(path: String, maxPixelSize: Int): UIImage? {
+    val nsData = NSData.dataWithContentsOfFile(path) ?: return null
+    val cfData: CFDataRef = (CFBridgingRetain(nsData) ?: return null).reinterpret()
+    try {
+        val source = CGImageSourceCreateWithData(cfData, null) ?: return null
+        try {
+            val options = CFDictionaryCreateMutable(
+                kCFAllocatorDefault,
+                3,
+                kCFTypeDictionaryKeyCallBacks.ptr,
+                kCFTypeDictionaryValueCallBacks.ptr,
+            ) ?: return null
+            try {
+                CFDictionarySetValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
+                CFDictionarySetValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue)
+                memScoped {
+                    val maxPixelVar = alloc<IntVar>().apply { value = maxPixelSize }
+                    val number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, maxPixelVar.ptr)
+                    if (number != null) {
+                        CFDictionarySetValue(options, kCGImageSourceThumbnailMaxPixelSize, number)
+                        CFRelease(number)
+                    }
+                }
+                val cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0u, options) ?: return null
+                return UIImage.imageWithCGImage(cgImage)
+            } finally {
+                CFRelease(options)
+            }
+        } finally {
+            CFRelease(source)
+        }
+    } finally {
+        CFBridgingRelease(cfData)
+    }
+}
+
 private suspend fun requestThumbnailUiImage(
     phAsset: PHAsset,
     highResolution: Boolean,
@@ -117,10 +189,18 @@ private suspend fun requestThumbnailUiImage(
         val options = PHImageRequestOptions().apply {
             networkAccessAllowed = true
             deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat
-            resizeMode = PHImageRequestOptionsResizeModeFast
+            resizeMode = if (highResolution) {
+                PHImageRequestOptionsResizeModeExact
+            } else {
+                PHImageRequestOptionsResizeModeFast
+            }
             synchronous = false
         }
-        val targetSize = if (highResolution) CGSizeMake(1920.0, 1920.0) else CGSizeMake(240.0, 240.0)
+        val targetSize = if (highResolution) {
+            CGSizeMake(VIEWER_MAX_PIXEL_SIZE.toDouble(), VIEWER_MAX_PIXEL_SIZE.toDouble())
+        } else {
+            CGSizeMake(240.0, 240.0)
+        }
         val contentMode = if (highResolution) PHImageContentModeAspectFit else PHImageContentModeAspectFill
         val requestId = PHImageManager.defaultManager().requestImageForAsset(
             asset = phAsset,

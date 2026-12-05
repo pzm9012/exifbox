@@ -92,4 +92,10 @@ class ExifDateTimeUtilsTest {
         )
         assertNull(ExifDateTimeUtils.buildShootingTimeFileName(null, "a.jpg"))
     }
+
+    @Test
+    fun addSecondsRejectsOutOfRangeYearOverflow() {
+        assertNull(ExifDateTimeUtils.addSeconds("2100:12:31 23:59:59", 1))
+        assertNull(ExifDateTimeUtils.addSeconds("1900:01:01 00:00:00", -1))
+    }
 }

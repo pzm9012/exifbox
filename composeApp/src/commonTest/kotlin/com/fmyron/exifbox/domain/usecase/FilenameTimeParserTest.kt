@@ -43,4 +43,13 @@ class FilenameTimeParserTest {
         assertNull(FilenameTimeParser.extractExifDateTimeOrWechat("vacation_cover.jpg"))
         assertNull(FilenameTimeParser.extractExifDateTimeOrWechat("IMG_20230229_120000.jpg"))
     }
+
+    @Test
+    fun rejectsYearsOutsideValidExifRange() {
+        assertNull(FilenameTimeParser.extractExifDateTime("IMG_00000101_120000.jpg"))
+        assertNull(FilenameTimeParser.extractExifDateTime("IMG_18991231_235959.jpg"))
+        assertNull(FilenameTimeParser.extractExifDateTime("IMG_21010101_000000.jpg"))
+        assertEquals("1900:01:01 00:00:00", FilenameTimeParser.extractExifDateTime("IMG_19000101_000000.jpg"))
+        assertEquals("2100:12:31 23:59:59", FilenameTimeParser.extractExifDateTime("IMG_21001231_235959.jpg"))
+    }
 }

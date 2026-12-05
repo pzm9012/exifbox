@@ -43,15 +43,21 @@ import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+/** 手动输入时间不合法时的统一提示（格式错误、日期不存在、超出 1900–2100 共用一条）。 */
+private const val MANUAL_TIME_ERROR = "日期或时间不合法（需在 1900–2100 范围内），格式 YYYY-MM-DD HH:mm:ss"
+
+/** EXIF 时间转键盘输入框文本（`YYYY-MM-DD HH:mm:ss`），与 `ExifDateTimeUtils.parseFlexible` 对齐。 */
+private fun ExifDateTimeParts.toManualInputText(): String =
+    ExifDateTimeUtils.format(this).replaceFirst(':', '-').replaceFirst(':', '-')
+
 @Composable
 fun TimeEditBottomSheet(
     show: Boolean,
     initialDateTime: String,
-    initialOffset: String,
     isBatchMode: Boolean,
     initialPlan: BatchTimePlan?,
     onDismiss: () -> Unit,
-    onApplySingleTime: (dateTime: String, offset: String) -> Unit,
+    onApplySingleTime: (dateTime: String) -> Unit,
     onApplyBatchPlan: (BatchTimePlan) -> Unit,
 ) {
     val parsedInitial = remember(show, initialDateTime) {
@@ -100,7 +106,9 @@ fun TimeEditBottomSheet(
         ExifDateTimeParts(year, month, clampedDay, hour, minute, second),
     )
     var isManualTimeInput by remember(show, mode) { mutableStateOf(false) }
-    var manualTimeText by remember(show, mode) { mutableStateOf(formattedPreview.replaceFirst(':', '-').replaceFirst(':', '-')) }
+    var manualTimeText by remember(show, mode) {
+        mutableStateOf(ExifDateTimeParts(year, month, clampedDay, hour, minute, second).toManualInputText())
+    }
     var manualTimeError by remember(show, mode) { mutableStateOf<String?>(null) }
     val manualFocusRequester = remember { FocusRequester() }
 
@@ -122,9 +130,7 @@ fun TimeEditBottomSheet(
         s: Int = second,
     ) {
         val safeDay = d.coerceIn(1, ExifDateTimeUtils.daysInMonth(y, m))
-        manualTimeText = ExifDateTimeUtils.format(ExifDateTimeParts(y, m, safeDay, h, min, s))
-            .replaceFirst(':', '-')
-            .replaceFirst(':', '-')
+        manualTimeText = ExifDateTimeParts(y, m, safeDay, h, min, s).toManualInputText()
         manualTimeError = null
     }
 
@@ -215,7 +221,7 @@ fun TimeEditBottomSheet(
                                                 manualTimeError = null
                                                 isManualTimeInput = false
                                             } else {
-                                                manualTimeError = "格式无效，请按 YYYY-MM-DD HH:mm:ss 输入"
+                                                manualTimeError = MANUAL_TIME_ERROR
                                             }
                                         }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -235,7 +241,7 @@ fun TimeEditBottomSheet(
                                         manualTimeError = null
                                         isManualTimeInput = false
                                     } else {
-                                        manualTimeError = "格式无效，请按 YYYY-MM-DD HH:mm:ss 输入"
+                                        manualTimeError = MANUAL_TIME_ERROR
                                     }
                                 },
                             ),
@@ -257,7 +263,9 @@ fun TimeEditBottomSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
-                                manualTimeText = formattedPreview.replaceFirst(':', '-').replaceFirst(':', '-')
+                                manualTimeText =
+                                    ExifDateTimeParts(year, month, clampedDay, hour, minute, second)
+                                        .toManualInputText()
                                 manualTimeError = null
                                 isManualTimeInput = true
                             }
@@ -499,7 +507,8 @@ fun TimeEditBottomSheet(
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "支持 IMG_YYYYMMDD_HHMMSS、Screenshot_…、mmexport / wx_camera 时间戳；无法匹配的照片会跳过并在保存结果中列出。",
+                            text = "支持 IMG_YYYYMMDD_HHMMSS、Screenshot_…、mmexport / wx_camera 时间戳；" +
+                                "无法匹配的照片会跳过并在保存结果中列出。",
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -533,7 +542,7 @@ fun TimeEditBottomSheet(
                         if ((mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) && isManualTimeInput) {
                             val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
                             if (parsed == null) {
-                                manualTimeError = "格式无效，请按 YYYY-MM-DD HH:mm:ss 输入"
+                                manualTimeError = MANUAL_TIME_ERROR
                                 return@TextButton
                             }
                             year = parsed.year
@@ -546,7 +555,7 @@ fun TimeEditBottomSheet(
                         }
                         when {
                             mode == BatchTimeMode.UNIFORM ->
-                                onApplySingleTime(effectiveDateTime, "")
+                                onApplySingleTime(effectiveDateTime)
 
                             mode == BatchTimeMode.OFFSET -> onApplyBatchPlan(
                                 BatchTimePlan(
@@ -559,18 +568,12 @@ fun TimeEditBottomSheet(
                                 BatchTimePlan(
                                     mode = BatchTimeMode.SEQUENTIAL,
                                     baseDateTime = effectiveDateTime,
-                                    offsetTime = null,
                                     stepSeconds = stepSeconds,
                                 ),
                             )
 
                             else -> onApplyBatchPlan(
-                                BatchTimePlan(
-                                    mode = BatchTimeMode.FROM_FILENAME,
-                                    offsetTime = null,
-                                    filenameOffsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(initialOffset)
-                                        ?: 8 * 60,
-                                ),
+                                BatchTimePlan(mode = BatchTimeMode.FROM_FILENAME),
                             )
                         }
                         onDismiss()

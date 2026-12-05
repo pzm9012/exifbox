@@ -213,6 +213,7 @@ fun ExifEditorApp(
                             onOpenTimeSheet = controller::openTimeSheet,
                             onToggleSyncAllTimes = controller::toggleSyncAllTimes,
                             supportsFileRename = repository.supportsInPlaceExifEdit,
+                            supportsOpenWithOtherApp = photoPicker?.supportsOpenWithOtherApp == true,
                             onToggleRenameToShootingTime = controller::toggleRenameToShootingTime,
                             onOpenLocationDialog = controller::openLocationDialog,
                             onClearLocation = controller::clearLocation,
@@ -354,9 +355,6 @@ fun ExifEditorApp(
                 initialDateTime = state.pendingPatch.newDateTimeOriginal
                     ?: state.primaryBundle?.structured?.dateTimeOriginal
                     ?: "2026:01:01 12:00:00",
-                initialOffset = state.pendingPatch.newOffsetTime
-                    ?: state.primaryBundle?.structured?.offsetTimeOriginal
-                    ?: "+08:00",
                 isBatchMode = state.isBatchMode,
                 initialPlan = state.batchTimePlan,
                 onDismiss = controller::dismissTimeSheet,

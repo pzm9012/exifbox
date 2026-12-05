@@ -44,6 +44,12 @@ import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
 import com.fmyron.exifbox.ui.settings.ThemeMode
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidReadPermissionHost, PlatformPhotoPicker {
 
@@ -51,6 +57,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private var pendingLegacyWriteDeferred: CompletableDeferred<Boolean>? = null
     private var pendingReadPermissionDeferred: CompletableDeferred<Boolean>? = null
     private var pendingSystemPickDeferred: CompletableDeferred<List<Uri>>? = null
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var shareEventCounter = 0L
     private var hasPromptedDocumentLocationPermission = false
     private val sharedImportState = mutableStateOf<SharedImportEvent?>(null)
@@ -199,6 +206,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         pendingReadPermissionDeferred = null
         pendingSystemPickDeferred?.complete(emptyList())
         pendingSystemPickDeferred = null
+        activityScope.cancel()
         super.onDestroy()
     }
 
@@ -280,7 +288,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         } finally {
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
         }
-        return uris.map { uriToAssetRef(it) }
+        return withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
     }
 
     override suspend fun pickDocuments(): List<PhotoAssetRef> {
@@ -300,7 +308,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
         }
         ensureMediaLocationPermissionForDocuments(uris)
-        return uris.map { uriToAssetRef(it) }
+        return withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
     }
 
     /**
@@ -354,6 +362,8 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         }
     }
 
+    override val supportsOpenWithOtherApp: Boolean = true
+
     override fun openWithOtherApp(asset: PhotoAssetRef) {
         val uri = Uri.parse(asset.uriOrPath)
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -363,7 +373,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         try {
             startActivity(Intent.createChooser(viewIntent, "用其他应用打开"))
         } catch (_: Throwable) {
-            // 无可用图片查看器时静默忽略
+            showToast("没有可用的图片查看器")
         }
     }
 
@@ -462,11 +472,14 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             else -> emptyList()
         }
         if (uris.isNotEmpty()) {
-            shareEventCounter += 1L
-            sharedImportState.value = SharedImportEvent(
-                eventId = shareEventCounter,
-                assets = uris.map { uriToAssetRef(it) },
-            )
+            val eventId = ++shareEventCounter
+            activityScope.launch {
+                val assets = withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
+                sharedImportState.value = SharedImportEvent(
+                    eventId = eventId,
+                    assets = assets,
+                )
+            }
         }
     }
 

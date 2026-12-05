@@ -1,14 +1,14 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-04 的源码检查与本地构建验证：**单测 21/21 通过、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；真机写回尚未验证。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-05 的源码检查与本地构建验证：**单测 65/65 通过（11 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2，APK 13.1 MB）；真机写回尚未验证。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 5 个测试类、28 个用例全部通过（2026-12-04，JDK 21） |
-| `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，约 13.3 MB |
-| iOS 编译 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW |
+| `:composeApp:testAndroidHostTest` | 通过 | 11 个测试类、65 个用例全部通过（2026-12-05，JDK 21） |
+| `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，约 13.1 MB |
+| iOS 编译 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW；本轮改动涉及 `iosMain`（查看器降采样）未经编译 |
 | 真机写回/权限/格式 | 未验证 | 依赖下方清单逐项执行 |
 
 ## 2. 里程碑总览
@@ -30,9 +30,8 @@
   - 保存时逐张生成 `MetadataPatch`（保留隐私清理、Tag 覆盖等其他待保存项），`ExifDateTimeUtils.addSeconds` 处理跨日/跨月/闰年。
 - **保存方式前置校验（本次新增）**：`PlatformExifRepository.supportsInPlaceExifEdit` + `WorkbenchUiState.canModifyOriginalForEdit`，iOS 在非纯时间/定位编辑时置灰「修改原图」；Android HEIC 另存返回 `ANDROID_HEIC_WRITE_UNSUPPORTED`，不再走必然失败的写入路径。
 - **保存语义（本次修复）**：
-  - 批量时间不再强行打开 `syncAllTimeFields`，尊重工作台的「同步全部时间字段与时区」开关。
+  - 批量时间不再强行打开 `syncAllTimeFields`，尊重工作台的「同步全部时间信息」开关。
   - 时间未匹配的照片不会整张丢弃：定位、隐私清理、原始 Tag 等其他修改照常写入；完全没有变更的照片才跳过。
-  - 切换时间规则时清空旧时区偏移，避免 OFFSET 沿用上一次「统一设置」的 `OffsetTime`。
   - 部分失败时只保留失败项在选区、同时保留时间规则与其他待保存修改，重试不会重复写已成功的照片；跳过项写入 `lastSaveResults`（`errorCode = SKIPPED`）。
   - 按序递增部分失败后会把失败项的目标时间冻结为 `batchTimeRetryTargets`，重试不会从 0 重新编号、与已成功照片撞时间。
   - 失败项保持原 bundle、成功项移出选区，部分失败时不再整批 `readMetadata`，避免多余的磁盘/iCloud I/O。
@@ -48,8 +47,15 @@
   - 双写回路径：仅时间/定位走 `PHAssetChangeRequest`；其他改动走 `CGImageDestinationCopyImageSource` + `PHAssetCreationRequest`；全清时显式保留 `tiff:Orientation`。
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
-- **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间与时区、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
-- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(5) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(6) / `BatchTimePlannerTest`(12)，共 28 例。
+- **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
+- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(7) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(7) / `AndroidExifUtf8Test`(5)，共 65 例。
+- **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权；默认照片入口改为 SAF（无需相册权限即可原地写）。
+- **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
+- **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
+- **中文 EXIF（2026-12-05）**：读路径按 `UTF-8 → UTF-16 → GB18030` 探测解码（XMP 同样走字节），`UserComment` 先剥 8 字节字符集头；写入时用反射把 STRING 条目替换为 UTF-8 字节。作者/软件/XMP 里的中文不再显示成 `??????`（见 LEARNINGS B8）。
+- **照片查看器与顶栏模糊（2026-12-05）**：全屏查看器支持双击/双指缩放与翻页，手机编辑页缩略图可点开；8 个页面顶栏统一 `BlurredTopBarBox` 毛玻璃（`isRuntimeShaderSupported()` 守卫，见 LEARNINGS A13）；设置页新增界面风格、主题明暗、模糊、预测性返回开关。
+- **内置选择器分页与权限降级（2026-12-05）**：相册按页增量加载（`PlatformGallerySource.DEFAULT_PAGE_SIZE`，滚到底自动续页，没有总量上限），文件夹清单通过 `loadGalleryFolders()` 向 MediaStore 全量查询并显示张数，选中后按 `bucketId` 重新分页；分页/合并/文件夹拼接抽到 `GalleryPaging` 并有单测；支持 Android 14 部分授权（`READ_MEDIA_VISUAL_USER_SELECTED`）；权限被永久拒绝时给出「去设置」入口。
+- **移除时区编辑能力（2026-12-05）**：产品决定不提供时区修改，`MetadataPatch.newOffsetTime`、`BatchTimePlan.offsetTime`、`COMMON_OFFSETS`、时间弹窗偏移列与两端 `OffsetTime*` 写入全部删除；`OffsetTime*` 只读，换算统一用 `currentUtcOffsetMinutes()`（设备当前时区），文件名时间戳解析也用它。
 
 ## 4. 部分完成与缺口（重要）
 
@@ -61,14 +67,16 @@
 4. **位置无地图**：只有经纬度文本输入与展示；`CoordTransform` 无调用方；迷你地图与全屏拖选未做，GCJ-02 展示/回写未接。
 5. **后台保活缺失**：无 `BatchForegroundService`；iOS 无 `beginBackgroundTask`；大批量切后台会被系统挂起，失败汇总与一键重试也还没做。
 6. **iCloud 进度未上屏**：仓库层有 `onCloudDownloadProgress`，`WorkbenchUiState.cloudDownloadProgress` 有字段，但 UI 没有进度条与取消入口。
-7. **工程化缺口**：无 release 签名/混淆/CI；无 iOS 自动化构建；`.gitignore` 已覆盖常见产物。
+7. **查看器平移边界按容器算**：`PhotoViewerScreen.clampOffset` 用容器尺寸而非 Fit 后的图片显示尺寸，竖图/长图放大后能把照片拖出留白；需要把图片宽高传进查看器才能修准。
+8. **工程化缺口**：无 release 签名/混淆/CI；无 iOS 自动化构建；`.gitignore` 已覆盖常见产物。
 
 ## 5. 已知风险
 
 - **Miuix 处于 rc**：`WindowBottomSheet`、`NavDisplay`、`NumberPicker` 的 API 与行为可能在升级时变化，升级需逐屏回归。
 - **单测覆盖不到写回**：权限、MediaStore、PhotoKit 全部靠真机；模拟器结果不可信。
 - **Motion Photo**：目前只做拦截，未验证「字节拷贝另存」是否完整保留尾部视频流，需要样本真机测试。
-- **批量时间只按墙钟偏移**：相对偏移不处理时区切换（只移动本地时间字符串）；跨时区旅行照片需要用户自行补偿时区字段。
+- **不提供时区编辑**：`OffsetTime*` 只读，改时间后相册排序按设备当前时区换算；跨时区照片仍可能有偏移，用户只能通过改「拍摄时间」本身来补偿（产品决定，见变更记录）。
+- **相册分页按游标切片**：分页不能在 `sortOrder` 里拼 `LIMIT/OFFSET`（HyperOS 上直接报 `Invalid token LIMIT`），改为查询后跳过 offset 行、只读 limit 行；跨进程游标按 CursorWindow 取窗，内存可控但翻到很深的页面仍需走过前面所有行，超大相册（数万张）翻页会有可感知延迟，后续可考虑 `DATE_TAKEN` 键集分页。真机（HyperOS / AOSP 各一）需确认翻页不重复、不跳张。
 - **iOS 能力落差**：非时间/定位编辑已在保存方式里前置禁用「修改原图」，但写入历史仍只能撤销时间与定位（PhotoKit 能力所限）。
 - **撤销语义**：iOS 撤销无法回滚 EXIF Tag 层面；文案与实现要对齐。
 
@@ -116,3 +124,19 @@
 - 2026-12-04：设置页排版——照片选择器改用 `OverlayDropdownPreference(showValue = true)`，当前值显示在右侧；关于行去掉副标题，仅保留右侧 `v0.1.0` 版本号。单测 43/43、APK 构建通过。
 - 2026-12-04：照片编辑页顶栏调整——删除页面标题、按钮间距改为 8dp、保存改为统一保存图标；修复系统照片选择器/文件选择器文件名显示为数字 ID 的问题（优先 `PickerMediaColumns.DISPLAY_NAME`，数字 ID 不再作为文件名）。单测 43/43、APK 构建通过。
 - 2026-12-04：设置页恢复 Miuix 默认分组排版（`SmallTitle` 默认 28/8 边距 + 卡片 horizontal 12 / bottom 12，不再用等宽的自定义 `SectionTitle`）；照片选择器文件名继续加固：尝试 `MediaStore.getMediaUri` 与 `PickerMediaColumns.DATA`，按 basename 拒绝数字 ID。单测 43/43、APK 构建通过。
+- 2026-12-05：拉取上游三个提交（`cee10ec` 间距/弹窗样式 + 分享排队 + Controller 单测、`f8faf36` 主题模糊/选择器/照片查看器、`1a3ecf5` SAF 读写/保存方式记忆/时间键盘输入/中文 EXIF）。注意：上游 **force-push 重写了历史**，本地旧提交 `e53afd7` 是 `cee10ec` 的子集，已备份为分支 `backup/local-e53afd7` 后硬重置到 `origin/main`。验证：单测 54/54、APK 13.0 MB。
+- 2026-12-05：代码审查修复（8 项）：
+  - **恢复时间弹窗的时区偏移**：`1a3ecf5` 删掉了时区滚轮但留下「UI 传空、控制器仍收 offset」的半截契约，`OffsetTime*` 永不写入、`COMMON_OFFSETS` 变成死代码。当时先恢复了偏移列；随后按产品决定**整体移除时区能力**，见下一条。（依据：代码 + 单测）
+  - **相册权限永久拒绝不再死路**：`requestReadPermission()` 返回值参与判断，被拒后提示「系统已拒绝」并给「去设置」入口（`PlatformGallerySource.openAppSettings`）。（500 张上限提示已在本轮改为真分页，见下条。）
+  - **iOS 查看器大图降采样**：文件型资产改用 ImageIO 缩略图（`CGImageSourceCreateThumbnailAtIndex`，上限 2048 边长），PhotoKit 走 `PHImageRequestOptionsResizeModeExact`，不再全尺寸解码 + 全尺寸 JPEG 往返。**iOS 未编译验证。**
+  - **iOS 不再显示死菜单**：「用其他应用打开」由 `PlatformPhotoPicker.supportsOpenWithOtherApp` 能力位控制，iOS 隐藏；Android 无查看器时提示而非静默。
+  - **重命名失败不再静默成功**：`renameMediaToShootingTime` 返回 `RenameOutcome`，失败/无法解析时间写入 `SaveResult.warningMessage`，Controller 汇总到状态栏与 Toast。
+  - **Android 查看器清晰度**：`highResolution` 现在真的按 2048 边长构造 Coil `ImageRequest`，不再只切背景色。
+  - **状态一致性**：换一批照片或撤销隐私清理后，隐私弹窗勾选复位（`DEFAULT_PRIVACY_OPTIONS`）；批量模式不再在组合期遍历全部照片算重命名预览，标题改为通用文案。
+  - **可取消性/文案**：选图页 `catch (Throwable)` 先重抛 `CancellationException`；手动时间错误提示改为「日期或时间不合法（需在 1900–2100 范围内）」并抽常量，重复的解析/赋值逻辑收敛为 `toManualInputText()`。
+  - 验证状态：`:composeApp:testAndroidHostTest` 54/54、`:androidApp:assembleDebug` 成功（JDK 21）；iOS 与真机项见第 1 节。
+- 2026-12-05：按产品决定**彻底移除时区能力（含契约）**——删除 `MetadataPatch.newOffsetTime`、`BatchTimePlan.offsetTime`、`ExifDateTimeUtils.COMMON_OFFSETS`、时间弹窗偏移列与 `initialOffset` 参数，Android / iOS 都不再写 `OffsetTime*`；新增 `currentUtcOffsetMinutes()`（expect/actual）承担「墙钟 ↔ 时间戳」换算，文件名时间戳解析与「相册显示时间」展示也改用它。`OffsetTime*` 降级为只读标签，仍参与隐私清理与撤销快照（`rawTagOverrides`）。依据：代码 + 单测；`BatchTimePlannerTest` / `WorkbenchStateTest` / `ExifEditorControllerTest` 已同步。
+- 2026-12-05：**修复中文 EXIF 显示成 `??????`**——读路径改为按 `UTF-8 BOM → UTF-16 BOM → UTF-16 零字节分布 → 严格 UTF-8 → GB18030` 探测解码，XMP 走同一字节路径，`UserComment` 先剥 8 字节字符集头再按 UTF-16BE/LE（按汉字命中率挑端序）解码；`UserComment` 标记为不可写回（`NON_ROUNDTRIP_TAGS`），避免撤销时写坏带头字段。新增 `AndroidExifUtf8Test` 的 GBK / UTF-16 / UserComment 用例（共 5 例）。依据：代码 + androidHostTest。
+- 2026-12-05：**修复内置相册 500 张上限（缺口 7）**——`PlatformGallerySource` 改为分页接口（`limit` / `offset` / `bucketId`，每页 `DEFAULT_PAGE_SIZE = 120`），Android 侧**不把 `LIMIT/OFFSET` 拼进 `sortOrder`**（HyperOS 会抛 `Invalid token LIMIT`），改为查询后在游标上跳过 `offset` 行、只读 `limit` 行；`BUCKET_ID` 参与投影；新增 commonMain `GalleryPaging`（`append` / `folders` / `withAllFolder` / `filter`）与 `GalleryPagingTest`（7 例），选图页滚到底部自动续页、失败可重试。依据：代码 + 单测；真机翻页仍需回归（见已知风险）。
+- 2026-12-05：**修复文件夹下拉只列部分相册**——新增 `PlatformGallerySource.loadGalleryFolders()`，Android 只查 `BUCKET_ID` + `BUCKET_DISPLAY_NAME` 两列并累加张数，下拉显示「名称（张数）」且「全部照片」显示可访问总数；选中文件夹后按 `bucketId` 重新从第一页分页（不再在已加载集合里过滤），跨相册多选保持不变。平台接口为空时退回 `GalleryPaging.withAllFolder` 的推导逻辑。依据：代码 + 单测（`GalleryPagingTest` 新增 2 例）；真机待确认。
+  - 本轮验证：`:composeApp:testAndroidHostTest` 63/63、`:androidApp:assembleDebug` 成功（JDK 21）；iOS 未编译验证。

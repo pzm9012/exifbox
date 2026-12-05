@@ -27,6 +27,9 @@ import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -69,7 +72,8 @@ class AndroidExifRepository(
             ?: error("无法打开文件流: ${asset.uriOrPath}")
 
         val latLong = exif.latLong
-        val xmpString = exif.getAttribute(ExifInterface.TAG_XMP).orEmpty()
+        // XMP 是 UTF-8 XML，走字节解码，避免 getAttribute 的 ASCII 解码把中文打成 ??????
+        val xmpString = readExifTextAttribute(exif, ExifInterface.TAG_XMP).orEmpty()
         val isMotionPhoto = xmpString.contains("MotionPhoto", ignoreCase = true) ||
             xmpString.contains("MicroVideo", ignoreCase = true)
 
@@ -137,8 +141,8 @@ class AndroidExifRepository(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_UNDEFINED,
             ).takeIf { it != ExifInterface.ORIENTATION_UNDEFINED },
-            artist = readUtf8Attribute(exif, ExifInterface.TAG_ARTIST)?.takeIf { it.isNotBlank() },
-            software = readUtf8Attribute(exif, ExifInterface.TAG_SOFTWARE)?.takeIf { it.isNotBlank() },
+            artist = readExifTextAttribute(exif, ExifInterface.TAG_ARTIST)?.takeIf { it.isNotBlank() },
+            software = readExifTextAttribute(exif, ExifInterface.TAG_SOFTWARE)?.takeIf { it.isNotBlank() },
         )
 
         val inPlaceWritable = isInPlaceWritableFormat(asset.mimeType, asset.fileName)
@@ -263,7 +267,6 @@ class AndroidExifRepository(
 
         val restorePatch = MetadataPatch(
             newDateTimeOriginal = beforeBundle.structured.dateTimeOriginal,
-            newOffsetTime = beforeBundle.structured.offsetTimeOriginal,
             syncAllTimeFields = false,
             clearLocation = beforeBundle.structured.latitudeWgs84 == null || beforeBundle.structured.longitudeWgs84 == null,
             newLatitudeWgs84 = beforeBundle.structured.latitudeWgs84,
@@ -333,19 +336,21 @@ class AndroidExifRepository(
             }
 
             if (isWritableMediaStoreUri(targetUri)) {
-                syncMediaStoreTimestamps(targetUri, patch)
+                // 应用不写时区：统计 DATE_TAKEN 时沿用照片自带的 OffsetTime（缺失则按设备时区）
+                syncMediaStoreTimestamps(targetUri, patch, readOffsetTimeOriginal(targetUri))
             }
         }
 
-        val renamedUri = if (patch.renameToShootingTime) {
+        val renameOutcome = if (patch.renameToShootingTime) {
             renameMediaToShootingTime(asset, targetUri, patch)
         } else {
-            null
+            RenameOutcome()
         }
         return SaveResult(
             assetId = asset.id,
             success = true,
-            newAssetId = renamedUri?.takeIf { it.toString() != asset.uriOrPath }?.toString(),
+            newAssetId = renameOutcome.newUri?.takeIf { it.toString() != asset.uriOrPath }?.toString(),
+            warningMessage = renameOutcome.warning,
         )
     }
 
@@ -356,6 +361,13 @@ class AndroidExifRepository(
             exif.saveAttributes()
         } ?: error("无法以读写模式打开原图句柄")
     }
+
+    /** 读取照片自带的时区标签，仅用于时间戳换算，不参与写入。 */
+    private fun readOffsetTimeOriginal(uri: Uri): String? = runCatching {
+        contentResolver.openInputStream(uri)?.use { stream ->
+            ExifInterface(stream).getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+        }
+    }.getOrNull()
 
     private fun saveAsNewCopy(
         asset: PhotoAssetRef,
@@ -381,9 +393,10 @@ class AndroidExifRepository(
             // 3. 通过 MediaStore IS_PENDING 原子写入新图
             val sourceInfo = queryMediaStoreInfo(sourceUri)
             val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
+            val existingOffset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
             val epochMs = when {
                 patch.newDateTimeOriginal != null ->
-                    parseExifDateToEpochMs(patch.newDateTimeOriginal, patch.newOffsetTime)
+                    parseExifDateToEpochMs(patch.newDateTimeOriginal, existingOffset)
                 isTimeCleared -> null
                 else -> sourceInfo.dateTakenMs
             }
@@ -464,14 +477,6 @@ class AndroidExifRepository(
             }
         }
 
-        patch.newOffsetTime?.let { offset ->
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
-            if (patch.syncAllTimeFields) {
-                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, offset)
-                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, offset)
-            }
-        }
-
         if (patch.clearLocation) {
             clearGpsTags(exif)
         } else if (patch.newLatitudeWgs84 != null && patch.newLongitudeWgs84 != null) {
@@ -495,10 +500,10 @@ class AndroidExifRepository(
         }
         patch.rawTagOverrides.forEach { (tag, value) ->
             if (tag !in PROTECTED_TAGS) {
-                if (tag in UTF8_TEXT_TAGS) {
-                    setUtf8Attribute(exif, tag, value)
-                } else {
-                    exif.setAttribute(tag, value)
+                when {
+                    tag == ExifInterface.TAG_XMP -> setUtf8XmpAttribute(exif, value)
+                    tag in TEXT_TAGS -> setUtf8Attribute(exif, tag, value)
+                    else -> exif.setAttribute(tag, value)
                 }
             }
         }
@@ -512,8 +517,8 @@ class AndroidExifRepository(
         }
     }
 
-    private fun syncMediaStoreTimestamps(uri: Uri, patch: MetadataPatch) {
-        val epochMs = parseExifDateToEpochMs(patch.newDateTimeOriginal, patch.newOffsetTime) ?: return
+    private fun syncMediaStoreTimestamps(uri: Uri, patch: MetadataPatch, offsetTime: String?) {
+        val epochMs = parseExifDateToEpochMs(patch.newDateTimeOriginal, offsetTime) ?: return
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DATE_TAKEN, epochMs)
             put(MediaStore.Images.Media.DATE_MODIFIED, epochMs / 1000L)
@@ -535,11 +540,20 @@ class AndroidExifRepository(
         }
     }
 
+    private data class RenameOutcome(
+        val newUri: Uri? = null,
+        val warning: String? = null,
+    )
+
+    /**
+     * 按拍摄时间重命名文件。
+     * 返回 [RenameOutcome]：无变化时两者皆空；失败时给出中文原因，避免「保存成功但名字没变」。
+     */
     private fun renameMediaToShootingTime(
         asset: PhotoAssetRef,
         targetUri: Uri,
         patch: MetadataPatch,
-    ): Uri? {
+    ): RenameOutcome {
         val effectiveExifTime = patch.newDateTimeOriginal
             ?: runCatching {
                 contentResolver.openInputStream(targetUri)?.use { stream ->
@@ -550,28 +564,34 @@ class AndroidExifRepository(
                 }
             }.getOrNull()
         val newName = ExifDateTimeUtils.buildShootingTimeFileName(effectiveExifTime, asset.fileName)
-            ?: return null
-        if (newName == asset.fileName) return null
+            ?: return RenameOutcome(warning = "未解析到拍摄时间，未重命名文件")
+        if (newName == asset.fileName) return RenameOutcome()
 
         return when {
             isWritableMediaStoreUri(targetUri) -> {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, newName)
                 }
-                try {
+                val updatedRows = runCatching {
                     contentResolver.update(targetUri, values, null, null)
-                } catch (_: Throwable) {
+                }.getOrNull()
+                if (updatedRows != null && updatedRows > 0) {
+                    RenameOutcome()
+                } else {
+                    RenameOutcome(warning = "重命名为 $newName 失败（媒体库未接受改名）")
                 }
-                null
             }
             isDirectSafDocumentUri(context, targetUri) -> {
-                try {
+                val renamedUri = runCatching {
                     DocumentsContract.renameDocument(contentResolver, targetUri, newName)
-                } catch (_: Throwable) {
-                    null
+                }.getOrNull()
+                if (renamedUri != null) {
+                    RenameOutcome(newUri = renamedUri)
+                } else {
+                    RenameOutcome(warning = "重命名为 $newName 失败（文档提供方拒绝改名）")
                 }
             }
-            else -> null
+            else -> RenameOutcome(warning = "当前来源不支持重命名文件")
         }
     }
 
@@ -673,17 +693,19 @@ class AndroidExifRepository(
     ): List<RawMetadataTag> {
         val tags = mutableListOf<RawMetadataTag>()
         INSPECTED_TAGS.forEach { (group, tag) ->
-            val value = if (tag in UTF8_TEXT_TAGS) {
-                readUtf8Attribute(exif, tag)
-            } else {
-                exif.getAttribute(tag)
+            val value = when {
+                tag == ExifInterface.TAG_USER_COMMENT ->
+                    decodeUserCommentBytes(runCatching { exif.getAttributeBytes(tag) }.getOrNull())
+                        ?: exif.getAttribute(tag)
+                tag in TEXT_TAGS -> readExifTextAttribute(exif, tag)
+                else -> exif.getAttribute(tag)
             } ?: return@forEach
             tags += RawMetadataTag(
                 group = group,
                 key = tag,
                 displayValue = value,
                 rawValue = value,
-                isWritable = canWrite && tag !in PROTECTED_TAGS,
+                isWritable = canWrite && tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS,
             )
         }
 
@@ -775,7 +797,11 @@ class AndroidExifRepository(
     companion object {
         private const val IFD_FORMAT_STRING = 2
 
-        private val UTF8_TEXT_TAGS = setOf(
+        /**
+         * 需要按「字节 → 多编码探测」读取的文本类 STRING 标签。
+         * androidx ExifInterface 对 STRING 类型一律按 US-ASCII 解码，中文会变成 `??????`。
+         */
+        internal val TEXT_TAGS = setOf(
             ExifInterface.TAG_ARTIST,
             ExifInterface.TAG_SOFTWARE,
             ExifInterface.TAG_COPYRIGHT,
@@ -787,51 +813,208 @@ class AndroidExifRepository(
             ExifInterface.TAG_LENS_MODEL,
         )
 
+        /** 读得出但写不回原字节的标签：撤销时不参与快照恢复，避免把二进制/带头的字段写坏。 */
+        internal val NON_ROUNDTRIP_TAGS = setOf(ExifInterface.TAG_USER_COMMENT)
+
+        private val GB18030: Charset? = runCatching { Charset.forName("GB18030") }.getOrNull()
+
         /**
-         * androidx ExifInterface 默认用 US-ASCII 解码 STRING 类型标签，会导致中文变乱码或丢失；
-         * 通过公开的 getAttributeBytes 按 UTF-8 解码可正常读取其他软件或本应用写入的中文。
+         * 解码 EXIF 文本标签的原始字节。
+         *
+         * 探测顺序：UTF-8 BOM → UTF-16 BOM → UTF-16 零字节分布 → UTF-8 严格解码 → GB18030。
+         * UTF-8 之外的兜底是为了兼容国产相机/修图 App 写入的 GBK 文本，以及部分工具写入的 UTF-16。
+         * 全部失败时返回 null，由调用方退回 `ExifInterface.getAttribute`（ASCII）。
          */
-        internal fun decodeUtf8ExifBytes(rawBytes: ByteArray?): String? {
+        internal fun decodeExifTextBytes(rawBytes: ByteArray?): String? {
             if (rawBytes == null || rawBytes.isEmpty()) return null
-            var end = rawBytes.size
-            while (end > 0 && rawBytes[end - 1] == 0.toByte()) {
-                end -= 1
+
+            if (rawBytes.size >= 3 &&
+                rawBytes[0] == 0xEF.toByte() &&
+                rawBytes[1] == 0xBB.toByte() &&
+                rawBytes[2] == 0xBF.toByte()
+            ) {
+                return decodeStrict(rawBytes.copyOfRange(3, rawBytes.size), Charsets.UTF_8)
             }
+            if (rawBytes.size >= 2) {
+                if (rawBytes[0] == 0xFF.toByte() && rawBytes[1] == 0xFE.toByte()) {
+                    return decodeUtf16(rawBytes, littleEndian = true)
+                }
+                if (rawBytes[0] == 0xFE.toByte() && rawBytes[1] == 0xFF.toByte()) {
+                    return decodeUtf16(rawBytes, littleEndian = false)
+                }
+            }
+            detectUtf16Endianness(rawBytes)?.let { littleEndian ->
+                return decodeUtf16(rawBytes, littleEndian)
+            }
+
+            var end = rawBytes.size
+            while (end > 0 && rawBytes[end - 1] == 0.toByte()) end -= 1
             if (end <= 0) return null
-            val decoded = rawBytes.copyOfRange(0, end).toString(Charsets.UTF_8)
-            return decoded.takeIf { !it.contains('\uFFFD') }
+            val trimmed = rawBytes.copyOfRange(0, end)
+            decodeStrict(trimmed, Charsets.UTF_8)?.let { return it }
+            GB18030?.let { charset ->
+                decodeStrict(trimmed, charset)
+                    ?.takeIf { decoded -> decoded.none(::isUnprintableChar) }
+                    ?.let { return it }
+            }
+            return null
         }
 
-        internal fun readUtf8Attribute(exif: ExifInterface, tag: String): String? {
-            val rawBytes = try {
-                exif.getAttributeBytes(tag)
-            } catch (_: Throwable) {
-                null
+        /**
+         * EXIF `UserComment` 前 8 字节是字符集头（`ASCII\0\0\0` / `UNICODE\0` / `JIS\0\0\0\0\0`），
+         * 需要先剥掉再按实际编码解码，否则中文同样会显示成 `??????`。
+         * 规范里 `UNICODE` 是 UTF-16BE，但 Windows/部分国产工具写的是 LE，按汉字命中率兜底。
+         */
+        internal fun decodeUserCommentBytes(rawBytes: ByteArray?): String? {
+            if (rawBytes == null || rawBytes.isEmpty()) return null
+            if (rawBytes.size > 8) {
+                val header = String(rawBytes.copyOfRange(0, 8), Charsets.US_ASCII)
+                val payload = rawBytes.copyOfRange(8, rawBytes.size)
+                if (header.startsWith("UNICODE")) {
+                    return decodeUtf16PreferringCjk(payload) ?: decodeExifTextBytes(payload)
+                }
+                if (header.startsWith("ASCII") || header.startsWith("JIS")) {
+                    return decodeExifTextBytes(payload)
+                }
             }
-            return decodeUtf8ExifBytes(rawBytes) ?: exif.getAttribute(tag)
+            return decodeExifTextBytes(rawBytes)
+        }
+
+        /** UTF-16 无 BOM 时两种端序都能「解码成功」，按汉字数量挑更可信的一种（BE 优先）。 */
+        private fun decodeUtf16PreferringCjk(rawPayload: ByteArray): String? {
+            var end = rawPayload.size
+            while (end - 2 >= 0 && rawPayload[end - 1] == 0.toByte() && rawPayload[end - 2] == 0.toByte()) {
+                end -= 2
+            }
+            if (end <= 0) return null
+            val payload = rawPayload.copyOfRange(0, end)
+            val bigEndian = decodeStrict(payload, Charsets.UTF_16BE)
+            val littleEndian = decodeStrict(payload, Charsets.UTF_16LE)
+            if (bigEndian == null) return littleEndian
+            if (littleEndian == null) return bigEndian
+            val bigEndianCjk = bigEndian.count { it.code in 0x4E00..0x9FFF }
+            val littleEndianCjk = littleEndian.count { it.code in 0x4E00..0x9FFF }
+            return if (littleEndianCjk > bigEndianCjk) littleEndian else bigEndian
+        }
+
+        internal fun readExifTextAttribute(exif: ExifInterface, tag: String): String? {
+            val rawBytes = runCatching { exif.getAttributeBytes(tag) }.getOrNull()
+            return decodeExifTextBytes(rawBytes) ?: exif.getAttribute(tag)
+        }
+
+        private fun decodeStrict(bytes: ByteArray, charset: Charset): String? {
+            if (bytes.isEmpty()) return null
+            return runCatching {
+                charset.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            }.getOrNull()
+        }
+
+        private fun isUnprintableChar(ch: Char): Boolean =
+            ch.isISOControl() && ch != '\t' && ch != '\n' && ch != '\r'
+
+        /** 无 BOM 的 UTF-16：ASCII 字符占一半 0x00，按零字节落在奇/偶位判断端序。 */
+        private fun detectUtf16Endianness(bytes: ByteArray): Boolean? {
+            if (bytes.size < 4 || bytes.size % 2 != 0) return null
+            var oddZeros = 0
+            var evenZeros = 0
+            for (index in bytes.indices) {
+                if (bytes[index] == 0.toByte()) {
+                    if (index % 2 == 0) evenZeros++ else oddZeros++
+                }
+            }
+            val half = bytes.size / 2
+            return when {
+                oddZeros >= half / 2 && evenZeros == 0 -> true
+                evenZeros >= half / 2 && oddZeros == 0 -> false
+                else -> null
+            }
+        }
+
+        private fun decodeUtf16(bytes: ByteArray, littleEndian: Boolean): String? {
+            val hasBom = bytes.size >= 2 && (
+                (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) ||
+                    (bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte())
+                )
+            val start = if (hasBom) 2 else 0
+            var end = bytes.size
+            while (end - 2 >= start && bytes[end - 1] == 0.toByte() && bytes[end - 2] == 0.toByte()) {
+                end -= 2
+            }
+            if (end - start < 2) return null
+            val charset = if (littleEndian) Charsets.UTF_16LE else Charsets.UTF_16BE
+            return decodeStrict(bytes.copyOfRange(start, end), charset)
         }
 
         /**
          * androidx ExifInterface.setAttribute 对 STRING 标签按 US-ASCII 编码，非 ASCII 字符会被写成 '?'；
          * 含非 ASCII 字符时替换为等价的 UTF-8 字节 ExifAttribute，兼容主流相册与 EXIF 工具。
          */
+        private const val IFD_FORMAT_BYTE = 1
+
+        private val exifAttributeCtor by lazy {
+            runCatching {
+                val attrClass = Class.forName("androidx.exifinterface.media.ExifInterface\$ExifAttribute")
+                attrClass.getDeclaredConstructor(
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    ByteArray::class.java,
+                ).apply { isAccessible = true }
+            }.getOrNull()
+        }
+
+        private val exifAttributesField by lazy {
+            runCatching {
+                ExifInterface::class.java.getDeclaredField("mAttributes").apply { isAccessible = true }
+            }.getOrNull()
+        }
+
+        private val exifSeparateXmpField by lazy {
+            runCatching {
+                ExifInterface::class.java.getDeclaredField("mXmpFromSeparateMarker").apply { isAccessible = true }
+            }.getOrNull()
+        }
+
         @Suppress("UNCHECKED_CAST")
         internal fun setUtf8Attribute(exif: ExifInterface, tag: String, value: String) {
             exif.setAttribute(tag, value)
             if (value.none { it.code > 0x7F }) return
             try {
+                val ctor = exifAttributeCtor ?: return
+                val field = exifAttributesField ?: return
                 val utf8Bytes = (value + '\u0000').toByteArray(Charsets.UTF_8)
-                val attrClass = Class.forName("androidx.exifinterface.media.ExifInterface\$ExifAttribute")
-                val ctor = attrClass.getDeclaredConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, ByteArray::class.java)
-                ctor.isAccessible = true
                 val utf8Attr = ctor.newInstance(IFD_FORMAT_STRING, utf8Bytes.size, utf8Bytes)
-
-                val mAttributesField = ExifInterface::class.java.getDeclaredField("mAttributes")
-                mAttributesField.isAccessible = true
-                val maps = mAttributesField.get(exif) as? Array<MutableMap<String, Any>> ?: return
+                val maps = field.get(exif) as? Array<MutableMap<String, Any>> ?: return
                 for (map in maps) {
                     if (map.containsKey(tag)) {
                         map[tag] = utf8Attr
+                    }
+                }
+            } catch (_: Throwable) {
+                // 反射不可用时保留默认 setAttribute 行为，避免崩溃
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        internal fun setUtf8XmpAttribute(exif: ExifInterface, value: String) {
+            exif.setAttribute(ExifInterface.TAG_XMP, value)
+            if (value.none { it.code > 0x7F }) return
+            try {
+                val ctor = exifAttributeCtor ?: return
+                val utf8Bytes = value.toByteArray(Charsets.UTF_8)
+                val utf8Attr = ctor.newInstance(IFD_FORMAT_BYTE, utf8Bytes.size, utf8Bytes)
+                exifSeparateXmpField?.let { sepField ->
+                    if (sepField.get(exif) != null) {
+                        sepField.set(exif, utf8Attr)
+                    }
+                }
+                val maps = exifAttributesField?.get(exif) as? Array<MutableMap<String, Any>> ?: return
+                for (map in maps) {
+                    if (map.containsKey(ExifInterface.TAG_XMP)) {
+                        map[ExifInterface.TAG_XMP] = utf8Attr
                     }
                 }
             } catch (_: Throwable) {
@@ -857,6 +1040,8 @@ class AndroidExifRepository(
          */
         fun resolveDocumentMediaStoreUri(context: Context, uri: Uri): Uri? {
             if (isWritableMediaStoreUri(uri)) return uri
+            // 系统 Photo Picker 代理 URI 严格保持只读，不通过 getMediaUri 旁路还原
+            if (isMediaStoreUri(uri)) return null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val viaApi = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
                 if (viaApi != null && isWritableMediaStoreUri(viaApi)) {

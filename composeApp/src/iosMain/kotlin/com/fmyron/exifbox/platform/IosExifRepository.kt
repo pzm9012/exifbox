@@ -18,6 +18,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.useContents
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -257,9 +258,11 @@ class IosExifRepository : PlatformExifRepository {
                     errorMessage = "当前分享来源未关联系统相册原图，仅支持存为新图",
                 )
             }
-            return@withContext runCatching {
+            return@withContext try {
                 updateAssetTimeAndLocationInPlace(asset.id, phAsset, patch, overrideCreationDate = null)
-            }.getOrElse { throwable ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (throwable: Throwable) {
                 SaveResult(
                     assetId = asset.id,
                     success = false,
@@ -280,7 +283,7 @@ class IosExifRepository : PlatformExifRepository {
         }
 
         // 3. 存为新图：使用 CGImageDestinationCopyImageSource 零重编码拷贝图像流并替换元数据
-        runCatching {
+        try {
             val sourceData = if (phAsset != null) {
                 requestOriginalImageData(phAsset, null)
             } else {
@@ -291,7 +294,7 @@ class IosExifRepository : PlatformExifRepository {
             val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
             val newCreationDate = when {
                 patch.newDateTimeOriginal != null ->
-                    parseExifDateToNsDate(patch.newDateTimeOriginal, patch.newOffsetTime)
+                    parseExifDateToNsDate(patch.newDateTimeOriginal, null)
                 isTimeCleared -> null
                 else -> phAsset?.creationDate
             }
@@ -311,7 +314,9 @@ class IosExifRepository : PlatformExifRepository {
                 success = true,
                 newAssetId = newLocalId,
             )
-        }.getOrElse { throwable ->
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (throwable: Throwable) {
             SaveResult(
                 assetId = asset.id,
                 success = false,
@@ -335,7 +340,6 @@ class IosExifRepository : PlatformExifRepository {
 
         val restorePatch = MetadataPatch(
             newDateTimeOriginal = beforeBundle.structured.dateTimeOriginal,
-            newOffsetTime = beforeBundle.structured.offsetTimeOriginal,
             clearLocation = beforeBundle.structured.latitudeWgs84 == null || beforeBundle.structured.longitudeWgs84 == null,
             newLatitudeWgs84 = beforeBundle.structured.latitudeWgs84,
             newLongitudeWgs84 = beforeBundle.structured.longitudeWgs84,
@@ -359,7 +363,7 @@ class IosExifRepository : PlatformExifRepository {
         patch: MetadataPatch,
         overrideCreationDate: NSDate?,
     ): SaveResult = suspendCancellableCoroutine { cont ->
-        val parsedDate = parseExifDateToNsDate(patch.newDateTimeOriginal, patch.newOffsetTime)
+        val parsedDate = parseExifDateToNsDate(patch.newDateTimeOriginal, null)
             ?: overrideCreationDate
         PHPhotoLibrary.sharedPhotoLibrary().performChanges(
             changeBlock = {
@@ -406,11 +410,20 @@ class IosExifRepository : PlatformExifRepository {
         try {
             val uti = CGImageSourceGetType(imageSource) ?: error("无法识别图片 UTI 格式")
             val existingMetadata = CGImageSourceCopyMetadataAtIndex(imageSource, 0u, null)
-            val savedOrientationTag = existingMetadata?.let { existing ->
-                withCFString("tiff:Orientation") { cfPath ->
-                    CGImageMetadataCopyTagWithPath(existing, null, cfPath)
+            val protectedPaths = listOf(
+                "tiff:Orientation",
+                "exif:ColorSpace",
+                "exif:PixelXDimension",
+                "exif:PixelYDimension",
+            )
+            val savedProtectedTags = existingMetadata?.let { existing ->
+                protectedPaths.mapNotNull { path ->
+                    val tag = withCFString(path) { cfPath ->
+                        CGImageMetadataCopyTagWithPath(existing, null, cfPath)
+                    }
+                    if (tag != null) path to tag else null
                 }
-            }
+            }.orEmpty()
 
             val isFullWipe = patch.clearsAllMetadata()
             val mutableMetadata = when {
@@ -421,11 +434,12 @@ class IosExifRepository : PlatformExifRepository {
 
             try {
                 if (isFullWipe) {
-                    if (savedOrientationTag != null) {
-                        withCFString("tiff:Orientation") { cfPath ->
-                            CGImageMetadataSetTagWithPath(mutableMetadata, null, cfPath, savedOrientationTag)
+                    savedProtectedTags.forEach { (path, tag) ->
+                        withCFString(path) { cfPath ->
+                            CGImageMetadataSetTagWithPath(mutableMetadata, null, cfPath, tag)
                         }
-                    } else {
+                    }
+                    if (savedProtectedTags.none { it.first == "tiff:Orientation" }) {
                         val orientationNum =
                             (readImageProperties(sourceData)[kCGImagePropertyOrientation.toKotlinString()] as? NSNumber)
                                 ?.intValue
@@ -447,23 +461,13 @@ class IosExifRepository : PlatformExifRepository {
                     }
                 }
 
-                patch.newOffsetTime?.let { offset ->
-                    setMetadataString(mutableMetadata, "exif:OffsetTimeOriginal", offset)
-                    if (patch.syncAllTimeFields) {
-                        setMetadataString(mutableMetadata, "exif:OffsetTimeDigitized", offset)
-                        setMetadataString(mutableMetadata, "exif:OffsetTime", offset)
-                    }
-                }
-
                 if (patch.clearLocation) {
                     removeGpsMetadataPaths(mutableMetadata)
                 } else if (patch.newLatitudeWgs84 != null && patch.newLongitudeWgs84 != null) {
-                    val (latCoord, latRef) = formatExifGpsCoord(patch.newLatitudeWgs84, "N", "S")
-                    val (lonCoord, lonRef) = formatExifGpsCoord(patch.newLongitudeWgs84, "E", "W")
+                    val latCoord = formatXmpGpsCoord(patch.newLatitudeWgs84, "N", "S")
+                    val lonCoord = formatXmpGpsCoord(patch.newLongitudeWgs84, "E", "W")
                     setMetadataString(mutableMetadata, "exif:GPSLatitude", latCoord)
-                    setMetadataString(mutableMetadata, "exif:GPSLatitudeRef", latRef)
                     setMetadataString(mutableMetadata, "exif:GPSLongitude", lonCoord)
-                    setMetadataString(mutableMetadata, "exif:GPSLongitudeRef", lonRef)
                 }
 
                 if (patch.clearArtist) {
@@ -530,7 +534,7 @@ class IosExifRepository : PlatformExifRepository {
                 }
             } finally {
                 CFRelease(mutableMetadata)
-                if (savedOrientationTag != null) CFRelease(savedOrientationTag)
+                savedProtectedTags.forEach { (_, tag) -> CFRelease(tag) }
                 if (existingMetadata != null) CFRelease(existingMetadata)
             }
         } finally {
@@ -779,12 +783,15 @@ class IosExifRepository : PlatformExifRepository {
         ).forEach { removeMetadataPath(metadata, it) }
     }
 
-    private fun formatExifGpsCoord(decimalDegrees: Double, posRef: String, negRef: String): Pair<String, String> {
+    /** 按 XMP GPSCoordinate 规范格式化为 DDD,MM.mmmmmmK，避免原始 Double 浮点尾数。 */
+    private fun formatXmpGpsCoord(decimalDegrees: Double, posRef: String, negRef: String): String {
         val ref = if (decimalDegrees >= 0.0) posRef else negRef
         val absVal = abs(decimalDegrees)
         val deg = absVal.toInt()
-        val min = (absVal - deg) * 60.0
-        return "$deg,$min$ref" to ref
+        val totalMicroMin = ((absVal - deg) * 60.0 * 1_000_000.0).roundToInt()
+        val wholeMin = totalMicroMin / 1_000_000
+        val fracMin = (totalMicroMin % 1_000_000).toString().padStart(6, '0')
+        return "$deg,$wholeMin.$fracMin$ref"
     }
 
     private fun parseExifDateToNsDate(exifDate: String?, offsetTime: String?): NSDate? {

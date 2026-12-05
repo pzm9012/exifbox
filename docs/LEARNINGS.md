@@ -59,7 +59,17 @@
 现象：App 改包名后新旧版本可共存，但分享扩展通过旧 Scheme 拉起主 App 时可能命中旧版本，导致导入无反应。
 做法：Bundle ID / App Group / URL Scheme 一起改（如 `exifbox://import`），并同步 Share Extension、Kotlin 桥接与文档；改完在装有旧版本的设备上验证。
 
-**A12. Photo Picker 的 DISPLAY_NAME 可能是数字 ID**
+**A13. `miuix-blur` 的 minSdk 是 33，必须靠 `tools:overrideLibrary` 放行**
+现象：加 `libs.miuix.blur` 后清单合并报错（库 minSdk 33 > 应用 minSdk 26）；加 `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 后能编过。
+原因：该 AAR 的 `AndroidManifest` 声明 `minSdkVersion=33`，而 `isRuntimeShaderSupported()` 实际就是 `Build.VERSION.SDK_INT >= 33`。
+做法：模糊只在 `rememberTopBarBackdrop()`（判断 `isRuntimeShaderSupported()`）之后才调用，全站 8 个页面都走这一入口；**不要在别处直接调 `textureBlur` / `rememberLayerBackdrop`**，overrideLibrary 让构建期不再拦 minSdk 冲突。API 26 / 31 真机需各回归一次（待验证）。
+
+**A14. 非 macOS 主机的 `git fetch` / Gradle 可能因沙箱与 TLS 环境失败**
+现象：`git fetch` 报 `ssh.exe: couldn't create signal pipe, Win32 error 5`；`gradlew` 报无法写 `~/.gradle/...zip.lck`；首次拉取 `miuix-blur` 时 `Could not resolve` 并伴随 TLS handshake 报错。
+原因：MSYS 版 `ssh` 在受限令牌下建不了 signal pipe；Gradle 需要写用户级缓存；新依赖未命中缓存时要联网。
+做法：`GIT_SSH` 指向原生 Windows OpenSSH（`C:\Windows\System32\OpenSSH\ssh.exe`）；Gradle 在 `~/.gradle` 需要写权限；依赖解析失败先重试一次，仍失败再清 `composeApp/build/kotlin` 并 `gradlew --stop`。这些是环境问题，不要改工程配置去绕。
+
+**A15. Photo Picker 的 DISPLAY_NAME 可能是数字 ID**
 现象：Android 13+ 系统照片选择器返回的 URI 用 `OpenableColumns.DISPLAY_NAME` 查询，有时拿到的是数字 ID，界面只剩「10000」这类名称。
 做法：优先把 picker URI 转成 `MediaStore.getMediaUri` 的底层 URI，再依次查 `PickerMediaColumns.DISPLAY_NAME`、`PickerMediaColumns.DATA`、`OpenableColumns.DISPLAY_NAME`；按 basename 拒绝纯数字短名称，最后兜底 `照片.<ext>`。不要用 URI 的 `lastPathSegment` 当文件名。SAF 文件选择器仍用 `OpenableColumns`。
 
@@ -100,6 +110,19 @@
 原因：`kCGImageDestinationMergeMetadata = true` 会把源文件元数据合并进来，覆盖你的删除。
 做法：全清场景置 `false`；局部修改保持 `true` 以保留未改动的标签。见 `IosExifRepository.rewriteMetadataLosslessly`。
 
+**B8. androidx `ExifInterface` 的 STRING 标签只按 US-ASCII 读，中文会变 `??????`**
+现象：中文作者名 / 描述 / XMP 在应用里显示成 `??????`。
+原因：`getAttribute` 对 STRING 类型按 ASCII 解码；`setAttribute` 写时也按 ASCII 编码，非 ASCII 字符被替换。另外第三方 App 写入的编码并不统一：国产相机/修图 App 常用 GBK，部分 Windows 工具用 UTF-16（`UserComment` 还带 8 字节字符集头）。
+做法：
+- 读：走公开的 `getAttributeBytes`，按 `UTF-8 BOM → UTF-16 BOM → UTF-16 零字节分布 → 严格 UTF-8 → GB18030` 顺序探测（`AndroidExifRepository.decodeExifTextBytes`）；XMP 同一路径；`UserComment` 先剥 8 字节头再按 UTF-16BE/LE（按汉字命中率挑端序）解码（`decodeUserCommentBytes`）。
+- 写：先 `setAttribute`，再用反射把 `mAttributes` 里对应条目替换成 UTF-8 字节的 `ExifAttribute`（`setUtf8Attribute`）。反射依赖 `androidx.exifinterface` 的私有字段名，release 混淆或升级版本前必须复核——`androidHostTest` 里的 `AndroidExifUtf8Test` 会在字段/构造器消失时先失败。
+- `UserComment` 只读不写（`NON_ROUNDTRIP_TAGS`）：它带格式头，回写容易破坏原始字节，撤销快照里不参与恢复。
+
+**B9. 重命名是「成功保存」里的隐性失败点**
+现象：保存提示成功，但文件名没变。
+原因：`MediaStore.DISPLAY_NAME` 更新、`DocumentsContract.renameDocument` 都可能静默失败/返回 null，原实现把异常吞掉后仍返回 `success = true`。
+做法：重命名单独返回 `RenameOutcome(warning)`，写回成功后把原因塞进 `SaveResult.warningMessage`，由 `ExifEditorController` 汇总到状态栏与 Toast（见 `renameMediaToShootingTime`）。
+
 ## C. Android 权限与存储
 
 **C1. 分区存储写原图有两套授权机制**
@@ -131,6 +154,16 @@
 现象：EXIF 已改成功，但相册排序没变。
 原因：`update` 可能被系统忽略，`DATA` 路径查询在部分设备上返回空。
 做法：这两步包 `runCatching`，不当作写回成功判据；成功后重新 `readMetadata` 刷新界面，让用户看到真实结果。
+
+**C7. 相册分页：不要把 LIMIT/OFFSET 拼进 sortOrder**
+现象：内置相册打开就报「相册读取失败：Invalid token LIMIT」（真机 HyperOS 复现）。
+原因：`ContentResolver.query` 没有 offset 参数，之前把 `LIMIT n OFFSET m` 拼进 `sortOrder`；部分 MediaProvider 会校验排序串并直接抛 `SQLiteException("Invalid token LIMIT")`。
+做法：`sortOrder` 只放真实排序字段（`DATE_TAKEN DESC, DATE_MODIFIED DESC, _ID DESC`），分页在游标上做：跳过 `offset` 行、只映射 `limit` 行后 `break`（跨进程游标按 CursorWindow 增量取窗，不会一次把全库读进内存）。每页 `PlatformGallerySource.DEFAULT_PAGE_SIZE`，返回条数小于页大小即到底；合并用 `GalleryPaging.append` 按 id 去重（并发插入/删除时 offset 漂移也不会产生重复 key）。文件夹筛选用 `BUCKET_ID`（`selection = "BUCKET_ID = ?"`，与照片分页同一套游标切片），显示名只用 `BUCKET_DISPLAY_NAME`。
+
+**C8. 文件夹清单不能从「已加载的一页照片」推导**
+现象：内置相册下拉里只列出最近加载的几张照片所属的相册，老相册看不到。
+原因：文件夹列表若由 `photos` 推导，就会受分页范围限制。
+做法：单独提供 `loadGalleryFolders()`，只查 `BUCKET_ID` + `BUCKET_DISPLAY_NAME` 两列并逐行累加张数（同样靠 CursorWindow 增量取窗）；下拉项显示「名称（张数）」，「全部照片」的张数取各相册之和。UI 侧 `GalleryPaging.withAllFolder()` 负责拼接；平台清单为空时退回用已加载照片推导（`GalleryPaging.folders`）。选文件夹后按 `bucketId` 重新从第一页查，而不是在已加载集合里过滤。
 
 ## D. iOS 权限与相册
 
@@ -169,7 +202,7 @@
 **E2. EXIF 时间没有时区**
 现象：同一张照片在不同时区打开，显示时间差 8 小时。
 原因：`DateTimeOriginal` 是本地墙钟时间，时区信息在 `OffsetTimeOriginal`。
-做法：解析/格式化统一走 `ExifDateTimeUtils`，用偏移换算 epoch；写入时默认同步三个时间字段与时区（`syncAllTimeFields`）。UI 端日/月选择必须跨月 clamp（`NumberPicker` 已按 `daysInMonth` 限制）。
+做法：解析/格式化统一走 `ExifDateTimeUtils`；写入时同步三个时间字段（`syncAllTimeFields`），**不写 `OffsetTime*`**——产品决定不提供时区编辑（见 PROGRESS），换算时间戳一律用 `currentUtcOffsetMinutes()`（设备当前时区）。UI 端日/月选择必须跨月 clamp（`NumberPicker` 已按 `daysInMonth` 限制）。
 
 **E3. 文件名时间规则要防「假匹配」**
 现象：`vacation_cover.jpg` 被解析出时间；`IMG_20230229_120000.jpg` 被当成合法日期。
@@ -179,7 +212,11 @@
 **E4. 相对时间偏移是墙钟算术，不要掺时区**
 现象：实现「+1 天」时若先按 `OffsetTimeOriginal` 转绝对时刻再转回，结果会差几个小时，跨时区照片更乱。
 原因：`DateTimeOriginal` 是本地墙钟时间，用户要的是同一面钟上的加减；时区只影响绝对时刻，不影响「晚 1 小时」这件事。
-做法：`ExifDateTimeUtils.addSeconds` 按「civil 日期 → 天序号 → 秒 → 加偏移 → civil 日期」计算，不读时区；需要改时区时单独写 `OffsetTimeOriginal`。
+做法：`ExifDateTimeUtils.addSeconds` 按「civil 日期 → 天序号 → 秒 → 加偏移 → civil 日期」计算，不读时区。照片原有的 `OffsetTime*` 原样保留，应用只读不写。
+
+**E5. 「删掉时区编辑」必须连契约一起删，否则会留下半截实现**
+现象：删了时间弹窗的时区滚轮，但 `MetadataPatch.newOffsetTime`、`BatchTimePlan.offsetTime`、`COMMON_OFFSETS` 还在，UI 传空串、控制器转 null，`OffsetTime*` 永远不写，属于「看起来支持、实际不生效」。
+做法：决定不提供时区能力时，连同 `MetadataPatch` 字段、`BatchTimePlan` 字段、UI 参数与常量一起删掉，并把换算收敛到 `currentUtcOffsetMinutes()`；只保留 `parseOffsetMinutes` 用于**读取**既有照片的时区标签做展示/时间戳换算。
 
 ## F. 测试与验证
 

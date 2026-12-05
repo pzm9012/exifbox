@@ -48,6 +48,7 @@ import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -77,14 +78,25 @@ fun PhotoViewerScreen(
         initialPage = safeInitialPage,
         pageCount = { assets.size.coerceAtLeast(1) },
     )
-    val thumbListState = rememberLazyListState()
+    // 初始直接定位到目标索引，避免打开靠后照片时从 0 动画滚到 N 引发大量中间缩略图解码卡顿
+    val thumbListState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitialPage)
     var isCurrentZoomed by remember { mutableStateOf(false) }
     var showChrome by remember { mutableStateOf(true) }
+    var isFirstPageSync by remember { mutableStateOf(true) }
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentZoomed = false
+        if (isFirstPageSync) {
+            isFirstPageSync = false
+            return@LaunchedEffect
+        }
         if (assets.size > 1) {
-            thumbListState.animateScrollToItem(pagerState.currentPage)
+            val distance = abs(pagerState.currentPage - thumbListState.firstVisibleItemIndex)
+            if (distance > 10) {
+                thumbListState.scrollToItem(pagerState.currentPage)
+            } else {
+                thumbListState.animateScrollToItem(pagerState.currentPage)
+            }
         }
     }
 

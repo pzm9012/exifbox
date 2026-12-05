@@ -38,7 +38,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 平台层读取单张照片时一次性组装「结构化摘要 + 原始扁平字典」，切换视图不重复读盘。
 
 1. **可视化视图（日常整理）**
-   - 时间面板：`DateTimeOriginal` / `CreateDate` / `ModifyDate` / `OffsetTimeOriginal`，以及相册显示时间与文件修改时间；默认「联动同步全部时间字段 + 写入时区」。
+   - 时间面板：`DateTimeOriginal` / `CreateDate` / `ModifyDate`，以及相册显示时间与文件修改时间；默认「联动同步全部时间字段」。**应用不提供时区编辑**：`OffsetTime*` 只读，换算时区时使用设备当前时区。
    - 位置面板：经纬度 + 逆地理名称（可选）+ 地图选点/清空（地图待实现，见 PROGRESS）。
    - 拍摄与文件摘要：机身/镜头、焦距、光圈、快门、ISO、闪光灯、分辨率、格式、体积、是否实况/动态。
 2. **原始数据列表（专业用户）**
@@ -48,7 +48,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 
 ### 2.3 批量处理场景
 
-1. **相对时间偏移**：统一加/减天、时、分、秒（修时区、夏令时）。
+1. **相对时间偏移**：统一加/减天、时、分、秒（修正相机时间漂移、时区误设造成的整体偏差）。
 2. **统一设置时间 + 按序递增**：基准时间 + 每张递增 N 秒（默认 1 秒），保证系统相册排序不变。
 3. **文件名自动提取时间**：内置标准相机命名（`IMG_20230501_143022.jpg`）、微信（`mmexport1682922622000.jpg` / `wx_camera_...`）、截屏（`Screenshot_2023-05-01-14-30-22`）与自定义正则；失败项单独标红跳过。
 4. **多选差异态编辑**：值相同正常展示，不同显示「多个值」；保存时**只下发用户显式改过的字段 diff**，不覆盖其他照片独立的曝光/镜头/定位。
@@ -137,12 +137,12 @@ exifbox/
 
 | 类型 | 作用 |
 | --- | --- |
-| `PhotoAssetRef` | 照片引用：`id` / `uriOrPath` / `fileName` / `mimeType` / `canModifyOriginal` / `isLiveOrMotionPhoto` / `isCloudAsset` |
+| `PhotoAssetRef` | 照片引用：`id` / `uriOrPath` / `fileName` / `mimeType` / `canModifyOriginal` / `isLiveOrMotionPhoto` / `isCloudAsset` / `bucketName` / `bucketId` |
 | `StructuredMetadata` | 结构化摘要（时间、时区、WGS-84 经纬度、相机/镜头/曝光/尺寸/体积/方向） |
 | `RawMetadataTag` | 原始 Tag（`group` / `key` / `displayValue` / `rawValue` / `isWritable`） |
 | `PhotoMetadataBundle` | 上述两者的组合，界面与撤销快照的基本单位 |
-| `MetadataPatch` | 待写入 diff：时间/时区/是否同步全部时间/清定位/新坐标/隐私预设/Tag 覆盖与删除；`isTimeOrLocationOnly()` 供 iOS 走快速路径 |
-| `SaveResult` | 写回结果：`success` / `newAssetId` / `errorCode` / `errorMessage`（中文、面向用户） |
+| `MetadataPatch` | 待写入 diff：时间/是否同步全部时间/清定位/新坐标/隐私预设/Tag 覆盖与删除；`isTimeOrLocationOnly()` 供 iOS 走快速路径。**不含时区字段** |
+| `SaveResult` | 写回结果：`success` / `newAssetId` / `errorCode` / `errorMessage`（中文、面向用户） / `warningMessage`（写入成功但部分操作被跳过，如重命名失败） |
 | `SharedImportEvent` | 分享入口事件（`eventId` + `assets`），Android 用自增计数、iOS 用 StateFlow |
 
 接口语义：

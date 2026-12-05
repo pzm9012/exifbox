@@ -8,6 +8,7 @@ import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
+import com.fmyron.exifbox.domain.usecase.currentUtcOffsetMinutes
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -19,6 +20,9 @@ data class HistoryBatchSummary(
     val reverted: Boolean,
     val snapshots: List<PhotoMetadataBundle>,
 )
+
+/** 隐私清理弹窗的默认勾选（仅定位）；换照片与撤销后据此复位。 */
+val DEFAULT_PRIVACY_OPTIONS: Set<PrivacyCleanOption> = setOf(PrivacyCleanOption.LOCATION)
 
 data class PendingEditSnapshot(
     val pendingPatch: MetadataPatch = MetadataPatch(),
@@ -39,7 +43,7 @@ data class WorkbenchUiState(
     val showSoftwareDialog: Boolean = false,
     val showPrivacySheet: Boolean = false,
     val showSaveSheet: Boolean = false,
-    val selectedPrivacyOptions: Set<PrivacyCleanOption> = setOf(PrivacyCleanOption.LOCATION),
+    val selectedPrivacyOptions: Set<PrivacyCleanOption> = DEFAULT_PRIVACY_OPTIONS,
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,
     val statusMessage: String? = null,
@@ -196,17 +200,14 @@ data class WorkbenchUiState(
         val parts = buildList {
             s.createDate?.let { add("数字化时间：${formatExifDateTimeReadable(it)}") }
             s.modifyDate?.let { add("修改时间：${formatExifDateTimeReadable(it)}") }
+            // 应用不再编辑时区：展示沿用照片自带的 OffsetTime，缺失时退回设备当前时区
+            val displayOffsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(s.offsetTimeOriginal)
+                ?: currentUtcOffsetMinutes()
             s.assetCreationEpochMs?.let { epoch ->
-                val mins = ExifDateTimeUtils.parseOffsetMinutes(
-                    pendingPatch.newOffsetTime ?: s.offsetTimeOriginal,
-                ) ?: 8 * 60
-                add("相册显示时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, mins))}")
+                add("相册显示时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, displayOffsetMinutes))}")
             }
             s.fileModifiedEpochMs?.let { epoch ->
-                val mins = ExifDateTimeUtils.parseOffsetMinutes(
-                    pendingPatch.newOffsetTime ?: s.offsetTimeOriginal,
-                ) ?: 8 * 60
-                add("文件修改时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, mins))}")
+                add("文件修改时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, displayOffsetMinutes))}")
             }
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -356,6 +357,9 @@ interface PlatformPhotoPicker {
 
     /** 系统文件选择器入口；不支持的平台默认回落到照片选择器。 */
     suspend fun pickDocuments(): List<PhotoAssetRef> = pickPhotos()
+
+    /** 是否支持「用其他应用打开」；不支持的平台应隐藏入口而不是留个点不动的菜单项。 */
+    val supportsOpenWithOtherApp: Boolean get() = false
 
     /** 调起系统「用其他应用打开」弹窗查看当前照片。 */
     fun openWithOtherApp(asset: PhotoAssetRef) = Unit

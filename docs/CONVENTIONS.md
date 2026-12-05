@@ -16,7 +16,7 @@
 ## 2. Kotlin 与领域模型
 
 - 领域模型用 `@Serializable data class` + 默认值，保证 iOS/Android 共享与序列化一致。
-- 时间统一为 EXIF 字符串 `yyyy:MM:dd HH:mm:ss` + 独立的 `OffsetTime*` 时区偏移（如 `+08:00`）；**不要**把 `java.time` / `Instant` 引入 `commonMain`。
+- 时间统一为 EXIF 字符串 `yyyy:MM:dd HH:mm:ss`；**应用不提供时区编辑**，`OffsetTime*` 只读，需要「本地墙钟 ↔ 时间戳」换算时一律用 `currentUtcOffsetMinutes()`（设备当前时区），不要在 commonMain 里写死 `+08:00`；也**不要**把 `java.time` / `Instant` 引入 `commonMain`。
 - 坐标统一以 WGS-84 存储（`latitudeWgs84` / `longitudeWgs84`），GCJ-02 只存在于展示层。
 - 时间解析、闰年校验、文件名提取、坐标转换一律复用 `domain/usecase`（`ExifDateTimeUtils`、`FilenameTimeParser`、`CoordTransform`），禁止各端各写一套。
 - 写回结果用 `SaveResult` 表达失败（`errorCode` + 面向用户的中文 `errorMessage`）；仓库实现不把业务异常抛给 UI。读取失败可以抛，由上层 `runCatching` 兜底。
@@ -50,12 +50,13 @@
 - 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` 首页 / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），用 `rememberNavBackStack` + `NavDisplay`；首页只负责选图与二级入口，编辑相关界面全部放 `PhotoEditor`。
 - 编辑页返回：有未保存修改时先弹 `DiscardChangesDialog`（取消 / 放弃，灰色按钮）；无修改直接清空选区回首页。保存中禁止返回、撤销与恢复。
 - 编辑状态：所有 `pendingPatch` / `batchTimePlan` 修改必须走 `WorkbenchUiState.applyEdit`，以便撤销/重做栈生效；新编辑清空 redo 栈，保存结束清空两栈。
-- 照片入口：设置页支持 `SYSTEM`（系统照片选择器）/ `DOCUMENTS`（系统文件选择器）/ `APPLICATION`（应用内相册）三种模式；系统选择器与文件选择器均返回只读 URI，只能存为新图。
+- 照片入口：设置页支持 `SYSTEM`（系统照片选择器）/ `DOCUMENTS`（系统文件选择器，**默认**）/ `APPLICATION`（应用内相册）三种模式；系统照片选择器返回只读 `picker` URI（只能存为新图），文件选择器的 `media.documents` URI 可还原成 MediaStore URI 后按需弹窗授权原地写，能力位一律以 `canModifyOriginal` 为准。
 - 顶部标题统一用 Miuix `TopAppBar`（`largeTitle` + `MiuixScrollBehavior` + 内容 `nestedScroll`），展开时左上大标题、滚动收起为居中标题；Android 主题必须继承 NoActionBar（见 `androidApp/src/main/res/values/themes.xml`），禁止原生 ActionBar 与自绘标题叠加，也不再使用 `SmallTopAppBar`。
 - 顶部动作菜单用 `OverlayIconDropdownMenu` + `MiuixIcons.Symbol.More`；设置/关于等二级页沿用 `TopAppBar` 大标题与返回按钮，新页面路由加进 `EditorRoute`。
 - 底部操作栏调用 `navigationBarsPadding()` 延伸并避让手势提示线；没有 `bottomBar` 的滚动列表**禁止**在列表容器上加 `navigationBarsPadding()`（会截断视口导致手势提示线底部纯色），而是依赖 `Scaffold` 传入的 `paddingValues.calculateBottomPadding()` 写进 `contentPadding(bottom = ...)` 实现沉浸滚动。顶部安全区交给 `TopAppBar` 的默认 insets，不要重复加。
 - 列表滚动统一配合 `Modifier.overScrollVertical(...)` 与 `overscrollEffect = null`（带 `MiuixScrollBehavior` 时同步回传 `scrollBehavior.state.overscrollOffset = it`），保证短列表与长列表均具备一致的 Miuix 物理回弹。
-- 照片入口由 `PhotoPickerOptions` 控制：高版本 Android 默认系统照片选择器，设置页可切「系统文件选择器」或「应用内相册」；系统选择器返回只读 URI，能力位由 `canModifyOriginal` 决定，不要假设可原地写。
+- 顶栏毛玻璃统一走 `BlurredTopBarBox(backdrop = rememberTopBarBackdrop())` + `topBarContainerColor`/`applyTopBarBackdrop`，不要在页面里直接调 `textureBlur` / `rememberLayerBackdrop`（`miuix-blur` 的 minSdk 是 33，见 LEARNINGS A13）。
+- 照片入口由 `PhotoPickerOptions` 控制：默认系统文件选择器（SAF），设置页可切「系统照片选择器」或「应用内相册」；是否可原地写只看 `canModifyOriginal`，不要按选择器类型硬编码假设。
 - 照片选择器默认值/编解码统一走 `PhotoPickerDefaults`（commonMain，可单测），平台只负责持久化；`PhotoPickerOptions` 是 UI 配置，放在 `ui/settings`，不要放回 domain。
 - 照片编辑页顶栏不带标题（`title = ""`、`expandable = false`）：左侧返回/撤销/恢复，右侧添加照片/设置菜单与保存图标，保存用 `MiuixIcons.Symbol.Save`。
 - 所有列表页统一按 Miuix 默认分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp`（基于 `paddingValues` 实现沉浸滚动），`SmallTitle` 用默认 `insideMargin(28.dp, 8.dp)`，`Card` 自己加 `horizontal = 12.dp` 与 `bottom = 12.dp`，让标题与卡片正文都落在 28dp。
@@ -70,12 +71,14 @@
 
 ## 6. 图片与缩略图
 
-- 缩略图只走 `PhotoThumbnail` 的 expect/actual：Android 用 Coil 3，iOS 用 `PHImageManager` 转 `ImageBitmap`。
+- 缩略图只走 `PhotoThumbnail` 的 expect/actual：Android 用 Coil 3，iOS 用 `PHImageManager` / ImageIO 转 `ImageBitmap`。
+- 全屏查看传 `highResolution = true`：Android 必须用带 `size()` 的 `ImageRequest`（2048 边长），iOS 必须走 ImageIO 降采样，禁止在查看器里全尺寸解码。
+- 内置相册分页与文件夹筛选统一走 `GalleryPaging`（`append` / `folders` / `withAllFolder`）：每页 `PlatformGallerySource.DEFAULT_PAGE_SIZE` 张，滚到底部续页；文件夹清单由 `loadGalleryFolders()` 向平台全量查询（不是从已加载照片推导），选中后按 `bucketId` 重新分页；不做「只显示最近 N 张」的硬上限。
 - 禁止为了展示缩略图而解码全尺寸原图；也禁止把解码后的位图交给写回路径（写回只允许字节级/容器级操作）。
 
 ## 7. 测试
 
-- 必须覆盖：时间解析与闰年、时区偏移、文件名规则、坐标转换、状态展示逻辑与批量差异判断。
+- 必须覆盖：时间解析与闰年、文件名规则（含时间戳时区换算）、坐标转换、状态展示逻辑、保存计划与相册分页合并。
 - 测试类名 `<被测类>Test`，方法名用英文小驼峰描述行为（现有风格：`parsesWechatTimestampIntoExifDateTime`）。
 - 平台仓库、权限流程、真实文件写回**不写假 mock 充当验收**——这类项进 [`WORKFLOW.md`](./WORKFLOW.md) 的真机清单。
 - 修 bug 时先补一条能复现的用例（可行时），再修。

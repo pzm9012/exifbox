@@ -134,7 +134,6 @@ class BatchTimePlannerTest {
     fun mergeIntoKeepsUserSyncFlagAndOtherEdits() {
         val base = MetadataPatch(
             syncAllTimeFields = false,
-            newOffsetTime = "+09:00",
             clearLocation = true,
             rawTagOverrides = mapOf("Make" to "X"),
         )
@@ -142,7 +141,6 @@ class BatchTimePlannerTest {
             .mergeInto(base, "2024:05:01 10:00:01")
 
         assertEquals("2024:05:01 10:00:01", merged.newDateTimeOriginal)
-        assertNull(merged.newOffsetTime)
         assertFalse(merged.syncAllTimeFields)
         assertTrue(merged.clearLocation)
         assertEquals("X", merged.rawTagOverrides["Make"])

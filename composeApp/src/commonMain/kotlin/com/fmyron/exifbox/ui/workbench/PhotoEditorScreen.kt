@@ -68,6 +68,7 @@ fun PhotoEditorScreen(
     onOpenTimeSheet: () -> Unit,
     onToggleSyncAllTimes: (Boolean) -> Unit,
     supportsFileRename: Boolean = true,
+    supportsOpenWithOtherApp: Boolean = false,
     onToggleRenameToShootingTime: (Boolean) -> Unit,
     onOpenLocationDialog: () -> Unit,
     onClearLocation: () -> Unit,
@@ -129,7 +130,7 @@ fun PhotoEditorScreen(
                         entry = DropdownEntry(
                             items = buildList {
                                 add(DropdownItem(text = "添加照片", onClick = onAddPhotos))
-                                if (state.primaryBundle != null) {
+                                if (supportsOpenWithOtherApp && state.primaryBundle != null) {
                                     add(DropdownItem(text = "用其他应用打开", onClick = onOpenWithOtherApp))
                                 }
                                 add(DropdownItem(text = "设置", onClick = onOpenSettings))
@@ -214,7 +215,6 @@ fun PhotoEditorScreen(
 
             // 2. 卡片一：时间与时区
             item {
-                val renameFileName = state.displayRenameFileName()
                 SmallTitle(text = "时间")
                 Card(
                     modifier = Modifier
@@ -243,14 +243,17 @@ fun PhotoEditorScreen(
                         onCheckedChange = onToggleSyncAllTimes,
                     )
                     if (supportsFileRename) {
+                        // 批量模式只给通用标题：逐张文件名预览要遍历全部照片，不在组合期做重计算
+                        val renameFileName = if (state.isBatchMode) null else state.displayRenameFileName()
                         SwitchPreference(
-                            title = if (renameFileName != null) {
+                            title = if (!state.isBatchMode && renameFileName != null) {
                                 "重命名文件为$renameFileName"
                             } else {
                                 "按拍摄时间重命名文件"
                             },
                             summary = when {
-                                state.isBatchMode -> "按每张照片的拍摄时间重命名为 IMG_YYYYMMDD_HHMMSS 格式"
+                                state.isBatchMode ->
+                                    "按每张照片的拍摄时间重命名为 IMG_YYYYMMDD_HHMMSS 格式，无法解析时间的照片会跳过"
                                 renameFileName == null -> "当前照片无拍摄时间，请先设置拍摄时间"
                                 else -> null
                             },

@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,11 +36,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PlatformGallerySource
+import com.fmyron.exifbox.domain.usecase.GalleryFolder
+import com.fmyron.exifbox.domain.usecase.GalleryPaging
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -62,10 +65,8 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
-private const val ALL_FOLDERS_LABEL = "全部照片"
-
 /**
- * Android 端应用内置选择器：直接读取 MediaStore 真实 URI，支持文件夹筛选、部分权限增量授权与多选。
+ * Android 端应用内置选择器：直接读取 MediaStore 真实 URI，支持文件夹筛选、分页加载、部分权限增量授权与多选。
  */
 @Composable
 fun GalleryPickerScreen(
@@ -77,43 +78,111 @@ fun GalleryPickerScreen(
     val scope = rememberCoroutineScope()
     var hasPermission by remember { mutableStateOf(false) }
     var isPartialPermission by remember { mutableStateOf(false) }
+    var permissionDenied by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var photos by remember { mutableStateOf<List<PhotoAssetRef>>(emptyList()) }
     var selectedAssets by remember { mutableStateOf<List<PhotoAssetRef>>(emptyList()) }
-    var selectedFolder by remember { mutableStateOf(ALL_FOLDERS_LABEL) }
+    var selectedFolderId by remember { mutableStateOf<String?>(null) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var endReached by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
+    // 平台返回的全量文件夹清单（Android 直接查 MediaStore）；为空时退回已加载照片推导
+    var folderList by remember { mutableStateOf<List<GalleryFolder>>(emptyList()) }
 
-    val folders = remember(photos) {
-        listOf(ALL_FOLDERS_LABEL) + photos.mapNotNull { it.bucketName }.distinct().sorted()
-    }
-    val activeFolder = if (selectedFolder in folders) selectedFolder else ALL_FOLDERS_LABEL
-    val displayedPhotos = remember(photos, activeFolder) {
-        if (activeFolder == ALL_FOLDERS_LABEL) {
-            photos
-        } else {
-            photos.filter { it.bucketName == activeFolder }
-        }
+    // 文件夹按 BUCKET_ID 区分；同名相册（不同卷）不会被合并，「全部照片」永远在第一位
+    val folders = remember(folderList, photos) { GalleryPaging.withAllFolder(folderList, photos) }
+    val activeFolderId = selectedFolderId?.takeIf { id -> folders.any { it.id == id } }
+    val activeFolderIndex = folders.indexOfFirst { it.id == activeFolderId }.coerceAtLeast(0)
+    val displayedPhotos = remember(photos, activeFolderId) {
+        GalleryPaging.filter(photos, activeFolderId)
     }
 
-    suspend fun reloadPhotos() {
+    suspend fun reloadPhotos(refreshFolders: Boolean = true) {
         isLoading = true
         loadError = null
-        runCatching {
+        loadMoreFailed = false
+        try {
             val granted = gallerySource.hasReadPermission()
             hasPermission = granted
             isPartialPermission = granted && gallerySource.hasPartialReadPermission()
-            photos = if (granted) gallerySource.loadGalleryPhotos() else emptyList()
-        }.onFailure { throwable ->
+            val pageSize = PlatformGallerySource.DEFAULT_PAGE_SIZE
+            if (granted) {
+                if (refreshFolders) {
+                    folderList = try {
+                        gallerySource.loadGalleryFolders()
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        // 文件夹清单查不到不影响照片列表，退回到已加载照片推导
+                        emptyList()
+                    }
+                }
+                val firstPage = gallerySource.loadGalleryPhotos(
+                    limit = pageSize,
+                    offset = 0,
+                    bucketId = selectedFolderId,
+                )
+                photos = firstPage
+                endReached = firstPage.size < pageSize
+            } else {
+                folderList = emptyList()
+                photos = emptyList()
+                endReached = true
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
             photos = emptyList()
             isPartialPermission = false
+            endReached = true
             loadError = throwable.message ?: "相册读取失败"
         }
         isLoading = false
     }
 
+    suspend fun loadMorePhotos() {
+        if (isLoadingMore || endReached || photos.isEmpty()) return
+        isLoadingMore = true
+        try {
+            val pageSize = PlatformGallerySource.DEFAULT_PAGE_SIZE
+            val next = gallerySource.loadGalleryPhotos(
+                limit = pageSize,
+                offset = photos.size,
+                bucketId = selectedFolderId,
+            )
+            val merged = GalleryPaging.append(photos, next, pageSize)
+            photos = merged.photos
+            endReached = merged.endReached
+            loadMoreFailed = false
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // 加载更多失败不清空已加载内容，给一个可重试的页脚
+            loadMoreFailed = true
+        } finally {
+            isLoadingMore = false
+        }
+    }
+
+    fun selectFolder(folderId: String?) {
+        if (folderId == selectedFolderId) return
+        selectedFolderId = folderId
+        // 换文件夹重新从第一页开始查，已选照片保留（支持跨相册多选）；文件夹清单不用重查
+        scope.launch { reloadPhotos(refreshFolders = false) }
+    }
+
     fun requestMorePermissions() {
         scope.launch {
-            gallerySource.requestReadPermission()
+            val granted = try {
+                gallerySource.requestReadPermission()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            // false 代表系统没有真正弹窗或用户再次拒绝（含「永久拒绝」），此时只能引导去系统设置
+            permissionDenied = !granted
             reloadPhotos()
         }
     }
@@ -124,8 +193,10 @@ fun GalleryPickerScreen(
         try {
             val alreadyGranted = gallerySource.hasReadPermission()
             if (!alreadyGranted) {
-                gallerySource.requestReadPermission()
+                permissionDenied = !gallerySource.requestReadPermission()
             }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (_: Throwable) {
             // 后续由 reloadPhotos 统一处理错误展示
         }
@@ -184,7 +255,7 @@ fun GalleryPickerScreen(
                         enabled = selectedAssets.isNotEmpty(),
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
-                        Text(text = "确认选择 (${selectedAssets.size})")
+                        Text(text = "确认")
                     }
                 }
             }
@@ -222,8 +293,18 @@ fun GalleryPickerScreen(
                 !hasPermission -> {
                     PermissionPromptCard(
                         title = "未授予照片和视频权限",
-                        summary = "拒绝授权后无法读取相册，可点击按钮重新授权",
+                        summary = if (permissionDenied) {
+                            "系统已拒绝该权限，无法再次弹窗；请在应用设置中开启「照片和视频」后返回"
+                        } else {
+                            "拒绝授权后无法读取相册，可点击按钮重新授权"
+                        },
                         onRequestMore = { requestMorePermissions() },
+                        requestLabel = if (permissionDenied) "重新检查" else "授权",
+                        onOpenSettings = if (permissionDenied && gallerySource.canOpenAppSettings) {
+                            { gallerySource.openAppSettings() }
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(horizontal = 12.dp)
@@ -315,12 +396,14 @@ fun GalleryPickerScreen(
                                     .padding(bottom = 6.dp),
                             ) {
                                 OverlayDropdownPreference(
-                                    items = folders,
-                                    selectedIndex = folders.indexOf(activeFolder).coerceAtLeast(0),
+                                    items = folders.map { folder ->
+                                        if (folder.count > 0) "${folder.name}（${folder.count}）" else folder.name
+                                    },
+                                    selectedIndex = activeFolderIndex,
                                     title = "相册文件夹",
                                     showValue = true,
                                     onSelectedIndexChange = { index ->
-                                        selectedFolder = folders[index]
+                                        selectFolder(folders.getOrNull(index)?.id)
                                     },
                                 )
                             }
@@ -337,10 +420,9 @@ fun GalleryPickerScreen(
                             }
                         }
 
-                        items(displayedPhotos, key = { it.id }) { asset ->
+                        itemsIndexed(displayedPhotos, key = { _, asset -> asset.id }) { index, asset ->
                             val selectionIndex = selectedAssets.indexOfFirst { it.id == asset.id }
                             val isSelected = selectionIndex >= 0
-                            val previewIndex = displayedPhotos.indexOfFirst { it.id == asset.id }.coerceAtLeast(0)
                             GalleryGridTile(
                                 asset = asset,
                                 selectionOrder = if (isSelected) selectionIndex + 1 else null,
@@ -352,9 +434,19 @@ fun GalleryPickerScreen(
                                     }
                                 },
                                 onPreview = {
-                                    onPreviewPhoto(displayedPhotos, previewIndex)
+                                    onPreviewPhoto(displayedPhotos, index)
                                 },
                             )
+                        }
+
+                        // 滚到底部自动续页（文件夹视图同样按 BUCKET_ID 分页）
+                        if (!isLoading && !endReached) {
+                            item(key = "load_more_footer", span = { GridItemSpan(maxLineSpan) }) {
+                                LoadMoreFooter(
+                                    failed = loadMoreFailed,
+                                    onLoad = { scope.launch { loadMorePhotos() } },
+                                )
+                            }
                         }
                     }
                 }
@@ -364,11 +456,48 @@ fun GalleryPickerScreen(
 }
 
 @Composable
+private fun LoadMoreFooter(
+    failed: Boolean,
+    onLoad: () -> Unit,
+) {
+    if (failed) {
+        TextButton(
+            text = "加载更多失败，点击重试",
+            onClick = onLoad,
+            textStyle = MiuixTheme.textStyles.footnote1,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+        )
+        return
+    }
+    LaunchedEffect(Unit) { onLoad() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        InfiniteProgressIndicator()
+        Text(
+            text = "正在加载更多…",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun PermissionPromptCard(
     title: String,
     summary: String?,
     onRequestMore: () -> Unit,
     modifier: Modifier = Modifier,
+    requestLabel: String = "添加更多照片",
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -397,13 +526,24 @@ private fun PermissionPromptCard(
                     )
                 }
             }
-            TextButton(
-                text = "添加更多照片",
-                onClick = onRequestMore,
-                textStyle = MiuixTheme.textStyles.footnote1,
-                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                minHeight = 32.dp,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                onOpenSettings?.let { openSettings ->
+                    TextButton(
+                        text = "去设置",
+                        onClick = openSettings,
+                        textStyle = MiuixTheme.textStyles.footnote1,
+                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        minHeight = 32.dp,
+                    )
+                }
+                TextButton(
+                    text = requestLabel,
+                    onClick = onRequestMore,
+                    textStyle = MiuixTheme.textStyles.footnote1,
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    minHeight = 32.dp,
+                )
+            }
         }
     }
 }

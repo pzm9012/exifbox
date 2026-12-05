@@ -3,11 +3,15 @@ package com.fmyron.exifbox.picker
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PlatformGallerySource
+import com.fmyron.exifbox.domain.usecase.GalleryFolder
 import com.fmyron.exifbox.platform.AndroidExifRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,6 +48,20 @@ class AndroidMediaStoreGallerySource(
         return !hasFullRead && hasLimitedRead
     }
 
+    override val canOpenAppSettings: Boolean = true
+
+    override fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            // 部分 ROM 没有该设置页时静默返回，用户仍可手动进入系统设置
+        }
+    }
+
     override suspend fun requestReadPermission(): Boolean {
         val permissions = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -62,36 +80,116 @@ class AndroidMediaStoreGallerySource(
         return permissionHost.requestReadMediaPermissions(permissions)
     }
 
-    override suspend fun loadGalleryPhotos(limit: Int): List<PhotoAssetRef> = withContext(Dispatchers.IO) {
-        if (!hasReadPermission()) return@withContext emptyList()
+    override suspend fun loadGalleryPhotos(
+        limit: Int,
+        offset: Int,
+        bucketId: String?,
+    ): List<PhotoAssetRef> =
+        withContext(Dispatchers.IO) {
+            if (limit <= 0 || offset < 0) return@withContext emptyList()
+            if (!hasReadPermission()) return@withContext emptyList()
 
+            val projection = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.MIME_TYPE,
+                MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+                MediaStore.Images.Media.BUCKET_ID,
+            )
+            val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, " +
+                "${MediaStore.Images.Media.DATE_MODIFIED} DESC, " +
+                "${MediaStore.Images.Media._ID} DESC"
+            val selection = if (bucketId != null) "${MediaStore.Images.Media.BUCKET_ID} = ?" else null
+            val selectionArgs = if (bucketId != null) arrayOf(bucketId) else null
+
+            // 注意：不能把 "LIMIT n OFFSET m" 拼进 sortOrder —— 部分 MediaProvider 会直接抛
+            // SQLiteException("Invalid token LIMIT")。分页改为在游标上跳过 offset 行、只读 limit 行。
+            // 不在此吞异常：查询失败向上抛，由选图页展示明确的错误与重试入口
+            queryPhotos(
+                projection = projection,
+                selection = selection,
+                selectionArgs = selectionArgs,
+                sortOrder = sortOrder,
+                offset = offset,
+                limit = limit,
+            )
+        }
+
+    override suspend fun loadGalleryFolders(): List<GalleryFolder> = withContext(Dispatchers.IO) {
+        if (!hasReadPermission()) return@withContext emptyList()
         val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.BUCKET_ID,
             MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
         )
-        val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
-
-        // 不在此吞异常：查询失败向上抛，由选图页展示明确的错误与重试入口
-        val results = mutableListOf<PhotoAssetRef>()
+        // 只查两列并逐行计数，跨进程游标按窗口增量取，不会把全库读进内存
+        val folders = LinkedHashMap<String, Pair<String, Int>>()
         context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             projection,
             null,
             null,
+            null,
+        )?.use { cursor ->
+            val bucketIdIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+            val bucketNameIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            if (bucketIdIdx < 0) return@withContext emptyList()
+            while (cursor.moveToNext()) {
+                val bucketId = cursor.getString(bucketIdIdx)?.takeIf { it.isNotBlank() } ?: continue
+                val name = if (bucketNameIdx >= 0) {
+                    cursor.getString(bucketNameIdx)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                } ?: bucketId
+                val existing = folders[bucketId]
+                folders[bucketId] = if (existing == null) name to 1 else existing.first to existing.second + 1
+            }
+        }
+        folders.map { (id, nameAndCount) ->
+            GalleryFolder(id = id, name = nameAndCount.first, count = nameAndCount.second)
+        }.sortedBy { it.name }
+    }
+
+    private fun queryPhotos(
+        projection: Array<String>,
+        selection: String?,
+        selectionArgs: Array<String>?,
+        sortOrder: String,
+        offset: Int,
+        limit: Int,
+    ): List<PhotoAssetRef> {
+        val results = ArrayList<PhotoAssetRef>(limit)
+        context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
             sortOrder,
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-            val bucketIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            val bucketNameIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            val bucketIdIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
 
-            while (cursor.moveToNext() && results.size < limit) {
+            var skipped = 0
+            while (results.size < limit && cursor.moveToNext()) {
+                if (skipped < offset) {
+                    skipped += 1
+                    continue
+                }
                 val id = cursor.getLong(idIdx)
                 val fileName = cursor.getString(nameIdx) ?: "photo_$id.jpg"
                 val mimeType = cursor.getString(mimeIdx) ?: "image/jpeg"
-                val bucketName = if (bucketIdx >= 0) cursor.getString(bucketIdx)?.takeIf { it.isNotBlank() } else null
+                val bucketName = if (bucketNameIdx >= 0) {
+                    cursor.getString(bucketNameIdx)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                val bucketId = if (bucketIdIdx >= 0) {
+                    cursor.getString(bucketIdIdx)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 
                 results += PhotoAssetRef(
@@ -101,9 +199,10 @@ class AndroidMediaStoreGallerySource(
                     mimeType = mimeType,
                     canModifyOriginal = AndroidExifRepository.isInPlaceWritableFormat(mimeType, fileName),
                     bucketName = bucketName,
+                    bucketId = bucketId,
                 )
             }
         }
-        results
+        return results
     }
 }
