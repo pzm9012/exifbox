@@ -1,5 +1,8 @@
 package com.fmyron.exifbox.domain.usecase
 
+import com.fmyron.exifbox.i18n.AppStrings
+import com.fmyron.exifbox.i18n.appStrings
+
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
@@ -60,34 +63,7 @@ object ExifClonePlanner {
         "ImageLength",
     )
 
-    private val TAG_LABELS = mapOf(
-        "DateTimeOriginal" to "拍摄时间",
-        "DateTimeDigitized" to "数字化时间",
-        "DateTime" to "修改时间",
-        "Make" to "相机品牌",
-        "Model" to "相机型号",
-        "LensMake" to "镜头品牌",
-        "LensModel" to "镜头型号",
-        "BodySerialNumber" to "机身序列号",
-        "LensSerialNumber" to "镜头序列号",
-        "CameraOwnerName" to "相机所有者",
-        "FocalLength" to "焦距",
-        "FocalLengthIn35mmFilm" to "等效 35mm 焦距",
-        "ExposureTime" to "曝光时间",
-        "FNumber" to "光圈",
-        "PhotographicSensitivity" to "ISO 感光度",
-        "Flash" to "闪光灯",
-        "WhiteBalance" to "白平衡",
-        "ExposureBiasValue" to "曝光补偿 (EV)",
-        "MeteringMode" to "测光模式",
-        "ImageDescription" to "图片描述",
-        "Software" to "处理软件",
-        "Artist" to "作者",
-        "Copyright" to "版权",
-        "UserComment" to "用户备注",
-    )
-
-    fun extractCloneableItems(source: PhotoMetadataBundle): List<CloneExifItem> {
+    fun extractCloneableItems(source: PhotoMetadataBundle, strings: AppStrings = appStrings()): List<CloneExifItem> {
         val items = mutableListOf<CloneExifItem>()
         val s = source.structured
 
@@ -99,7 +75,7 @@ object ExifClonePlanner {
             val lonStr = ((abs(s.longitudeWgs84) * 1_000_000.0).roundToInt() / 1_000_000.0).toString()
             items += CloneExifItem(
                 id = LOCATION_ITEM_ID,
-                label = "位置信息 (GPS)",
+                label = strings.cloneLocationLabel,
                 displayValue = "$latStr° $latDir, $lonStr° $lonDir",
                 isLocation = true,
             )
@@ -114,7 +90,7 @@ object ExifClonePlanner {
             if (!seenKeys.add(tag.key)) return@forEach
             if (tag.rawValue.isBlank()) return@forEach
 
-            val friendly = TAG_LABELS[tag.key]
+            val friendly = strings.exifTagLabel(tag.key)
             val label = if (friendly != null) "$friendly (${tag.key})" else tag.key
             items += CloneExifItem(
                 id = tag.key,

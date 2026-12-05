@@ -5,6 +5,10 @@ import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PrivacyCleanPreset
 import com.fmyron.exifbox.domain.StructuredMetadata
+import com.fmyron.exifbox.i18n.AppLanguage
+import com.fmyron.exifbox.i18n.AppStringsProvider
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,6 +16,16 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BatchTimePlannerTest {
+    @BeforeTest
+    fun setChineseLocaleForLegacyAssertions() {
+        AppStringsProvider.languageOverride = AppLanguage.ZH
+    }
+
+    @AfterTest
+    fun resetLocaleOverride() {
+        AppStringsProvider.languageOverride = null
+    }
+
 
     private fun bundle(id: String, fileName: String, dateTime: String? = null): PhotoMetadataBundle {
         return PhotoMetadataBundle(

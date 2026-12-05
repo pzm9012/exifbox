@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.workbench
 
+import com.fmyron.exifbox.i18n.appStrings
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
@@ -109,12 +110,13 @@ data class WorkbenchUiState(
     fun privacyPresetLabel(): String? {
         val opts = pendingPatch.effectivePrivacyOptions()
         if (opts.isEmpty()) return null
-        if (PrivacyCleanOption.ALL_METADATA in opts) return "全部元数据"
+        val s = appStrings()
+        if (PrivacyCleanOption.ALL_METADATA in opts) return s.privacyLabelAll
         return buildList {
-            if (PrivacyCleanOption.LOCATION in opts) add("位置")
-            if (PrivacyCleanOption.TIME in opts) add("时间")
-            if (PrivacyCleanOption.DEVICE in opts) add("设备与软件")
-        }.joinToString("、")
+            if (PrivacyCleanOption.LOCATION in opts) add(s.privacyLabelLocation)
+            if (PrivacyCleanOption.TIME in opts) add(s.privacyLabelTime)
+            if (PrivacyCleanOption.DEVICE in opts) add(s.privacyLabelDevice)
+        }.joinToString(s.privacyLabelSeparator)
     }
 
     /**
@@ -122,14 +124,15 @@ data class WorkbenchUiState(
      * 这里覆盖平台能力、来源/格式限制，以及 Android 动态照片全量清理这类写入前就会被拒绝的组合。
      */
     fun inPlaceDisableReason(platformSupportsExifInPlace: Boolean): String? {
-        if (selectedBundles.isEmpty()) return "请先选择照片"
+        val s = appStrings()
+        if (selectedBundles.isEmpty()) return s.inPlaceNoPhotosReason
         if (!canModifyAllOriginals) {
-            return "当前含只读分享来源或不支持原地写的格式，已禁用"
+            return s.inPlaceReadOnlyReason
         }
         if (pendingPatch.clearsAllMetadata() &&
             selectedBundles.any { it.asset.isLiveOrMotionPhoto }
         ) {
-            return "动态照片清理全部元数据可能影响尾部视频流，请改用存为新图或分项清理"
+            return s.inPlaceMotionPhotoAllClearReason
         }
         if (!platformSupportsExifInPlace) {
             val onlyTimeEdits = batchTimePlan != null || pendingPatch.isTimeOrLocationOnly()
@@ -141,7 +144,7 @@ data class WorkbenchUiState(
                 pendingPatch.rawTagOverrides.isNotEmpty() ||
                 pendingPatch.rawTagRemovals.isNotEmpty()
             if (!onlyTimeEdits || hasNonTimeEdits) {
-                return "iOS 仅支持原地修改时间与定位；修改其他 EXIF 或隐私清理请存为新图"
+                return s.inPlaceIosLimitedReason
             }
         }
         return null
@@ -152,9 +155,9 @@ data class WorkbenchUiState(
     }
 
     fun summaryTitle(): String = when {
-        selectedBundles.isEmpty() -> "未选择照片"
+        selectedBundles.isEmpty() -> appStrings().summaryNoPhotoSelected
         selectedBundles.size == 1 -> selectedBundles.first().asset.fileName
-        else -> "已选择 ${selectedBundles.size} 张照片"
+        else -> appStrings().summarySelectedCount(selectedBundles.size)
     }
 
     fun displayRenameFileName(): String? {
@@ -183,42 +186,45 @@ data class WorkbenchUiState(
     fun displayDateTime(): String {
         batchTimePlan?.let { return it.previewLabel() }
         pendingPatch.newDateTimeOriginal?.let { date ->
-            return "${formatExifDateTimeReadable(date)} (已修改)"
+            return appStrings().modifiedSuffix(formatExifDateTimeReadable(date))
         }
         val distinctDates = selectedBundles.mapNotNull { it.structured.dateTimeOriginal }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
-            distinctDates.isEmpty() -> "无拍摄时间"
+            distinctDates.isEmpty() -> appStrings().noCaptureTime
             distinctDates.size == 1 -> formatExifDateTimeReadable(distinctDates.first())
-            else -> "多个值"
+            else -> appStrings().multipleValues
         }
     }
 
     fun displayTimeDetails(): String? {
         val s = primaryBundle?.structured ?: return null
         if (isBatchMode) {
-            return "批量模式：默认同步更新拍摄时间、数字化时间与修改时间"
+            return appStrings().batchTimeDefaultHint
         }
+        val str = appStrings()
         val parts = buildList {
-            s.createDate?.let { add("数字化时间：${formatExifDateTimeReadable(it)}") }
-            s.modifyDate?.let { add("修改时间：${formatExifDateTimeReadable(it)}") }
+            val str = appStrings()
+            s.createDate?.let { add(str.digitizedTimeDetail(formatExifDateTimeReadable(it))) }
+            s.modifyDate?.let { add(str.modifyTimeDetail(formatExifDateTimeReadable(it))) }
             // 应用不再编辑时区：展示沿用照片自带的 OffsetTime，缺失时退回设备当前时区
             val displayOffsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(s.offsetTimeOriginal)
                 ?: currentUtcOffsetMinutes()
             s.assetCreationEpochMs?.let { epoch ->
-                add("相册显示时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, displayOffsetMinutes))}")
+                add(str.albumTimeDetail(formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, displayOffsetMinutes))))
             }
             s.fileModifiedEpochMs?.let { epoch ->
-                add("文件修改时间：${formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, displayOffsetMinutes))}")
+                add(str.fileModifiedTimeDetail(formatExifDateTimeReadable(ExifDateTimeUtils.formatEpochMillisToDisplay(epoch, displayOffsetMinutes))))
             }
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     fun displayLocation(): String {
-        if (pendingPatch.clearLocation) return "已标记清除定位"
+        val s = appStrings()
+        if (pendingPatch.clearLocation) return s.locationMarkedClear
         if (pendingPatch.newLatitudeWgs84 != null && pendingPatch.newLongitudeWgs84 != null) {
-            return "${formatLatLon(pendingPatch.newLatitudeWgs84, pendingPatch.newLongitudeWgs84)} (已修改)"
+            return s.modifiedSuffix(formatLatLon(pendingPatch.newLatitudeWgs84, pendingPatch.newLongitudeWgs84))
         }
         val coords = selectedBundles.mapNotNull { b ->
             val lat = b.structured.latitudeWgs84
@@ -227,15 +233,16 @@ data class WorkbenchUiState(
         }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
-            coords.isEmpty() -> "无位置信息"
+            coords.isEmpty() -> s.noLocationInfo
             coords.size == 1 -> coords.first()
-            else -> "多个位置"
+            else -> s.multipleLocations
         }
     }
 
     fun displayHeaderSpecs(): String {
         val primary = primaryBundle ?: return ""
         val s = primary.structured
+        val str = appStrings()
         val parts = buildList {
             if (!isBatchMode) {
                 if (s.width != null && s.height != null) {
@@ -244,25 +251,26 @@ data class WorkbenchUiState(
                 s.fileSizeBytes?.let { add(formatFileSize(it)) }
             } else {
                 val totalBytes = selectedBundles.mapNotNull { it.structured.fileSizeBytes }.sum()
-                if (totalBytes > 0L) add("共 ${formatFileSize(totalBytes)}")
+                if (totalBytes > 0L) add(str.totalSizeLabel(formatFileSize(totalBytes)))
             }
             when {
-                !canModifyAllOriginals -> add("含只读/受限格式 · 仅支持存为新图")
-                primary.asset.isLiveOrMotionPhoto -> add("实况/动态照片")
+                !canModifyAllOriginals -> add(str.readOnlyLimitedBadge)
+                primary.asset.isLiveOrMotionPhoto -> add(str.liveOrMotionPhotoBadge)
                 else -> {
                     val mime = primary.asset.mimeType.substringAfter('/').uppercase()
                     if (mime.isNotBlank()) add(mime)
                 }
             }
-            if (hasPrivacyPending) add("待隐私清理")
+            if (hasPrivacyPending) add(str.pendingPrivacyCleanBadge)
         }
         return parts.joinToString(" · ")
     }
 
     fun displayCameraSummary(): String {
-        if (selectedBundles.isEmpty()) return "选择照片后查看拍摄参数与原始 EXIF"
+        val str = appStrings()
+        if (selectedBundles.isEmpty()) return str.cameraSelectPhotoHint
         val models = selectedBundles.mapNotNull { it.structured.model }.distinct()
-        if (models.size > 1) return "多个机型（点击查看单张原始数据）"
+        if (models.size > 1) return str.multipleCamerasSummary
 
         val s = selectedBundles.first().structured
         val device = listOfNotNull(s.make, s.model).distinct().joinToString(" ")
@@ -276,36 +284,38 @@ data class WorkbenchUiState(
             s.whiteBalance,
             s.flash,
         ).joinToString(" · ")
-        return summary.ifBlank { "无相机与拍摄参数" }
+        return summary.ifBlank { str.noCameraParams }
     }
 
     fun displayCameraDetails(): String? {
         val b = primaryBundle ?: return null
         if (isBatchMode) return null
-        return b.structured.lensModel?.let { "镜头：$it" }
+        return b.structured.lensModel?.let { appStrings().lensDetail(it) }
     }
 
     fun displayArtist(): String {
-        if (pendingPatch.clearArtist) return "已标记清除"
-        pendingPatch.newArtist?.let { return "$it (已修改)" }
+        val str = appStrings()
+        if (pendingPatch.clearArtist) return str.markedForClear
+        pendingPatch.newArtist?.let { return str.modifiedSuffix(it) }
         val distinct = selectedBundles.mapNotNull { it.structured.artist?.takeIf(String::isNotBlank) }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
-            distinct.isEmpty() -> "未设置"
+            distinct.isEmpty() -> str.unset
             distinct.size == 1 && selectedBundles.all { it.structured.artist == distinct.first() } -> distinct.first()
-            else -> "多个值"
+            else -> str.multipleValues
         }
     }
 
     fun displaySoftware(): String {
-        if (pendingPatch.clearSoftware) return "已标记清除"
-        pendingPatch.newSoftware?.let { return "$it (已修改)" }
+        val str = appStrings()
+        if (pendingPatch.clearSoftware) return str.markedForClear
+        pendingPatch.newSoftware?.let { return str.modifiedSuffix(it) }
         val distinct = selectedBundles.mapNotNull { it.structured.software?.takeIf(String::isNotBlank) }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
-            distinct.isEmpty() -> "未设置"
+            distinct.isEmpty() -> str.unset
             distinct.size == 1 && selectedBundles.all { it.structured.software == distinct.first() } -> distinct.first()
-            else -> "多个值"
+            else -> str.multipleValues
         }
     }
 

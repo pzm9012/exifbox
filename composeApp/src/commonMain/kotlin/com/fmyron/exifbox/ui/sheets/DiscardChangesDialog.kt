@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.sheets
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,10 +17,11 @@ fun DiscardChangesDialog(
     onCancel: () -> Unit,
     onDiscard: () -> Unit,
 ) {
+    val s = strings()
     WindowDialog(
         show = show,
-        title = "提示",
-        summary = "照片信息已修改，确定放弃？",
+        title = s.discardDialogTitle,
+        summary = s.discardDialogSummary,
         onDismissRequest = onCancel,
     ) {
         Row(
@@ -27,12 +29,12 @@ fun DiscardChangesDialog(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TextButton(
-                text = "取消",
+                text = s.cancel,
                 onClick = onCancel,
                 modifier = Modifier.weight(1f),
             )
             TextButton(
-                text = "放弃",
+                text = s.discardAction,
                 onClick = onDiscard,
                 modifier = Modifier.weight(1f),
             )

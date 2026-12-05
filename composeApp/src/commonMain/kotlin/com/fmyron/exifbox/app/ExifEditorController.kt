@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.app
 
+import com.fmyron.exifbox.i18n.appStrings
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,7 +117,7 @@ class ExifEditorController(
         if (assets.isEmpty() || state.isProcessing) return
         state = state.copy(
             isProcessing = true,
-            statusMessage = "正在读取 ${assets.size} 张照片元数据...",
+            statusMessage = appStrings().loadingPhotosStatus(assets.size),
         )
         scope.launch {
             var failedCount = 0
@@ -139,11 +140,7 @@ class ExifEditorController(
                 state = state.copy(
                     isProcessing = false,
                     cloudDownloadProgress = null,
-                    statusMessage = buildString {
-                        append("读取照片失败")
-                        if (failedCount > 0) append("（$failedCount 张）")
-                        firstError?.let { append("：$it") }
-                    },
+                    statusMessage = appStrings().loadPhotosFailedStatus(failedCount, firstError),
                 )
                 drainPendingSharedImport()
                 return@launch
@@ -172,13 +169,7 @@ class ExifEditorController(
                 },
                 isProcessing = false,
                 cloudDownloadProgress = null,
-                statusMessage = buildString {
-                    append(if (effectiveAppend) "已添加 ${loaded.size} 张照片" else "已加载 ${loaded.size} 张照片")
-                    if (failedCount > 0) {
-                        append("，失败 $failedCount 张")
-                        firstError?.let { append("（$it）") }
-                    }
-                },
+                statusMessage = appStrings().loadedPhotosStatus(effectiveAppend, loaded.size, failedCount, firstError),
             )
             onLoaded()
             drainPendingSharedImport()
@@ -251,11 +242,11 @@ class ExifEditorController(
         val filtered = picked.filterNot { ExifClonePlanner.isSamePhoto(it, sourceAsset) }
         when {
             filtered.isEmpty() -> {
-                onShowToast("目标照片不能与当前原照片相同")
+                onShowToast(appStrings().cloneTargetSameAsSourceToast)
             }
             filtered.size < picked.size -> {
                 cloneTargetAssets = filtered
-                onShowToast("已自动排除与原照片相同的照片")
+                onShowToast(appStrings().cloneTargetAutoExcludedToast)
             }
             else -> {
                 cloneTargetAssets = filtered
@@ -303,9 +294,9 @@ class ExifEditorController(
     }
 
     fun cloneInPlaceDisableReason(): String? {
-        if (!repository.supportsInPlaceExifEdit) return "当前平台暂不支持修改原图"
+        if (!repository.supportsInPlaceExifEdit) return appStrings().clonePlatformUnsupportedReason
         if (cloneTargetAssets.any { !it.canModifyOriginal }) {
-            return "所选目标照片包含只读或不支持原图写入的格式，请另存为新图"
+            return appStrings().cloneTargetsReadOnlyReason
         }
         return null
     }
@@ -315,7 +306,7 @@ class ExifEditorController(
         if (cloneTargetAssets.isEmpty() || !patch.hasWritableChanges()) return
         val sourceAsset = state.primaryBundle?.asset
         if (sourceAsset != null && cloneTargetAssets.any { ExifClonePlanner.isSamePhoto(it, sourceAsset) }) {
-            onShowToast("目标照片不能与当前原照片相同")
+            onShowToast(appStrings().cloneTargetSameAsSourceToast)
             return
         }
         pendingClonePatch = patch
@@ -348,15 +339,15 @@ class ExifEditorController(
         if (targets.isEmpty()) return
 
         showCloneSaveSheet = false
-        state = state.copy(isProcessing = true, statusMessage = "正在克隆 EXIF...")
+        state = state.copy(isProcessing = true, statusMessage = appStrings().cloningExifStatus)
         scope.launch {
             try {
                 if (mode == SaveMode.MODIFY_ORIGINAL) {
                     val granted = repository.requestWritePermission(targets)
                     if (!granted) {
                         pendingClonePatch = null
-                        state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
-                        onShowToast("克隆失败，未获得原图修改授权")
+                        state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
+                        onShowToast(appStrings().clonePermissionDeniedToast)
                         drainPendingSharedImport()
                         return@launch
                     }
@@ -396,13 +387,13 @@ class ExifEditorController(
                         title = if (targets.size == 1) {
                             targets.first().fileName
                         } else {
-                            "批量克隆 $successCount 张照片"
+                            appStrings().cloneBatchHistoryTitle(successCount)
                         },
-                        timestampLabel = "刚刚",
+                        timestampLabel = appStrings().justNow,
                         photoCount = succeededSnapshots.size,
                         reverted = false,
                         snapshots = succeededSnapshots,
-                        badgeLabel = "克隆",
+                        badgeLabel = appStrings().cloneBadgeLabel,
                     )
                     listOf(cloneBatch) + state.historyBatches
                 } else {
@@ -428,14 +419,7 @@ class ExifEditorController(
                     state.selectedBundles
                 }
 
-                val resultMsg = buildString {
-                    append("克隆完成：成功 $successCount 张，失败 $failCount 张")
-                    if (!firstError.isNullOrBlank()) append("（$firstError）")
-                    if (warnings.isNotEmpty()) {
-                        append("；${warnings.first()}")
-                        if (warnings.size > 1) append("（另有 ${warnings.size - 1} 张）")
-                    }
-                }
+                val resultMsg = appStrings().cloneCompletedStatus(successCount, failCount, firstError, warnings)
 
                 pendingClonePatch = null
                 state = state.copy(
@@ -449,15 +433,14 @@ class ExifEditorController(
                     failCount == 0 && successCount > 0 -> {
                         val toastText = when {
                             warnings.isNotEmpty() -> warnings.first()
-                            successCount == 1 -> "克隆成功"
-                            else -> "克隆成功 $successCount 张"
+                            else -> appStrings().cloneSuccessToast(successCount)
                         }
                         onShowToast(toastText)
                         onComplete()
                     }
                     failCount > 0 -> {
-                        val reason = firstError?.takeIf { it.isNotBlank() } ?: "写入失败"
-                        onShowToast("克隆失败，$reason")
+                        val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                        onShowToast(appStrings().cloneFailedToast(reason))
                     }
                 }
                 drainPendingSharedImport()
@@ -467,9 +450,9 @@ class ExifEditorController(
                 throw ce
             } catch (throwable: Throwable) {
                 pendingClonePatch = null
-                val reason = throwable.message?.takeIf { it.isNotBlank() } ?: "写入异常"
-                state = state.copy(isProcessing = false, statusMessage = "克隆失败：$reason")
-                onShowToast("克隆失败，$reason")
+                val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeExceptionDefault
+                state = state.copy(isProcessing = false, statusMessage = appStrings().cloneFailedStatus(reason))
+                onShowToast(appStrings().cloneFailedToast(reason))
                 drainPendingSharedImport()
             }
         }
@@ -618,7 +601,7 @@ class ExifEditorController(
             state.copy(
                 batchTimePlan = null,
                 batchTimeRetryTargets = emptyMap(),
-                statusMessage = "已设置统一时间：$dateTime",
+                statusMessage = appStrings().setUniformTimeStatus(dateTime),
                 pendingPatch = state.pendingPatch.copy(
                     newDateTimeOriginal = dateTime.ifBlank { null },
                 ),
@@ -633,12 +616,7 @@ class ExifEditorController(
             state.copy(
                 batchTimePlan = plan,
                 batchTimeRetryTargets = emptyMap(),
-                statusMessage = buildString {
-                    append("已应用${plan.previewLabel()}")
-                    if (preview.skippedCount > 0) {
-                        append("，${preview.skippedCount} 张无法计算时间，仍会应用其他修改")
-                    }
-                },
+                statusMessage = appStrings().appliedBatchPlanStatus(plan.previewLabel(), preview.skippedCount),
                 pendingPatch = state.pendingPatch.copy(
                     newDateTimeOriginal = null,
                 ),
@@ -815,23 +793,18 @@ class ExifEditorController(
         if (writes.isEmpty()) {
             state = state.copy(
                 isProcessing = false,
-                statusMessage = buildString {
-                    append("没有可写入的变更")
-                    if (skipped.isNotEmpty()) {
-                        append("：${skipped.size} 张未匹配到时间且无其他修改")
-                    }
-                },
+                statusMessage = appStrings().noWritableChangesStatus(skipped.size),
             )
             return
         }
 
-        state = state.copy(isProcessing = true, statusMessage = "正在保存...")
+        state = state.copy(isProcessing = true, statusMessage = appStrings().savingStatus)
         scope.launch {
             if (mode == SaveMode.MODIFY_ORIGINAL) {
                 val granted = repository.requestWritePermission(writes.map { it.first.asset })
                 if (!granted) {
-                    state = state.copy(isProcessing = false, statusMessage = "用户取消了原图修改授权")
-                    onShowToast("保存失败，未获得原图修改授权")
+                    state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
+                    onShowToast(appStrings().savePermissionDeniedToast)
                     drainPendingSharedImport()
                     return@launch
                 }
@@ -855,9 +828,9 @@ class ExifEditorController(
                     title = if (selected.size == 1) {
                         selected.first().asset.fileName
                     } else {
-                        "批量修改 $successCount 张照片"
+                        appStrings().saveBatchHistoryTitle(successCount)
                     },
-                    timestampLabel = "刚刚",
+                    timestampLabel = appStrings().justNow,
                     photoCount = successCount,
                     reverted = false,
                     snapshots = succeededBundles,
@@ -909,20 +882,11 @@ class ExifEditorController(
                     assetId = it.asset.id,
                     success = false,
                     errorCode = "SKIPPED",
-                    errorMessage = "未匹配到时间且无其他待写入修改",
+                    errorMessage = appStrings().skippedNoTimeError,
                 )
             }
 
-            val resultMsg = buildString {
-                append("完成：成功 $successCount 张，失败 $failCount 张")
-                if (skipped.isNotEmpty()) append("，跳过 ${skipped.size} 张")
-                if (failCount > 0) append("；失败项已保留在选区，可直接重试")
-                if (!firstError.isNullOrBlank()) append("（$firstError）")
-                if (warnings.isNotEmpty()) {
-                    append("；${warnings.first()}")
-                    if (warnings.size > 1) append("（另有 ${warnings.size - 1} 张）")
-                }
-            }
+            val resultMsg = appStrings().saveCompletedStatus(successCount, failCount, skipped.size, firstError, warnings)
 
             state = state.copy(
                 selectedBundles = nextSelection,
@@ -940,14 +904,13 @@ class ExifEditorController(
                 failCount == 0 && successCount > 0 -> {
                     val toastText = when {
                         warnings.isNotEmpty() -> warnings.first()
-                        successCount == 1 -> "保存成功"
-                        else -> "保存成功 $successCount 张"
+                        else -> appStrings().saveSuccessToast(successCount)
                     }
                     onShowToast(toastText)
                 }
                 failCount > 0 -> {
-                    val reason = firstError?.takeIf { it.isNotBlank() } ?: "写入失败"
-                    onShowToast("保存失败，$reason")
+                    val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                    onShowToast(appStrings().saveFailedToast(reason))
                 }
             }
             drainPendingSharedImport()
@@ -956,7 +919,7 @@ class ExifEditorController(
 
     fun restoreBatch(batch: HistoryBatchSummary) {
         if (state.isProcessing || batch.reverted) return
-        state = state.copy(isProcessing = true, statusMessage = "正在撤销修改...")
+        state = state.copy(isProcessing = true, statusMessage = appStrings().restoringHistoryStatus)
         scope.launch {
             val assets = batch.snapshots.map { it.asset }
             val granted = repository.requestWritePermission(assets)
@@ -971,9 +934,9 @@ class ExifEditorController(
                 state = state.copy(
                     isProcessing = false,
                     statusMessage = if (allSucceeded) {
-                        "已撤销批次：${batch.title}"
+                        appStrings().restoredBatchStatus(batch.title)
                     } else {
-                        "撤销部分失败（成功 $restoredCount/${batch.snapshots.size}）：${failedResults.firstOrNull()?.errorMessage ?: "写入失败"}"
+                        appStrings().restorePartialFailedStatus(restoredCount, batch.snapshots.size, failedResults.firstOrNull()?.errorMessage)
                     },
                     historyBatches = if (allSucceeded) {
                         state.historyBatches.map {
@@ -984,7 +947,7 @@ class ExifEditorController(
                     },
                 )
             } else {
-                state = state.copy(isProcessing = false, statusMessage = "未获得写入权限，撤销已取消")
+                state = state.copy(isProcessing = false, statusMessage = appStrings().restorePermissionDeniedStatus)
             }
             drainPendingSharedImport()
         }

@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.app
 
+import com.fmyron.exifbox.i18n.LocalAppStrings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -180,7 +181,11 @@ fun ExifEditorApp(
 
         val state = controller.state
 
-        CompositionLocalProvider(LocalEnableTopBarBlur provides appearance.enableBlur) {
+        val appStrings = remember(com.fmyron.exifbox.i18n.AppStringsProvider.languageOverride) { com.fmyron.exifbox.i18n.appStrings() }
+        CompositionLocalProvider(
+            LocalAppStrings provides appStrings,
+            LocalEnableTopBarBlur provides appearance.enableBlur,
+        ) {
             NavDisplay(
                 backStack = backStack,
                 onBack = ::handleBack,
@@ -419,9 +424,9 @@ fun ExifEditorApp(
 
             TextMetadataEditDialog(
                 show = state.showArtistDialog,
-                title = "修改作者",
-                summary = "对应 EXIF / TIFF 的作者（Artist）字段，留空或点击清除可移除。",
-                label = "作者名称",
+                title = appStrings.artistDialogTitle,
+                summary = appStrings.artistDialogSummary,
+                label = appStrings.artistDialogLabel,
                 initialValue = if (state.pendingPatch.clearArtist) {
                     ""
                 } else {
@@ -434,9 +439,9 @@ fun ExifEditorApp(
 
             TextMetadataEditDialog(
                 show = state.showSoftwareDialog,
-                title = "修改软件",
-                summary = "对应 EXIF / TIFF 的处理软件（Software）字段，留空或点击清除可移除。",
-                label = "软件名称",
+                title = appStrings.softwareDialogTitle,
+                summary = appStrings.softwareDialogSummary,
+                label = appStrings.softwareDialogLabel,
                 initialValue = if (state.pendingPatch.clearSoftware) {
                     ""
                 } else {

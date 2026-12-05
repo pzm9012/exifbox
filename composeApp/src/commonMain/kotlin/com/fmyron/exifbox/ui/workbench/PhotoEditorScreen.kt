@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.workbench
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,6 +82,7 @@ fun PhotoEditorScreen(
     onOpenWithOtherApp: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val s = strings()
     val backdrop = rememberTopBarBackdrop()
 
     Scaffold(
@@ -98,14 +100,14 @@ fun PhotoEditorScreen(
                         ) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
+                                contentDescription = s.back,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
                         IconButton(onClick = onUndo, enabled = state.canUndo && !state.isProcessing) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
-                                contentDescription = "撤销",
+                                contentDescription = s.undo,
                                 tint = if (state.canUndo && !state.isProcessing) {
                                     MiuixTheme.colorScheme.onSurface
                                 } else {
@@ -116,7 +118,7 @@ fun PhotoEditorScreen(
                         IconButton(onClick = onRedo, enabled = state.canRedo && !state.isProcessing) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Redo),
-                                contentDescription = "恢复",
+                                contentDescription = s.redo,
                                 tint = if (state.canRedo && !state.isProcessing) {
                                     MiuixTheme.colorScheme.onSurface
                                 } else {
@@ -131,20 +133,20 @@ fun PhotoEditorScreen(
                         entry = DropdownEntry(
                             items = buildList {
                                 if (state.primaryBundle != null) {
-                                    add(DropdownItem(text = "克隆 EXIF", onClick = onOpenCloneExif))
+                                    add(DropdownItem(text = s.menuCloneExif, onClick = onOpenCloneExif))
                                 }
-                                add(DropdownItem(text = "添加照片", onClick = onAddPhotos))
+                                add(DropdownItem(text = s.menuAddPhotos, onClick = onAddPhotos))
                                 if (supportsOpenWithOtherApp && state.primaryBundle != null) {
-                                    add(DropdownItem(text = "用其他应用打开", onClick = onOpenWithOtherApp))
+                                    add(DropdownItem(text = s.menuOpenWithOtherApp, onClick = onOpenWithOtherApp))
                                 }
-                                add(DropdownItem(text = "设置", onClick = onOpenSettings))
+                                add(DropdownItem(text = s.settings, onClick = onOpenSettings))
                             },
                         ),
                         enabled = !state.isProcessing,
                     ) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
-                            contentDescription = "更多",
+                            contentDescription = s.more,
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
@@ -154,7 +156,7 @@ fun PhotoEditorScreen(
                     ) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Save),
-                            contentDescription = "保存",
+                            contentDescription = s.save,
                             tint = if (state.hasPendingChanges && !state.isProcessing) {
                                 MiuixTheme.colorScheme.primary
                             } else {
@@ -204,7 +206,7 @@ fun PhotoEditorScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "正在从 iCloud 下载原图 (${(progress * 100).toInt()}%)",
+                                text = s.icloudDownloading((progress * 100).toInt()),
                                 style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
                                 color = MiuixTheme.colorScheme.onSurface,
                             )
@@ -219,7 +221,7 @@ fun PhotoEditorScreen(
 
             // 2. 卡片一：时间与时区
             item {
-                SmallTitle(text = "时间")
+                SmallTitle(text = s.sectionTime)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -227,7 +229,7 @@ fun PhotoEditorScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     ArrowPreference(
-                        title = if (state.isBatchMode) "批量时间调整" else "拍摄时间",
+                        title = if (state.isBatchMode) s.batchTimeAdjustTitle else s.captureTimeTitle,
                         summary = state.displayDateTime(),
                         onClick = onOpenTimeSheet,
                     )
@@ -241,8 +243,8 @@ fun PhotoEditorScreen(
                         )
                     }
                     SwitchPreference(
-                        title = "同步全部时间信息",
-                        summary = "同时更新拍摄、数字化与修改时间",
+                        title = s.syncAllTimesTitle,
+                        summary = s.syncAllTimesSummary,
                         checked = state.pendingPatch.syncAllTimeFields,
                         onCheckedChange = onToggleSyncAllTimes,
                     )
@@ -251,14 +253,14 @@ fun PhotoEditorScreen(
                         val renameFileName = if (state.isBatchMode) null else state.displayRenameFileName()
                         SwitchPreference(
                             title = if (!state.isBatchMode && renameFileName != null) {
-                                "重命名文件为$renameFileName"
+                                s.renameFileTo(renameFileName)
                             } else {
-                                "按拍摄时间重命名文件"
+                                s.renameFileByTimeTitle
                             },
                             summary = when {
                                 state.isBatchMode ->
-                                    "按每张照片的拍摄时间重命名为 IMG_YYYYMMDD_HHMMSS 格式，无法解析时间的照片会跳过"
-                                renameFileName == null -> "当前照片无拍摄时间，请先设置拍摄时间"
+                                    s.renameFileBatchSummary
+                                renameFileName == null -> s.renameFileNoTimeSummary
                                 else -> null
                             },
                             enabled = renameFileName != null || state.isBatchMode,
@@ -271,7 +273,7 @@ fun PhotoEditorScreen(
 
             // 3. 卡片二：位置信息（WGS-84）
             item {
-                SmallTitle(text = "位置信息")
+                SmallTitle(text = s.sectionLocation)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -279,13 +281,13 @@ fun PhotoEditorScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     ArrowPreference(
-                        title = "地理坐标",
+                        title = s.gpsCoordsTitle,
                         summary = state.displayLocation(),
                         onClick = onOpenLocationDialog,
                     )
                     ArrowPreference(
-                        title = "清除位置信息",
-                        summary = "仅抹除 GPS 经纬度与定位时间戳",
+                        title = s.clearLocationTitle,
+                        summary = s.clearLocationSummary,
                         onClick = onClearLocation,
                     )
                 }
@@ -293,7 +295,7 @@ fun PhotoEditorScreen(
 
             // 4. 卡片三：拍摄参数与原始数据切换
             item {
-                SmallTitle(text = "拍摄参数与原始数据")
+                SmallTitle(text = s.sectionCameraAndRaw)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -301,7 +303,7 @@ fun PhotoEditorScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     ArrowPreference(
-                        title = "相机与拍摄参数",
+                        title = s.cameraAndParamsTitle,
                         summary = state.displayCameraSummary(),
                         onClick = onOpenRawTags,
                     )
@@ -315,18 +317,18 @@ fun PhotoEditorScreen(
                         )
                     }
                     ArrowPreference(
-                        title = "作者",
+                        title = s.artistTitle,
                         summary = state.displayArtist(),
                         onClick = onOpenArtistDialog,
                     )
                     ArrowPreference(
-                        title = "软件",
+                        title = s.softwareTitle,
                         summary = state.displaySoftware(),
                         onClick = onOpenSoftwareDialog,
                     )
                     ArrowPreference(
-                        title = "查看与编辑原始数据",
-                        summary = "EXIF / TIFF / GPS / XMP 分组列表、搜索与单条改写",
+                        title = s.rawTagsEntryTitle,
+                        summary = s.rawTagsEntrySummary,
                         onClick = onOpenRawTags,
                     )
                 }
@@ -334,7 +336,7 @@ fun PhotoEditorScreen(
 
             // 5. 卡片四：隐私清理
             item {
-                SmallTitle(text = "隐私清理")
+                SmallTitle(text = s.sectionPrivacyClean)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -342,9 +344,9 @@ fun PhotoEditorScreen(
                         .padding(bottom = 12.dp),
                 ) {
                     ArrowPreference(
-                        title = "隐私清理",
-                        summary = state.privacyPresetLabel()?.let { "已选择：$it" }
-                            ?: "分项清除位置、设备、时间等元数据",
+                        title = s.privacyCleanTitle,
+                        summary = state.privacyPresetLabel()?.let { s.privacySelectedSummary(it) }
+                            ?: s.privacyCleanDefaultSummary,
                         onClick = onOpenPrivacySheet,
                     )
                 }

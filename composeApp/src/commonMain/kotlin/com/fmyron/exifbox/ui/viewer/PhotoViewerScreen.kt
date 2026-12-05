@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.viewer
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -102,7 +103,7 @@ fun PhotoViewerScreen(
 
     val currentAsset = assets.getOrNull(pagerState.currentPage)
     val titleText = when {
-        currentAsset == null -> "查看照片"
+        currentAsset == null -> strings().viewerTitle
         assets.size > 1 -> "${pagerState.currentPage + 1} / ${assets.size}"
         else -> currentAsset.fileName
     }
@@ -123,7 +124,7 @@ fun PhotoViewerScreen(
                             IconButton(onClick = onBack) {
                                 Icon(
                                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                    contentDescription = "返回",
+                                    contentDescription = strings().back,
                                     tint = MiuixTheme.colorScheme.onSurface,
                                 )
                             }
@@ -194,7 +195,7 @@ fun PhotoViewerScreen(
         ) {
             if (assets.isEmpty()) {
                 Text(
-                    text = "暂无可查看的照片",
+                    text = strings().viewerEmpty,
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )

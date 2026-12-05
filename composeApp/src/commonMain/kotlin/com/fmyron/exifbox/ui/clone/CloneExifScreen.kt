@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.clone
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,8 +71,9 @@ fun CloneExifScreen(
     onApplyClone: (MetadataPatch) -> Unit,
     onBack: () -> Unit,
 ) {
-    val items = remember(sourceBundle) {
-        sourceBundle?.let { ExifClonePlanner.extractCloneableItems(it) }.orEmpty()
+    val s = strings()
+    val items = remember(sourceBundle, s) {
+        sourceBundle?.let { ExifClonePlanner.extractCloneableItems(it, s) }.orEmpty()
     }
     var selectedIds by remember(sourceBundle) {
         mutableStateOf(items.map { it.id }.toSet())
@@ -97,8 +99,8 @@ fun CloneExifScreen(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
                 TopAppBar(
-                    title = "克隆 EXIF",
-                    largeTitle = "克隆 EXIF",
+                    title = s.cloneExifTitle,
+                    largeTitle = s.cloneExifTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
@@ -108,7 +110,7 @@ fun CloneExifScreen(
                         ) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
+                                contentDescription = s.back,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
@@ -126,7 +128,7 @@ fun CloneExifScreen(
                         ) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
-                                contentDescription = "应用克隆",
+                                contentDescription = s.cloneApplyContentDescription,
                                 tint = if (canApply) {
                                     MiuixTheme.colorScheme.onSurface
                                 } else {
@@ -157,7 +159,7 @@ fun CloneExifScreen(
             ) {
                 // 1. 顶部：目标照片与选择照片按钮，选择后展示照片路径
                 item(key = "target_section", contentType = "target") {
-                    SmallTitle(text = "目标照片")
+                    SmallTitle(text = s.cloneTargetSectionTitle)
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -173,14 +175,14 @@ fun CloneExifScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "未选择目标照片",
+                                        text = s.cloneNoTargetTitle,
                                         modifier = Modifier.weight(1f),
                                         style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
                                         color = MiuixTheme.colorScheme.onSurface,
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     TextButton(
-                                        text = "选择照片",
+                                        text = s.selectPhotosButton,
                                         enabled = !isProcessing,
                                         colors = ButtonDefaults.textButtonColorsPrimary(),
                                         onClick = onPickTargetPhotos,
@@ -207,7 +209,7 @@ fun CloneExifScreen(
                                             text = if (targetAssets.size == 1) {
                                                 primaryTarget.fileName
                                             } else {
-                                                "已选择 ${targetAssets.size} 张目标照片"
+                                                s.cloneSelectedTargetsTitle(targetAssets.size)
                                             },
                                             style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
                                             color = MiuixTheme.colorScheme.onSurface,
@@ -224,7 +226,7 @@ fun CloneExifScreen(
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
                                     TextButton(
-                                        text = "选择照片",
+                                        text = s.selectPhotosButton,
                                         enabled = !isProcessing,
                                         onClick = onPickTargetPhotos,
                                     )
@@ -236,7 +238,7 @@ fun CloneExifScreen(
 
                 // 2. 下方：按需懒加载的 EXIF 勾选列表（避免首帧一次性组合数十行 CheckboxPreference 导致进页卡顿）
                 item(key = "exif_section_title", contentType = "title") {
-                    SmallTitle(text = "EXIF 信息")
+                    SmallTitle(text = s.cloneExifSectionTitle)
                 }
 
                 if (items.isEmpty()) {
@@ -248,7 +250,7 @@ fun CloneExifScreen(
                                 .padding(bottom = 12.dp),
                         ) {
                             Text(
-                                text = "当前源照片没有可克隆的 EXIF 信息",
+                                text = s.cloneEmptyExifMessage,
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 modifier = Modifier.padding(16.dp),
@@ -266,8 +268,8 @@ fun CloneExifScreen(
                         ) {
                             Column {
                                 CheckboxPreference(
-                                    title = "全选",
-                                    summary = "已选择 ${selectedIds.size} / ${items.size} 项",
+                                    title = s.selectAll,
+                                    summary = s.selectedItemsSummary(selectedIds.size, items.size),
                                     checked = allSelected,
                                     onCheckedChange = { checked ->
                                         if (isProcessing) return@CheckboxPreference

@@ -1,5 +1,7 @@
 package com.fmyron.exifbox.domain.usecase
 
+import com.fmyron.exifbox.i18n.appStrings
+
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 
@@ -36,11 +38,10 @@ data class BatchTimePlan(
 ) {
     /** 展示在时间卡片上的规则摘要。 */
     fun previewLabel(): String = when (mode) {
-        BatchTimeMode.UNIFORM -> "统一设置：${baseDateTime ?: "未设置"}"
-        BatchTimeMode.OFFSET -> "相对偏移：${BatchTimePlanner.formatOffsetSeconds(offsetSeconds)}"
-        BatchTimeMode.SEQUENTIAL ->
-            "按序递增：基准 ${baseDateTime ?: "未设置"}，每张 +${stepSeconds.coerceAtLeast(1)} 秒"
-        BatchTimeMode.FROM_FILENAME -> "按文件名提取时间（逐张匹配）"
+        BatchTimeMode.UNIFORM -> appStrings().batchPlanUniformPreview(baseDateTime)
+        BatchTimeMode.OFFSET -> appStrings().batchPlanOffsetPreview(BatchTimePlanner.formatOffsetSeconds(offsetSeconds))
+        BatchTimeMode.SEQUENTIAL -> appStrings().batchPlanSequentialPreview(baseDateTime, stepSeconds)
+        BatchTimeMode.FROM_FILENAME -> appStrings().batchPlanFilenamePreview
     }
 
     /**
@@ -156,6 +157,6 @@ object BatchTimePlanner {
         val clock = "${hours.toString().padStart(2, '0')}:" +
             "${minutes.toString().padStart(2, '0')}:" +
             secs.toString().padStart(2, '0')
-        return if (days > 0) "$sign${days}天 $clock" else "$sign$clock"
+        return if (days > 0) appStrings().formatOffsetDays(sign, days, clock) else "$sign$clock"
     }
 }

@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.settings
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +50,7 @@ fun SettingsScreen(
     appearanceConfig: AppearanceConfig = AppearanceConfig(),
     onAppearanceChange: (AppearanceConfig) -> Unit = {},
 ) {
+    val s = strings()
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
@@ -56,15 +58,15 @@ fun SettingsScreen(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
                 TopAppBar(
-                    title = "设置",
-                    largeTitle = "设置",
+                    title = s.settings,
+                    largeTitle = s.settings,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
+                                contentDescription = s.back,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
@@ -109,14 +111,14 @@ fun SettingsScreen(
                                 PhotoPickerMode.APPLICATION,
                             )
                             val pickerSummary = when (photoPickerMode) {
-                                PhotoPickerMode.SYSTEM -> "仅支持存为新图，修改原图请用文件或内置选择器"
-                                PhotoPickerMode.DOCUMENTS -> "支持直接修改原图或按需弹窗授权"
-                                PhotoPickerMode.APPLICATION -> "支持直接修改原图"
+                                PhotoPickerMode.SYSTEM -> s.pickerSystemSummary
+                                PhotoPickerMode.DOCUMENTS -> s.pickerDocumentsSummary
+                                PhotoPickerMode.APPLICATION -> s.pickerAppSummary
                             }
                             OverlayDropdownPreference(
-                                items = listOf("系统照片选择器", "系统文件选择器", "应用内置选择器"),
+                                items = listOf(s.pickerSystemName, s.pickerDocumentsName, s.pickerAppName),
                                 selectedIndex = pickerModes.indexOf(photoPickerMode).coerceAtLeast(0),
-                                title = "照片选择器",
+                                title = s.pickerSettingTitle,
                                 summary = pickerSummary,
                                 showValue = true,
                                 onSelectedIndexChange = { index ->
@@ -126,15 +128,15 @@ fun SettingsScreen(
                         }
                         if (mediaManagementOptions != null) {
                             ArrowPreference(
-                                title = "媒体管理权限",
+                                title = s.mediaManagementTitle,
                                 summary = if (mediaManagementOptions.isGranted) {
-                                    "已授权，修改相册原图时无需逐张确认"
+                                    s.mediaManagementGrantedSummary
                                 } else {
-                                    "开启后修改原图无需逐张弹出系统确认窗"
+                                    s.mediaManagementUngrantedSummary
                                 },
                                 endActions = {
                                     Text(
-                                        text = if (mediaManagementOptions.isGranted) "已开启" else "未开启",
+                                        text = if (mediaManagementOptions.isGranted) s.mediaManagementGrantedState else s.mediaManagementUngrantedState,
                                         fontSize = MiuixTheme.textStyles.body2.fontSize,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                     )
@@ -143,9 +145,9 @@ fun SettingsScreen(
                             )
                         }
                         OverlayDropdownPreference(
-                            items = listOf("修改原图", "存为新图", "每次询问"),
+                            items = listOf(s.saveModeModifyOriginal, s.saveModeSaveAsNew, s.saveModeAskEveryTime),
                             selectedIndex = savePrefModes.indexOf(saveModePreference).coerceAtLeast(0),
-                            title = "保存方式",
+                            title = s.saveModeSettingTitle,
                             showValue = true,
                             onSelectedIndexChange = { index ->
                                 onSaveModePreferenceChange(savePrefModes[index])
@@ -157,7 +159,7 @@ fun SettingsScreen(
                 item {
                     val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MONET)
                     val modeOptions = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
-                    SmallTitle(text = "主题")
+                    SmallTitle(text = s.settingsSectionTheme)
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -165,33 +167,33 @@ fun SettingsScreen(
                             .padding(bottom = 12.dp),
                     ) {
                         OverlayDropdownPreference(
-                            items = listOf("Miuix", "Miuix（Monet 颜色）"),
+                            items = listOf(s.styleMiuix, s.styleMiuixMonet),
                             selectedIndex = styleOptions.indexOf(appearanceConfig.style).coerceAtLeast(0),
-                            title = "界面风格",
+                            title = s.settingsUiStyleTitle,
                             showValue = true,
                             onSelectedIndexChange = { index ->
                                 onAppearanceChange(appearanceConfig.copy(style = styleOptions[index]))
                             },
                         )
                         OverlayDropdownPreference(
-                            items = listOf("跟随系统", "浅色", "深色"),
+                            items = listOf(s.themeFollowSystem, s.themeLight, s.themeDark),
                             selectedIndex = modeOptions.indexOf(appearanceConfig.mode).coerceAtLeast(0),
-                            title = "主题",
+                            title = s.settingsThemeTitle,
                             showValue = true,
                             onSelectedIndexChange = { index ->
                                 onAppearanceChange(appearanceConfig.copy(mode = modeOptions[index]))
                             },
                         )
                         SwitchPreference(
-                            title = "模糊",
-                            summary = "启用顶栏的模糊效果",
+                            title = s.settingsBlurTitle,
+                            summary = s.settingsBlurSummary,
                             checked = appearanceConfig.enableBlur,
                             onCheckedChange = { enabled ->
                                 onAppearanceChange(appearanceConfig.copy(enableBlur = enabled))
                             },
                         )
                         SwitchPreference(
-                            title = "预测性返回手势",
+                            title = s.settingsPredictiveBackTitle,
                             checked = appearanceConfig.enablePredictiveBack,
                             onCheckedChange = { enabled ->
                                 onAppearanceChange(appearanceConfig.copy(enablePredictiveBack = enabled))
@@ -203,7 +205,7 @@ fun SettingsScreen(
                 item {
                     // SmallTitle 使用 Miuix 默认 insideMargin(28dp, 8dp)，卡片自身 12dp + 内部 16dp，
                     // 标题与卡片正文都落在 28dp 处；卡片底部 12dp 形成 Miuix 默认的分组间距。
-                    SmallTitle(text = "其他")
+                    SmallTitle(text = s.settingsSectionOther)
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -211,7 +213,7 @@ fun SettingsScreen(
                             .padding(bottom = 12.dp),
                     ) {
                         ArrowPreference(
-                            title = "关于",
+                            title = s.about,
                             endActions = {
                                 Text(
                                     text = "v$appVersion",

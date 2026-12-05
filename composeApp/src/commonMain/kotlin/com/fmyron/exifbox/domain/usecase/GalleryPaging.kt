@@ -1,5 +1,7 @@
 package com.fmyron.exifbox.domain.usecase
 
+import com.fmyron.exifbox.i18n.appStrings
+
 import com.fmyron.exifbox.domain.PhotoAssetRef
 
 /** 相册分页合并结果：[photos] 为合并后的列表，[endReached] 表示已经到底、无需再加载。 */
@@ -22,7 +24,7 @@ data class GalleryFolder(
  */
 object GalleryPaging {
 
-    const val ALL_FOLDERS_NAME: String = "全部照片"
+    val ALL_FOLDERS_NAME: String get() = appStrings().galleryAllFoldersName
 
     /** 把新一页并入已有列表；重复项（ROM 不支持 OFFSET 时会重复返回）按 id 去重。 */
     fun append(

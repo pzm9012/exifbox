@@ -1,5 +1,7 @@
 package com.fmyron.exifbox.ui.sheets
 
+import com.fmyron.exifbox.i18n.strings
+import com.fmyron.exifbox.i18n.appStrings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,7 +46,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 /** 手动输入时间不合法时的统一提示（格式错误、日期不存在、超出 1900–2100 共用一条）。 */
-private const val MANUAL_TIME_ERROR = "日期或时间不合法（需在 1900–2100 范围内），格式 YYYY-MM-DD HH:mm:ss"
+private fun manualTimeError(): String = appStrings().manualTimeError
 
 /** EXIF 时间转键盘输入框文本（`YYYY-MM-DD HH:mm:ss`），与 `ExifDateTimeUtils.parseFlexible` 对齐。 */
 private fun ExifDateTimeParts.toManualInputText(): String =
@@ -136,7 +138,7 @@ fun TimeEditBottomSheet(
 
     WindowDialog(
         show = show,
-        title = if (isBatchMode) "批量时间设置" else "修改拍摄时间",
+        title = if (isBatchMode) strings().batchTimeSheetTitle else strings().singleTimeSheetTitle,
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -152,28 +154,28 @@ fun TimeEditBottomSheet(
             ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 RadioButtonPreference(
-                    title = "统一设置时间",
-                    summary = "为所选照片设置同一基准时间",
+                    title = strings().batchModeUniformTitle,
+                    summary = strings().batchModeUniformSummary,
                     selected = mode == BatchTimeMode.UNIFORM,
                     onClick = { mode = BatchTimeMode.UNIFORM },
                 )
                 RadioButtonPreference(
-                    title = "相对偏移",
-                    summary = "在原拍摄时间上统一提前或推后一段时间",
+                    title = strings().batchModeOffsetTitle,
+                    summary = strings().batchModeOffsetSummary,
                     selected = mode == BatchTimeMode.OFFSET,
                     onClick = { mode = BatchTimeMode.OFFSET },
                 )
                 if (isBatchMode) {
                     RadioButtonPreference(
-                        title = "按序递增",
-                        summary = "设定基准时间，按选中顺序每张递增 N 秒",
+                        title = strings().batchModeSequentialTitle,
+                        summary = strings().batchModeSequentialSummary,
                         selected = mode == BatchTimeMode.SEQUENTIAL,
                         onClick = { mode = BatchTimeMode.SEQUENTIAL },
                     )
                 }
                 RadioButtonPreference(
-                    title = "从文件名提取",
-                    summary = "支持 IMG_YYYYMMDD_HHMMSS、截屏命名与微信时间戳",
+                    title = strings().batchModeFilenameTitle,
+                    summary = strings().batchModeFilenameSummary,
                     selected = mode == BatchTimeMode.FROM_FILENAME,
                     onClick = { mode = BatchTimeMode.FROM_FILENAME },
                 )
@@ -204,7 +206,7 @@ fun TimeEditBottomSheet(
                             textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
                             trailingIcon = {
                                 Text(
-                                    text = "完成",
+                                    text = strings().done,
                                     style = MiuixTheme.textStyles.body2,
                                     color = MiuixTheme.colorScheme.primary,
                                     modifier = Modifier
@@ -221,7 +223,7 @@ fun TimeEditBottomSheet(
                                                 manualTimeError = null
                                                 isManualTimeInput = false
                                             } else {
-                                                manualTimeError = MANUAL_TIME_ERROR
+                                                manualTimeError = manualTimeError()
                                             }
                                         }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -241,7 +243,7 @@ fun TimeEditBottomSheet(
                                         manualTimeError = null
                                         isManualTimeInput = false
                                     } else {
-                                        manualTimeError = MANUAL_TIME_ERROR
+                                        manualTimeError = manualTimeError()
                                     }
                                 },
                             ),
@@ -301,7 +303,7 @@ fun TimeEditBottomSheet(
                                 syncManualTextFromWheels(y = newYear, d = safeDay)
                             },
                             range = 1900..2100,
-                            label = { "${it}年" },
+                            label = { appStrings().yearLabel(it) },
                             visibleItemCount = 3,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1.2f),
@@ -315,7 +317,7 @@ fun TimeEditBottomSheet(
                                 syncManualTextFromWheels(m = newMonth, d = safeDay)
                             },
                             range = 1..12,
-                            label = { "${it.toString().padStart(2, '0')}月" },
+                            label = { appStrings().monthLabel(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -328,7 +330,7 @@ fun TimeEditBottomSheet(
                                 syncManualTextFromWheels(d = newDay)
                             },
                             range = 1..maxDays,
-                            label = { "${it.toString().padStart(2, '0')}日" },
+                            label = { appStrings().dayLabel(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -392,14 +394,14 @@ fun TimeEditBottomSheet(
             if (mode == BatchTimeMode.OFFSET) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     RadioButtonPreference(
-                        title = "推后（+）",
-                        summary = "每张照片的时间向后移动",
+                        title = strings().offsetForwardTitle,
+                        summary = strings().offsetForwardSummary,
                         selected = offsetIsAdvance,
                         onClick = { offsetIsAdvance = true },
                     )
                     RadioButtonPreference(
-                        title = "提前（−）",
-                        summary = "每张照片的时间向前移动",
+                        title = strings().offsetBackwardTitle,
+                        summary = strings().offsetBackwardSummary,
                         selected = !offsetIsAdvance,
                         onClick = { offsetIsAdvance = false },
                     )
@@ -416,7 +418,7 @@ fun TimeEditBottomSheet(
                             value = offsetDays,
                             onValueChange = { offsetDays = it },
                             range = 0..30,
-                            label = { "${it}天" },
+                            label = { appStrings().daysUnit(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -426,7 +428,7 @@ fun TimeEditBottomSheet(
                             value = offsetHours,
                             onValueChange = { offsetHours = it },
                             range = 0..23,
-                            label = { "${it}时" },
+                            label = { appStrings().hoursUnit(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -436,7 +438,7 @@ fun TimeEditBottomSheet(
                             value = offsetMinutesValue,
                             onValueChange = { offsetMinutesValue = it },
                             range = 0..59,
-                            label = { "${it}分" },
+                            label = { appStrings().minutesUnit(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -446,7 +448,7 @@ fun TimeEditBottomSheet(
                             value = offsetSecondsValue,
                             onValueChange = { offsetSecondsValue = it },
                             range = 0..59,
-                            label = { "${it}秒" },
+                            label = { appStrings().secondsUnit(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -456,9 +458,9 @@ fun TimeEditBottomSheet(
                 }
                 Text(
                     text = if (absOffsetSeconds == 0L) {
-                        "偏移为 0，请调整天数/时间后再应用"
+                        strings().offsetZeroHint
                     } else {
-                        "偏移 ${BatchTimePlanner.formatOffsetSeconds(totalOffsetSeconds)}，分别作用于每张原拍摄时间"
+                        strings().offsetPreviewHint(BatchTimePlanner.formatOffsetSeconds(totalOffsetSeconds))
                     },
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -475,7 +477,7 @@ fun TimeEditBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "每张递增",
+                            text = strings().sequentialStepLabel,
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurface,
                         )
@@ -483,7 +485,7 @@ fun TimeEditBottomSheet(
                             value = stepSeconds,
                             onValueChange = { stepSeconds = it },
                             range = 1..60,
-                            label = { "${it}秒" },
+                            label = { appStrings().secondsUnit(it) },
                             visibleItemCount = 3,
                             wrapAround = true,
                             textStyle = MiuixTheme.textStyles.title3.copy(fontFeatureSettings = "tnum"),
@@ -502,13 +504,12 @@ fun TimeEditBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "逐张从文件名提取时间",
+                            text = strings().filenameExtractTitle,
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "支持 IMG_YYYYMMDD_HHMMSS、Screenshot_…、mmexport / wx_camera 时间戳；" +
-                                "无法匹配的照片会跳过并在保存结果中列出。",
+                            text = strings().filenameExtractDescription,
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -522,15 +523,15 @@ fun TimeEditBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TextButton(
-                    text = "取消",
+                    text = strings().cancel,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
                     text = when {
-                        mode == BatchTimeMode.UNIFORM -> "应用时间"
-                        isBatchMode -> "应用批量规则"
-                        else -> "应用时间规则"
+                        mode == BatchTimeMode.UNIFORM -> strings().applyTimeButton
+                        isBatchMode -> strings().applyBatchRuleButton
+                        else -> strings().applyTimeRuleButton
                     },
                     enabled = !(mode == BatchTimeMode.OFFSET && absOffsetSeconds == 0L),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -542,7 +543,7 @@ fun TimeEditBottomSheet(
                         if ((mode == BatchTimeMode.UNIFORM || mode == BatchTimeMode.SEQUENTIAL) && isManualTimeInput) {
                             val parsed = ExifDateTimeUtils.parseFlexible(manualTimeText)
                             if (parsed == null) {
-                                manualTimeError = MANUAL_TIME_ERROR
+                                manualTimeError = manualTimeError()
                                 return@TextButton
                             }
                             year = parsed.year
@@ -596,33 +597,33 @@ fun PrivacyCleanDialog(
     val allSelected = PrivacyCleanOption.ALL_METADATA in selectedOptions
     WindowDialog(
         show = show,
-        title = "隐私清理",
-        summary = "选择需要移除的元数据项",
+        title = strings().privacyCleanTitle,
+        summary = strings().privacySheetSummary,
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 CheckboxPreference(
-                    title = "位置信息",
-                    summary = "移除 GPS 经纬度、海拔与定位时间戳",
+                    title = strings().privacyLocationTitle,
+                    summary = strings().privacyLocationSummary,
                     checked = allSelected || PrivacyCleanOption.LOCATION in selectedOptions,
                     onCheckedChange = { onToggleOption(PrivacyCleanOption.LOCATION, it) },
                 )
                 CheckboxPreference(
-                    title = "时间信息",
-                    summary = "移除拍摄、数字化与修改时间及子秒",
+                    title = strings().privacyTimeTitle,
+                    summary = strings().privacyTimeSummary,
                     checked = allSelected || PrivacyCleanOption.TIME in selectedOptions,
                     onCheckedChange = { onToggleOption(PrivacyCleanOption.TIME, it) },
                 )
                 CheckboxPreference(
-                    title = "设备与软件信息",
-                    summary = "移除机身/镜头型号、序列号、作者与处理软件",
+                    title = strings().privacyDeviceTitle,
+                    summary = strings().privacyDeviceSummary,
                     checked = allSelected || PrivacyCleanOption.DEVICE in selectedOptions,
                     onCheckedChange = { onToggleOption(PrivacyCleanOption.DEVICE, it) },
                 )
                 CheckboxPreference(
-                    title = "全部元数据",
-                    summary = "强制保留图片方向、ICC 色彩配置与 HDR 增益图",
+                    title = strings().privacyAllTitle,
+                    summary = strings().privacyAllSummary,
                     checked = allSelected,
                     onCheckedChange = { onToggleOption(PrivacyCleanOption.ALL_METADATA, it) },
                 )
@@ -633,12 +634,12 @@ fun PrivacyCleanDialog(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TextButton(
-                    text = "取消",
+                    text = strings().cancel,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    text = "标记清理",
+                    text = strings().privacyConfirmButton,
                     enabled = selectedOptions.isNotEmpty(),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     onClick = {
@@ -664,9 +665,9 @@ fun SaveModeBottomSheet(
 
     WindowDialog(
         show = show,
-        title = "选择保存方式",
+        title = strings().saveModeSheetTitle,
         summary = if (!canModifyOriginal && !disabledReason.isNullOrBlank()) {
-            "修改原图暂不可用：$disabledReason"
+            strings().saveModeOriginalUnavailable(disabledReason)
         } else {
             null
         },
@@ -674,7 +675,7 @@ fun SaveModeBottomSheet(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CheckboxPreference(
-                title = "记住选择",
+                title = strings().saveModeRememberChoice,
                 checked = rememberChoice,
                 onCheckedChange = { rememberChoice = it },
             )
@@ -684,7 +685,7 @@ fun SaveModeBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 TextButton(
-                    text = "修改原图",
+                    text = strings().saveModeModifyOriginal,
                     enabled = canModifyOriginal,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     onClick = {
@@ -694,7 +695,7 @@ fun SaveModeBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 TextButton(
-                    text = "存为新图",
+                    text = strings().saveModeSaveAsNew,
                     colors = if (canModifyOriginal) {
                         ButtonDefaults.textButtonColors()
                     } else {
@@ -707,7 +708,7 @@ fun SaveModeBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 TextButton(
-                    text = "取消",
+                    text = strings().cancel,
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -734,8 +735,8 @@ fun LocationEditDialog(
 
     WindowDialog(
         show = show,
-        title = "修改地理坐标（WGS-84）",
-        summary = "EXIF GPS 标准使用 WGS-84 坐标系，纬度范围 -90~90，经度范围 -180~180。",
+        title = strings().locationDialogTitle,
+        summary = strings().locationDialogSummary,
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -745,7 +746,7 @@ fun LocationEditDialog(
                     latInput = it
                     errorMessage = null
                 },
-                label = "纬度 Latitude（例如 39.904200）",
+                label = strings().locationLatLabel,
                 singleLine = true,
                 textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
                 modifier = Modifier.fillMaxWidth(),
@@ -756,7 +757,7 @@ fun LocationEditDialog(
                     lonInput = it
                     errorMessage = null
                 },
-                label = "经度 Longitude（例如 116.407400）",
+                label = strings().locationLonLabel,
                 singleLine = true,
                 textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
                 modifier = Modifier.fillMaxWidth(),
@@ -773,22 +774,22 @@ fun LocationEditDialog(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TextButton(
-                    text = "取消",
+                    text = strings().cancel,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    text = "应用坐标",
+                    text = strings().locationApplyButton,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     onClick = {
                         val lat = latInput.trim().toDoubleOrNull()
                         val lon = lonInput.trim().toDoubleOrNull()
                         when {
                             lat == null || lat !in -90.0..90.0 -> {
-                                errorMessage = "请输入有效纬度（-90.0 到 90.0）"
+                                errorMessage = appStrings().locationLatInvalid
                             }
                             lon == null || lon !in -180.0..180.0 -> {
-                                errorMessage = "请输入有效经度（-180.0 到 180.0）"
+                                errorMessage = appStrings().locationLonInvalid
                             }
                             else -> {
                                 onConfirm(lat, lon)
@@ -835,12 +836,12 @@ fun TextMetadataEditDialog(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TextButton(
-                    text = "取消",
+                    text = strings().cancel,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    text = "清除",
+                    text = strings().clear,
                     onClick = {
                         onClear()
                         onDismiss()
@@ -848,7 +849,7 @@ fun TextMetadataEditDialog(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    text = "应用",
+                    text = strings().apply,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     onClick = {
                         val trimmed = input.trim()

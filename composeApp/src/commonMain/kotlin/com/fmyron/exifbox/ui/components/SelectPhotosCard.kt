@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.components
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ fun SelectPhotosCard(
     onPickPhotos: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val s = strings()
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),
@@ -31,12 +33,12 @@ fun SelectPhotosCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "选择一张或多张照片开始编辑",
+                text = s.selectPhotosCardTitle,
                 style = MiuixTheme.textStyles.title4,
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "支持可视化改时间/定位、原始 EXIF 编辑、批量偏移、分项隐私清理与原图快照撤销",
+                text = s.selectPhotosCardSummary,
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -45,7 +47,7 @@ fun SelectPhotosCard(
                 colors = ButtonDefaults.buttonColorsPrimary(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(text = "选择照片")
+                Text(text = s.selectPhotosButton)
             }
         }
     }

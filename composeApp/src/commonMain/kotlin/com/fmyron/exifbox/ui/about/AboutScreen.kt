@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.about
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
@@ -38,6 +39,7 @@ fun AboutScreen(
     appVersion: String,
     onBack: () -> Unit,
 ) {
+    val s = strings()
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
@@ -45,15 +47,15 @@ fun AboutScreen(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
                 TopAppBar(
-                    title = "关于",
-                    largeTitle = "关于",
+                    title = s.about,
+                    largeTitle = s.about,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
+                                contentDescription = s.back,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
@@ -87,11 +89,11 @@ fun AboutScreen(
                 ) {
                     BasicComponent(
                         title = AppInfo.NAME,
-                        summary = "版本 $appVersion",
+                        summary = s.aboutVersion(appVersion),
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     Text(
-                        text = "本地照片时间与 EXIF 元数据编辑工具，支持批量整理、分项隐私清理与原图修改撤销；所有照片读写均在设备本地完成，不上传云端。",
+                        text = s.aboutDescription,
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

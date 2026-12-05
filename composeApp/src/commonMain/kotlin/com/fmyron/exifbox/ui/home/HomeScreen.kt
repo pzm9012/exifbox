@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.home
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
@@ -36,6 +37,7 @@ fun HomeScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val s = strings()
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
@@ -51,20 +53,20 @@ fun HomeScreen(
                     IconButton(onClick = onOpenHistory) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.WorldClock),
-                            contentDescription = "修改历史",
+                            contentDescription = s.historyTitle,
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
                     OverlayIconDropdownMenu(
                         entry = DropdownEntry(
                             items = listOf(
-                                DropdownItem(text = "设置", onClick = onOpenSettings),
+                                DropdownItem(text = s.settings, onClick = onOpenSettings),
                             ),
                         ),
                     ) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
-                            contentDescription = "更多",
+                            contentDescription = s.more,
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }

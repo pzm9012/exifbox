@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.platform
 
+import com.fmyron.exifbox.i18n.appStrings
 import android.Manifest
 import android.app.PendingIntent
 import android.app.RecoverableSecurityException
@@ -69,7 +70,7 @@ class AndroidExifRepository(
             ?: runCatching {
                 contentResolver.openInputStream(uri)?.use { stream -> ExifInterface(stream) }
             }.getOrNull()
-            ?: error("无法打开文件流: ${asset.uriOrPath}")
+            ?: error(appStrings().cannotOpenFileStream(asset.uriOrPath))
 
         val latLong = exif.latLong
         // XMP 是 UTF-8 XML，走字节解码，避免 getAttribute 的 ASCII 解码把中文打成 ??????
@@ -90,7 +91,7 @@ class AndroidExifRepository(
         val flashSummary = exif.getAttributeInt(ExifInterface.TAG_FLASH, -1)
             .takeIf { it >= 0 }
             ?.let { flashBits ->
-                if ((flashBits and 0x1) != 0) "已闪光" else "未闪光"
+                if ((flashBits and 0x1) != 0) appStrings().flashFired else appStrings().flashDidNotFire
             }
 
         val exposureBiasFormatted = exif.getAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE)
@@ -109,8 +110,8 @@ class AndroidExifRepository(
             .takeIf { it >= 0 }
             ?.let { wb ->
                 when (wb) {
-                    ExifInterface.WHITE_BALANCE_AUTO.toInt() -> "自动白平衡"
-                    ExifInterface.WHITE_BALANCE_MANUAL.toInt() -> "手动白平衡"
+                    ExifInterface.WHITE_BALANCE_AUTO.toInt() -> appStrings().whiteBalanceAuto
+                    ExifInterface.WHITE_BALANCE_MANUAL.toInt() -> appStrings().whiteBalanceManual
                     else -> null
                 }
             }
@@ -201,7 +202,7 @@ class AndroidExifRepository(
                     assetId = asset.id,
                     success = false,
                     errorCode = "RAW_READ_ONLY",
-                    errorMessage = "RAW 格式（${asset.fileName}）一期锁定为只读查看，防止损坏厂商私有 MakerNote",
+                    errorMessage = appStrings().rawReadOnlyError(asset.fileName),
                 )
             }
 
@@ -212,7 +213,7 @@ class AndroidExifRepository(
                             assetId = asset.id,
                             success = false,
                             errorCode = "UNSUPPORTED_INPLACE_FORMAT",
-                            errorMessage = "当前格式 (${asset.mimeType}) 一期暂不支持原地写入，请选择“存为新图”",
+                            errorMessage = appStrings().formatInPlaceUnsupportedError(asset.mimeType),
                         )
                     }
                     modifyOriginalInPlace(asset, sourceUri, patch)
@@ -224,7 +225,7 @@ class AndroidExifRepository(
                             assetId = asset.id,
                             success = false,
                             errorCode = "ANDROID_HEIC_WRITE_UNSUPPORTED",
-                            errorMessage = "Android 端暂不支持写入 HEIC/HEIF 容器（ExifInterface 限制），请改用 iOS 端或等待 Exiv2 支持",
+                            errorMessage = appStrings().androidHeicUnsupportedError,
                         )
                     }
                     if (!isSaveAsNewSupportedFormat(asset.mimeType, asset.fileName)) {
@@ -232,7 +233,7 @@ class AndroidExifRepository(
                             assetId = asset.id,
                             success = false,
                             errorCode = "UNSUPPORTED_FORMAT",
-                            errorMessage = "当前格式 (${asset.mimeType}) 一期暂不支持元数据写回",
+                            errorMessage = appStrings().formatWriteUnsupportedError(asset.mimeType),
                         )
                     }
                     saveAsNewCopy(asset, sourceUri, patch)
@@ -240,9 +241,9 @@ class AndroidExifRepository(
             }
         }.getOrElse { throwable ->
             val msg = if (isHeicFormat(asset.mimeType, asset.fileName)) {
-                "Android ExifInterface 暂不支持写入 HEIC/HEIF 容器，后续将由 Exiv2 补齐（${throwable.message ?: "IO 错误"}）"
+                appStrings().androidHeicIoError(throwable.message)
             } else {
-                throwable.message ?: "写入失败"
+                throwable.message ?: appStrings().writeFailedDefault
             }
             SaveResult(
                 assetId = asset.id,
@@ -289,7 +290,7 @@ class AndroidExifRepository(
                 assetId = asset.id,
                 success = false,
                 errorCode = "READ_ONLY_URI",
-                errorMessage = "当前来源为只读 URI，仅支持存为新图",
+                errorMessage = appStrings().readOnlyUriError,
             )
         }
         if (asset.isLiveOrMotionPhoto && patch.clearsAllMetadata()) {
@@ -297,7 +298,7 @@ class AndroidExifRepository(
                 assetId = asset.id,
                 success = false,
                 errorCode = "MOTION_PHOTO_PROTECTED",
-                errorMessage = "动态照片原地清理全部元数据可能影响尾部视频流，请改用“存为新图”或分项清理",
+                errorMessage = appStrings().motionPhotoInPlaceAllClearError,
             )
         }
 
@@ -314,7 +315,7 @@ class AndroidExifRepository(
                                 assetId = asset.id,
                                 success = false,
                                 errorCode = "PERMISSION_DENIED",
-                                errorMessage = "未获得原图修改授权",
+                                errorMessage = appStrings().writePermissionNotGrantedError,
                             )
                         }
                         writeAttributesToUri(targetUri, patch)
@@ -326,7 +327,7 @@ class AndroidExifRepository(
                                 assetId = asset.id,
                                 success = false,
                                 errorCode = "PERMISSION_DENIED",
-                                errorMessage = "未获得原图修改授权",
+                                errorMessage = appStrings().writePermissionNotGrantedError,
                             )
                         }
                         writeAttributesToUri(targetUri, patch)
@@ -359,7 +360,7 @@ class AndroidExifRepository(
             val exif = ExifInterface(pfd.fileDescriptor)
             applyPatchToExif(exif, patch)
             exif.saveAttributes()
-        } ?: error("无法以读写模式打开原图句柄")
+        } ?: error(appStrings().cannotOpenWriteDescriptorError)
     }
 
     /** 读取照片自带的时区标签，仅用于时间戳换算，不参与写入。 */
@@ -383,7 +384,7 @@ class AndroidExifRepository(
                 ?: contentResolver.openInputStream(sourceUri))
                 ?.use { input ->
                     tempFile.outputStream().use { output -> input.copyTo(output) }
-                } ?: error("无法读取原图字节流")
+                } ?: error(appStrings().cannotReadOriginalBytesError)
 
             // 2. 在临时文件上修改元数据
             val exif = ExifInterface(tempFile)
@@ -424,12 +425,12 @@ class AndroidExifRepository(
             }
 
             val createdUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("MediaStore 创建新记录失败")
+                ?: error(appStrings().mediaStoreInsertFailedError)
             insertedUri = createdUri
 
             contentResolver.openOutputStream(createdUri)?.use { out ->
                 tempFile.inputStream().use { input -> input.copyTo(out) }
-            } ?: error("无法写入新图输出流")
+            } ?: error(appStrings().cannotWriteNewPhotoStreamError)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val publishValues = ContentValues().apply {
@@ -564,7 +565,7 @@ class AndroidExifRepository(
                 }
             }.getOrNull()
         val newName = ExifDateTimeUtils.buildShootingTimeFileName(effectiveExifTime, asset.fileName)
-            ?: return RenameOutcome(warning = "未解析到拍摄时间，未重命名文件")
+            ?: return RenameOutcome(warning = appStrings().renameSkippedNoTimeWarning)
         if (newName == asset.fileName) return RenameOutcome()
 
         return when {
@@ -578,7 +579,7 @@ class AndroidExifRepository(
                 if (updatedRows != null && updatedRows > 0) {
                     RenameOutcome()
                 } else {
-                    RenameOutcome(warning = "重命名为 $newName 失败（媒体库未接受改名）")
+                    RenameOutcome(warning = appStrings().renameMediaStoreRejectedWarning(newName))
                 }
             }
             isDirectSafDocumentUri(context, targetUri) -> {
@@ -588,10 +589,10 @@ class AndroidExifRepository(
                 if (renamedUri != null) {
                     RenameOutcome(newUri = renamedUri)
                 } else {
-                    RenameOutcome(warning = "重命名为 $newName 失败（文档提供方拒绝改名）")
+                    RenameOutcome(warning = appStrings().renameProviderRejectedWarning(newName))
                 }
             }
-            else -> RenameOutcome(warning = "当前来源不支持重命名文件")
+            else -> RenameOutcome(warning = appStrings().renameUnsupportedSourceWarning)
         }
     }
 

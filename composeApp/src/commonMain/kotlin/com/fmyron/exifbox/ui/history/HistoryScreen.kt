@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.history
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ fun HistoryScreen(
     onBack: () -> Unit,
     isProcessing: Boolean = false,
 ) {
+    val s = strings()
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
 
@@ -60,15 +62,15 @@ fun HistoryScreen(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
                 TopAppBar(
-                    title = "修改历史",
-                    largeTitle = "修改历史",
+                    title = s.historyTitle,
+                    largeTitle = s.historyTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
+                                contentDescription = s.back,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
@@ -103,7 +105,7 @@ fun HistoryScreen(
                             insideMargin = PaddingValues(16.dp),
                         ) {
                             Text(
-                                text = "暂无原图修改记录。每次执行“修改原图”前会自动保存元数据快照。",
+                                text = s.historyEmptyMessage,
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -151,8 +153,7 @@ fun HistoryScreen(
                                         }
                                     }
                                     Text(
-                                        text = "${batch.timestampLabel} · 共 ${batch.photoCount} 张" +
-                                            if (batch.reverted) " · 已撤销" else "",
+                                        text = s.historyBatchSummary(batch.timestampLabel, batch.photoCount, batch.reverted),
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         maxLines = 1,
@@ -162,14 +163,14 @@ fun HistoryScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 if (!batch.reverted) {
                                     TextButton(
-                                        text = "撤销",
+                                        text = s.historyUndoButton,
                                         enabled = !isProcessing,
                                         onClick = { onRestoreBatch(batch) },
                                     )
                                 } else {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
-                                        contentDescription = "已撤销",
+                                        contentDescription = s.historyRevertedContentDescription,
                                         tint = MiuixTheme.colorScheme.disabledOnSurface,
                                         modifier = Modifier.size(18.dp),
                                     )

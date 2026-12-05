@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.picker
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -75,6 +76,7 @@ fun GalleryPickerScreen(
     onBack: () -> Unit,
     onPreviewPhoto: (assets: List<PhotoAssetRef>, index: Int) -> Unit = { _, _ -> },
 ) {
+    val s = strings()
     val scope = rememberCoroutineScope()
     var hasPermission by remember { mutableStateOf(false) }
     var isPartialPermission by remember { mutableStateOf(false) }
@@ -136,7 +138,7 @@ fun GalleryPickerScreen(
             photos = emptyList()
             isPartialPermission = false
             endReached = true
-            loadError = throwable.message ?: "相册读取失败"
+            loadError = throwable.message ?: s.galleryLoadFailed
         }
         isLoading = false
     }
@@ -209,15 +211,15 @@ fun GalleryPickerScreen(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
                 TopAppBar(
-                    title = "选择照片",
-                    largeTitle = "选择照片",
+                    title = s.galleryTitle,
+                    largeTitle = s.galleryTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                                contentDescription = "返回",
+                                contentDescription = s.back,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
@@ -225,7 +227,7 @@ fun GalleryPickerScreen(
                     actions = {
                         if (selectedAssets.isNotEmpty()) {
                             TextButton(
-                                text = "清空",
+                                text = s.galleryClear,
                                 onClick = { selectedAssets = emptyList() },
                             )
                         }
@@ -245,7 +247,7 @@ fun GalleryPickerScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (selectedAssets.isEmpty()) "" else "已选 ${selectedAssets.size} 张",
+                        text = if (selectedAssets.isEmpty()) "" else s.gallerySelectedCount(selectedAssets.size),
                         style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.weight(1f),
@@ -255,7 +257,7 @@ fun GalleryPickerScreen(
                         enabled = selectedAssets.isNotEmpty(),
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
-                        Text(text = "确认")
+                        Text(text = s.confirm)
                     }
                 }
             }
@@ -284,7 +286,7 @@ fun GalleryPickerScreen(
                     ) {
                         InfiniteProgressIndicator()
                         Text(
-                            text = "正在加载相册...",
+                            text = s.galleryLoading,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
@@ -292,14 +294,14 @@ fun GalleryPickerScreen(
 
                 !hasPermission -> {
                     PermissionPromptCard(
-                        title = "未授予照片和视频权限",
+                        title = s.galleryNoPermissionTitle,
                         summary = if (permissionDenied) {
-                            "系统已拒绝该权限，无法再次弹窗；请在应用设置中开启「照片和视频」后返回"
+                            s.galleryPermissionDeniedSummary
                         } else {
-                            "拒绝授权后无法读取相册，可点击按钮重新授权"
+                            s.galleryPermissionRetrySummary
                         },
                         onRequestMore = { requestMorePermissions() },
-                        requestLabel = if (permissionDenied) "重新检查" else "授权",
+                        requestLabel = if (permissionDenied) s.galleryRecheckPermission else s.galleryGrantPermission,
                         onOpenSettings = if (permissionDenied && gallerySource.canOpenAppSettings) {
                             { gallerySource.openAppSettings() }
                         } else {
@@ -324,12 +326,12 @@ fun GalleryPickerScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "相册读取失败",
+                                text = s.galleryLoadFailed,
                                 style = MiuixTheme.textStyles.title4,
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = loadError ?: "未知错误",
+                                text = loadError ?: s.unknownError,
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -338,7 +340,7 @@ fun GalleryPickerScreen(
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(text = "重试")
+                                Text(text = s.retry)
                             }
                         }
                     }
@@ -347,8 +349,8 @@ fun GalleryPickerScreen(
                 photos.isEmpty() -> {
                     if (isPartialPermission) {
                         PermissionPromptCard(
-                            title = "仅允许访问部分照片",
-                            summary = "当前未包含可访问的图片，可点击按钮补充授权",
+                            title = s.galleryPartialPermissionTitle,
+                            summary = s.galleryPartialEmptySummary,
                             onRequestMore = { requestMorePermissions() },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -364,7 +366,7 @@ fun GalleryPickerScreen(
                             insideMargin = PaddingValues(16.dp),
                         ) {
                             Text(
-                                text = "相册中暂未找到图片文件",
+                                text = s.galleryEmptyPhotos,
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -400,7 +402,7 @@ fun GalleryPickerScreen(
                                         if (folder.count > 0) "${folder.name}（${folder.count}）" else folder.name
                                     },
                                     selectedIndex = activeFolderIndex,
-                                    title = "相册文件夹",
+                                    title = s.galleryFolderTitle,
                                     showValue = true,
                                     onSelectedIndexChange = { index ->
                                         selectFolder(folders.getOrNull(index)?.id)
@@ -412,7 +414,7 @@ fun GalleryPickerScreen(
                         if (isPartialPermission) {
                             item(key = "partial_permission_banner", span = { GridItemSpan(maxLineSpan) }) {
                                 PermissionPromptCard(
-                                    title = "仅允许访问部分照片",
+                                    title = s.galleryPartialPermissionTitle,
                                     summary = null,
                                     onRequestMore = { requestMorePermissions() },
                                     modifier = Modifier.padding(bottom = 6.dp),
@@ -462,7 +464,7 @@ private fun LoadMoreFooter(
 ) {
     if (failed) {
         TextButton(
-            text = "加载更多失败，点击重试",
+            text = strings().galleryLoadMoreFailed,
             onClick = onLoad,
             textStyle = MiuixTheme.textStyles.footnote1,
             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -482,7 +484,7 @@ private fun LoadMoreFooter(
     ) {
         InfiniteProgressIndicator()
         Text(
-            text = "正在加载更多…",
+            text = strings().galleryLoadingMore,
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(start = 8.dp),
@@ -496,7 +498,7 @@ private fun PermissionPromptCard(
     summary: String?,
     onRequestMore: () -> Unit,
     modifier: Modifier = Modifier,
-    requestLabel: String = "添加更多照片",
+    requestLabel: String = strings().galleryAddMorePhotos,
     onOpenSettings: (() -> Unit)? = null,
 ) {
     Card(
@@ -529,7 +531,7 @@ private fun PermissionPromptCard(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 onOpenSettings?.let { openSettings ->
                     TextButton(
-                        text = "去设置",
+                        text = strings().galleryOpenSettings,
                         onClick = openSettings,
                         textStyle = MiuixTheme.textStyles.footnote1,
                         insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),

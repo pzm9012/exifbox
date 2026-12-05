@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.ui.rawtags
 
+import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ fun RawTagsScreen(
     onRevertTag: (key: String) -> Unit,
     onBack: () -> Unit,
 ) {
+    val s = strings()
     var query by remember { mutableStateOf("") }
     var onlyModified by remember { mutableStateOf(false) }
     var collapsedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -90,15 +92,15 @@ fun RawTagsScreen(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
                 TopAppBar(
-                    title = "原始 EXIF 数据",
-                    largeTitle = "原始 EXIF 数据",
+                    title = s.rawTagsTitle,
+                    largeTitle = s.rawTagsTitle,
                     color = topBarContainerColor(backdrop),
                     scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                            contentDescription = "返回",
+                            contentDescription = s.back,
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
@@ -107,7 +109,7 @@ fun RawTagsScreen(
                     IconButton(onClick = { onlyModified = !onlyModified }) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Filter),
-                            contentDescription = if (onlyModified) "显示全部 Tag" else "仅看已修改",
+                            contentDescription = if (onlyModified) s.rawTagsShowAll else s.rawTagsOnlyModified,
                             tint = if (onlyModified) {
                                 MiuixTheme.colorScheme.primary
                             } else {
@@ -133,7 +135,7 @@ fun RawTagsScreen(
             TextField(
                 value = query,
                 onValueChange = { query = it },
-                label = "搜索字段名称或值",
+                label = s.rawTagsSearchLabel,
                 useLabelAsPlaceholder = true,
                 leadingIcon = {
                     Icon(
@@ -170,7 +172,7 @@ fun RawTagsScreen(
                             insideMargin = PaddingValues(16.dp),
                         ) {
                             Text(
-                                text = if (onlyModified) "当前没有已修改的元数据字段" else "未匹配到符合条件的元数据字段",
+                                text = if (onlyModified) s.rawTagsEmptyModified else s.rawTagsEmptyMatched,
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -206,7 +208,7 @@ fun RawTagsScreen(
                             )
                             if (groupModifiedCount > 0) {
                                 Text(
-                                    text = "$groupModifiedCount 项已改",
+                                    text = s.rawTagsModifiedCount(groupModifiedCount),
                                     style = MiuixTheme.textStyles.footnote2.copy(fontFeatureSettings = "tnum"),
                                     color = MiuixTheme.colorScheme.primary,
                                 )
@@ -228,7 +230,7 @@ fun RawTagsScreen(
                                     val isModified = overrideVal != null || isRemoved
 
                                     val summaryText = when {
-                                        isRemoved -> "${tag.displayValue} → [已标记删除]"
+                                        isRemoved -> s.rawTagsMarkedRemoved(tag.displayValue)
                                         overrideVal != null -> "${tag.displayValue} → $overrideVal"
                                         else -> tag.displayValue
                                     }
@@ -269,14 +271,14 @@ fun RawTagsScreen(
                                             if (!tag.isWritable) {
                                                 Icon(
                                                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Lock),
-                                                    contentDescription = "只读字段",
+                                                    contentDescription = s.rawTagsReadOnly,
                                                     tint = MiuixTheme.colorScheme.disabledOnSurface,
                                                     modifier = Modifier.size(16.dp),
                                                 )
                                             } else {
                                                 Icon(
                                                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
-                                                    contentDescription = "编辑字段",
+                                                    contentDescription = s.rawTagsEditField,
                                                     tint = if (isModified) {
                                                         MiuixTheme.colorScheme.primary
                                                     } else {
@@ -302,7 +304,7 @@ fun RawTagsScreen(
     WindowDialog(
         show = currentTag != null,
         title = currentTag?.key ?: "",
-        summary = currentTag?.let { "原值：${it.rawValue}" },
+        summary = currentTag?.let { s.rawTagsOriginalValue(it.rawValue) },
         onDismissRequest = { editingTag = null },
     ) {
         if (currentTag != null) {
@@ -310,7 +312,7 @@ fun RawTagsScreen(
                 TextField(
                     value = editValueInput,
                     onValueChange = { editValueInput = it },
-                    label = "输入新的 Tag 值",
+                    label = s.rawTagsInputLabel,
                     textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -319,13 +321,13 @@ fun RawTagsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     TextButton(
-                        text = "取消",
+                        text = s.cancel,
                         onClick = { editingTag = null },
                         modifier = Modifier.weight(1f),
                     )
                     if (hasTagModification) {
                         TextButton(
-                            text = "还原",
+                            text = s.restore,
                             onClick = {
                                 onRevertTag(currentTag.key)
                                 editingTag = null
@@ -334,7 +336,7 @@ fun RawTagsScreen(
                         )
                     } else {
                         TextButton(
-                            text = "删除",
+                            text = s.delete,
                             onClick = {
                                 onMarkRemoval(currentTag.key)
                                 editingTag = null
@@ -343,7 +345,7 @@ fun RawTagsScreen(
                         )
                     }
                     TextButton(
-                        text = "应用",
+                        text = s.apply,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         onClick = {
                             onSetOverride(currentTag.key, editValueInput)

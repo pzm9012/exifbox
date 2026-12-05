@@ -1,5 +1,6 @@
 @file:OptIn(ExperimentalForeignApi::class)
 
+import com.fmyron.exifbox.i18n.appStrings
 package com.fmyron.exifbox.platform
 
 import com.fmyron.exifbox.domain.MetadataPatch
@@ -121,7 +122,7 @@ class IosExifRepository : PlatformExifRepository {
             requestOriginalImageData(phAsset, onCloudDownloadProgress)
         } else {
             NSData.dataWithContentsOfFile(asset.uriOrPath)
-        } ?: error("无法读取图片数据（若为 iCloud 照片请检查网络连接）")
+        } ?: error(appStrings().iosCannotReadImageDataError)
 
         val properties = readImageProperties(imageData)
         val exifDict = properties[kCGImagePropertyExifDictionary.toKotlinString()] as? NSDictionary
@@ -147,7 +148,7 @@ class IosExifRepository : PlatformExifRepository {
 
         val flashStr = (exifDict?.objectForKey(kCGImagePropertyExifFlash.toKotlinString()) as? NSNumber)
             ?.intValue
-            ?.let { bits -> if ((bits and 0x1) != 0) "已闪光" else "未闪光" }
+            ?.let { bits -> if ((bits and 0x1) != 0) appStrings().flashFired else appStrings().flashDidNotFire }
 
         val exposureBiasStr = (exifDict?.objectForKey("ExposureBiasValue") as? NSNumber)
             ?.doubleValue
@@ -165,8 +166,8 @@ class IosExifRepository : PlatformExifRepository {
             ?.intValue
             ?.let { wb ->
                 when (wb) {
-                    0 -> "自动白平衡"
-                    1 -> "手动白平衡"
+                    0 -> appStrings().whiteBalanceAuto
+                    1 -> appStrings().whiteBalanceManual
                     else -> null
                 }
             }
@@ -241,7 +242,7 @@ class IosExifRepository : PlatformExifRepository {
                 assetId = asset.id,
                 success = false,
                 errorCode = "RAW_READ_ONLY",
-                errorMessage = "RAW 格式（${asset.fileName}）一期锁定为只读查看，防止损坏厂商私有 MakerNote",
+                errorMessage = appStrings().rawReadOnlyError(asset.fileName),
             )
         }
 
@@ -255,7 +256,7 @@ class IosExifRepository : PlatformExifRepository {
                     assetId = asset.id,
                     success = false,
                     errorCode = "READ_ONLY_SHARE_SOURCE",
-                    errorMessage = "当前分享来源未关联系统相册原图，仅支持存为新图",
+                    errorMessage = appStrings().iosSharedNoAssetError,
                 )
             }
             return@withContext try {
@@ -267,7 +268,7 @@ class IosExifRepository : PlatformExifRepository {
                     assetId = asset.id,
                     success = false,
                     errorCode = "IOS_WRITE_ERROR",
-                    errorMessage = throwable.message ?: "iOS 原地写入失败",
+                    errorMessage = throwable.message ?: appStrings().iosInPlaceWriteFailedError,
                 )
             }
         }
@@ -278,7 +279,7 @@ class IosExifRepository : PlatformExifRepository {
                 assetId = asset.id,
                 success = false,
                 errorCode = "IOS_EXIF_INPLACE_UNSUPPORTED",
-                errorMessage = "iOS 仅支持原地修改拍摄时间与定位；修改其他 EXIF 字段或隐私清理请选择“存为新图”",
+                errorMessage = appStrings().inPlaceIosLimitedReason,
             )
         }
 
@@ -288,7 +289,7 @@ class IosExifRepository : PlatformExifRepository {
                 requestOriginalImageData(phAsset, null)
             } else {
                 NSData.dataWithContentsOfFile(asset.uriOrPath)
-            } ?: error("无法读取原图数据")
+            } ?: error(appStrings().cannotReadOriginalBytesError)
 
             val outputData = rewriteMetadataLosslessly(sourceData, patch)
             val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
@@ -307,7 +308,7 @@ class IosExifRepository : PlatformExifRepository {
 
             val (newLocalId, errorMessage) = createPhotoAssetFromData(outputData, newCreationDate, newLocation)
             if (newLocalId == null) {
-                error(errorMessage ?: "写入系统相册失败")
+                error(errorMessage ?: appStrings().iosPhotoKitSaveFailedError)
             }
             SaveResult(
                 assetId = asset.id,
@@ -321,7 +322,7 @@ class IosExifRepository : PlatformExifRepository {
                 assetId = asset.id,
                 success = false,
                 errorCode = "IOS_WRITE_ERROR",
-                errorMessage = throwable.message ?: "iOS 保存新图失败",
+                errorMessage = throwable.message ?: appStrings().iosSaveNewFailedError,
             )
         }
     }
@@ -335,7 +336,7 @@ class IosExifRepository : PlatformExifRepository {
                 assetId = asset.id,
                 success = false,
                 errorCode = "ASSET_MISSING",
-                errorMessage = "原图已被删除或无法在相册中定位",
+                errorMessage = appStrings().iosAssetNotFoundError,
             )
 
         val restorePatch = MetadataPatch(
@@ -401,14 +402,14 @@ class IosExifRepository : PlatformExifRepository {
      * 即使执行 ALL_METADATA 清理，也会强制显式保留图片方向（tiff:Orientation）。
      */
     private fun rewriteMetadataLosslessly(sourceData: NSData, patch: MetadataPatch): NSData = memScoped {
-        val cfSourceData: CFDataRef = (CFBridgingRetain(sourceData) ?: error("无法桥接 NSData")).reinterpret()
+        val cfSourceData: CFDataRef = (CFBridgingRetain(sourceData) ?: error(appStrings().iosBridgeNsDataError)).reinterpret()
         val imageSource = CGImageSourceCreateWithData(cfSourceData, null) ?: run {
             CFRelease(cfSourceData)
-            error("CGImageSource 初始化失败")
+            error(appStrings().iosImageSourceInitError)
         }
 
         try {
-            val uti = CGImageSourceGetType(imageSource) ?: error("无法识别图片 UTI 格式")
+            val uti = CGImageSourceGetType(imageSource) ?: error(appStrings().iosUnknownUtiError)
             val existingMetadata = CGImageSourceCopyMetadataAtIndex(imageSource, 0u, null)
             val protectedPaths = listOf(
                 "tiff:Orientation",
@@ -430,7 +431,7 @@ class IosExifRepository : PlatformExifRepository {
                 isFullWipe -> CGImageMetadataCreateMutable()
                 existingMetadata != null -> CGImageMetadataCreateMutableCopy(existingMetadata)
                 else -> CGImageMetadataCreateMutable()
-            } ?: error("无法创建可变 CGImageMetadata")
+            } ?: error(appStrings().iosCreateMetadataError)
 
             try {
                 if (isFullWipe) {
@@ -494,17 +495,17 @@ class IosExifRepository : PlatformExifRepository {
                 }
 
                 val cfOutputData: CFMutableDataRef = CFDataCreateMutable(kCFAllocatorDefault, 0)
-                    ?: error("无法创建输出数据缓冲")
+                    ?: error(appStrings().iosCreateOutputBufferError)
                 try {
                     val destination = CGImageDestinationCreateWithData(cfOutputData, uti, 1u, null)
-                        ?: error("CGImageDestination 初始化失败")
+                        ?: error(appStrings().iosDestinationInitError)
                     try {
                         val cfOptions = CFDictionaryCreateMutable(
                             kCFAllocatorDefault,
                             2,
                             kCFTypeDictionaryKeyCallBacks.ptr,
                             kCFTypeDictionaryValueCallBacks.ptr,
-                        ) ?: error("无法创建 ImageIO options 字典")
+                        ) ?: error(appStrings().iosCreateOptionsError)
                         try {
                             CFDictionarySetValue(cfOptions, kCGImageDestinationMetadata, mutableMetadata)
                             val mergeFlag: CFBooleanRef? = if (isFullWipe) kCFBooleanFalse else kCFBooleanTrue
@@ -518,7 +519,7 @@ class IosExifRepository : PlatformExifRepository {
                                 errorPtr.ptr,
                             )
                             if (!copied) {
-                                error("ImageIO 无损写入元数据失败")
+                                error(appStrings().iosLosslessWriteFailedError)
                             }
                         } finally {
                             CFRelease(cfOptions)
@@ -562,7 +563,7 @@ class IosExifRepository : PlatformExifRepository {
                     if (success && createdLocalId != null) {
                         cont.resume(createdLocalId to null)
                     } else {
-                        cont.resume(null to (error?.localizedDescription ?: "PhotoKit 保存失败"))
+                        cont.resume(null to (error?.localizedDescription ?: appStrings().iosPhotoKitSaveFailedError))
                     }
                 }
             },
@@ -814,7 +815,7 @@ class IosExifRepository : PlatformExifRepository {
 
     private inline fun <T> withCFString(value: String, block: (CFStringRef) -> T): T {
         val cf = CFStringCreateWithCString(kCFAllocatorDefault, value, kCFStringEncodingUTF8)
-            ?: error("无法创建 CFString: $value")
+            ?: error(appStrings().iosCreateCfStringError(value))
         return try {
             block(cf)
         } finally {

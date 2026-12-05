@@ -17,12 +17,26 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import com.fmyron.exifbox.i18n.AppLanguage
+import com.fmyron.exifbox.i18n.AppStringsProvider
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ExifEditorControllerTest {
+    @BeforeTest
+    fun setChineseLocaleForLegacyAssertions() {
+        AppStringsProvider.languageOverride = AppLanguage.ZH
+    }
+
+    @AfterTest
+    fun resetLocaleOverride() {
+        AppStringsProvider.languageOverride = null
+    }
+
 
     private class FakeExifRepository : PlatformExifRepository {
         override val supportsInPlaceExifEdit: Boolean = true

@@ -1,5 +1,6 @@
 package com.fmyron.exifbox
 
+import com.fmyron.exifbox.i18n.appStrings
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
@@ -372,9 +373,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
-            startActivity(Intent.createChooser(viewIntent, "用其他应用打开"))
+            startActivity(Intent.createChooser(viewIntent, appStrings().menuOpenWithOtherApp))
         } catch (_: Throwable) {
-            showToast("没有可用的图片查看器")
+            showToast(appStrings().noImageViewerAvailable)
         }
     }
 
@@ -612,7 +613,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             mimeType.contains("gif", ignoreCase = true) -> "gif"
             else -> "jpg"
         }
-        return "照片.$extension"
+        return "${appStrings().fallbackPhotoNamePrefix}.$extension"
     }
 
     @Suppress("DEPRECATION")
