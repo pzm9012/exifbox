@@ -28,6 +28,11 @@ data class HistoryBatchSummary(
      * 相册日期/定位一并改回去；旧批次没有该信息时按「全部字段」恢复。
      */
     val restoreScopes: Map<String, Set<RestoreScope>> = emptyMap(),
+    /**
+     * 每张照片本次**真正写过的原始标签名**。非空时撤销只回写这些键；
+     * 值为 null（隐私清理类补丁）或缺失（旧批次）时按快照全部可写标签恢复。
+     */
+    val restoreTags: Map<String, Set<String>?> = emptyMap(),
 )
 
 /** 隐私清理弹窗的默认勾选（仅定位）；换照片与撤销后据此复位。 */

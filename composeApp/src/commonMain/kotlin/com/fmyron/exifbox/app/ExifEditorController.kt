@@ -918,6 +918,15 @@ class ExifEditorController(
                 results += repository.applyMetadataPatch(bundle.asset, patch, mode)
             } catch (ce: CancellationException) {
                 cancelled = ce
+            } catch (t: Throwable) {
+                // 未预期异常也要落成一条失败结果：否则前面已写入的照片走不到历史提交，
+                // 用户会看到「写了一半却什么都没记下」。
+                results += SaveResult(
+                    assetId = bundle.asset.id,
+                    success = false,
+                    errorCode = "UNEXPECTED_WRITE_ERROR",
+                    errorMessage = t.message ?: appStrings().writeFailedDefault,
+                )
             }
         }
         val processedWrites = writes.take(results.size)
@@ -948,6 +957,10 @@ class ExifEditorController(
                 restoreScopes = succeededBundles.associate {
                     it.asset.id to (patchByAssetId[it.asset.id]?.touchedRestoreScopes() ?: emptySet())
                 },
+                // 只记录「真正写过的标签名」：撤销时据此收窄回写范围，避免旧值覆盖其它批次的新值
+                restoreTags = succeededBundles.associate {
+                    it.asset.id to patchByAssetId[it.asset.id]?.touchedRawTags()
+                },
             )
             listOf(newBatch) + state.historyBatches
         } else {
@@ -969,6 +982,9 @@ class ExifEditorController(
         // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
         // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
         val resultByAssetId = results.associateBy { it.assetId }
+        // 刷新属于可取消的收尾步骤：这里先记下取消、用未刷新的 bundle 兜底，
+        // 等「已完成的写入」提交进历史后再把取消透传出去，避免取消一次就丢账。
+        var refreshCancelled: CancellationException? = null
         val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
             selected.map { bundle ->
                 val renamedId = resultByAssetId[bundle.asset.id]?.newAssetId
@@ -980,7 +996,8 @@ class ExifEditorController(
                 try {
                     repository.readMetadata(targetAsset)
                 } catch (ce: CancellationException) {
-                    throw ce
+                    if (refreshCancelled == null) refreshCancelled = ce
+                    bundle.copy(asset = targetAsset)
                 } catch (_: Throwable) {
                     bundle.copy(asset = targetAsset)
                 }
@@ -1040,6 +1057,8 @@ class ExifEditorController(
             }
         }
         drainPendingSharedImport()
+        // 历史与选区已提交，这里才把收尾阶段的取消透传出去
+        refreshCancelled?.let { throw it }
     }
 
     fun restoreBatch(batch: HistoryBatchSummary) {
@@ -1051,8 +1070,13 @@ class ExifEditorController(
                 val granted = repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
                 if (granted) {
                     val restoreResults = batch.snapshots.map { snap ->
-                        // 只恢复这条补丁实际改过的字段，避免撤销顺带改写相册日期/定位
-                        repository.restoreSnapshot(snap.asset, snap, batch.restoreScopes[snap.asset.id])
+                        // 只恢复这条补丁实际改过的字段与标签，避免撤销顺带改写相册日期/定位或其它批次写入的值
+                        repository.restoreSnapshot(
+                            asset = snap.asset,
+                            beforeBundle = snap,
+                            restoreScopes = batch.restoreScopes[snap.asset.id],
+                            touchedRawTags = batch.restoreTags[snap.asset.id],
+                        )
                     }
                     val restoredCount = restoreResults.count { it.success }
                     val failedResults = restoreResults.filterNot { it.success }

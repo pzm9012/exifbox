@@ -98,58 +98,61 @@ fun ExifEditorApp(
     var appearance by remember(appearanceOptions?.config) {
         mutableStateOf(appearanceOptions?.config ?: AppearanceConfig())
     }
-    ExifBoxTheme(appearance = appearance) {
-        val scope = rememberCoroutineScope()
-        val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
-        var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
-        var viewerInitialPage by remember { mutableStateOf(0) }
-        val controller = remember(repository, scope) {
-            ExifEditorController(
-                repository = repository,
-                scope = scope,
-                initialPickerMode = photoPickerOptions?.mode ?: PhotoPickerMode.APPLICATION,
-                initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
-                onShowToast = { message -> onShowToast?.invoke(message) },
-            )
-        }
+    // 会话状态必须放在主题分派之外：ExifBoxTheme 内部是 Miuix / Material / COUI 三个互斥分支，
+    // 这些 remember 若留在它的 content 里，从编辑页切引擎会把草稿、撤销历史与导航栈一起销毁，
+    // 而且不会经过「放弃修改」确认。切主题只该重建 UI，不该重开会话。
+    val scope = rememberCoroutineScope()
+    val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
+    var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
+    var viewerInitialPage by remember { mutableStateOf(0) }
+    val controller = remember(repository, scope) {
+        ExifEditorController(
+            repository = repository,
+            scope = scope,
+            initialPickerMode = photoPickerOptions?.mode ?: PhotoPickerMode.APPLICATION,
+            initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
+            onShowToast = { message -> onShowToast?.invoke(message) },
+        )
+    }
 
-        // 进内置选择器前预取首屏：点「选择照片」时就开始查，页面挂载后直接 await 这次结果，
-        // 不再发第二次查询。
-        var galleryPrefetch by remember { mutableStateOf<Deferred<GalleryFirstPage?>?>(null) }
-        fun prefetchGallery() {
-            val source = gallerySource ?: return
-            // 每次都取消上一次再重新发起：选图页只在其 LaunchedEffect 里消费一次，
-            // 若用户点了「选择照片」又立刻返回，那次 Deferred 不会被消费；
-            // 用 `!= null` 拦截会让它永久驻留，下次进相册复用过期快照（新照片刷不出来）。
-            galleryPrefetch?.cancel()
-            galleryPrefetch = scope.async {
-                val granted = try {
-                    source.hasReadPermission()
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    false
-                }
-                if (!granted) return@async null
-                // 查询口径与选图页共用 loadGalleryFirstPage：照片失败放弃预取，文件夹失败退化为空清单
-                try {
-                    loadGalleryFirstPage(source)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    null
-                }
+    // 进内置选择器前预取首屏：点「选择照片」时就开始查，页面挂载后直接 await 这次结果，
+    // 不再发第二次查询。
+    var galleryPrefetch by remember { mutableStateOf<Deferred<GalleryFirstPage?>?>(null) }
+    fun prefetchGallery() {
+        val source = gallerySource ?: return
+        // 每次都取消上一次再重新发起：选图页只在其 LaunchedEffect 里消费一次，
+        // 若用户点了「选择照片」又立刻返回，那次 Deferred 不会被消费；
+        // 用 `!= null` 拦截会让它永久驻留，下次进相册复用过期快照（新照片刷不出来）。
+        galleryPrefetch?.cancel()
+        galleryPrefetch = scope.async {
+            val granted = try {
+                source.hasReadPermission()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            if (!granted) return@async null
+            // 查询口径与选图页共用 loadGalleryFirstPage：照片失败放弃预取，文件夹失败退化为空清单
+            try {
+                loadGalleryFirstPage(source)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
             }
         }
+    }
 
-        LaunchedEffect(photoPickerOptions?.mode) {
-            controller.syncPickerMode(photoPickerOptions?.mode)
-        }
+    LaunchedEffect(photoPickerOptions?.mode) {
+        controller.syncPickerMode(photoPickerOptions?.mode)
+    }
 
-        LaunchedEffect(saveModePreferenceOptions?.preference) {
-            controller.syncSaveModePreference(saveModePreferenceOptions?.preference)
-        }
+    LaunchedEffect(saveModePreferenceOptions?.preference) {
+        controller.syncSaveModePreference(saveModePreferenceOptions?.preference)
+    }
 
+    ExifBoxTheme(appearance = appearance) {
         fun popToRoot() {
             while (backStack.size > 1) {
                 backStack.removeLastOrNull()

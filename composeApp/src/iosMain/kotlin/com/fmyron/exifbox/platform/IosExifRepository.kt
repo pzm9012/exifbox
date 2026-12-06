@@ -337,6 +337,8 @@ class IosExifRepository : PlatformExifRepository {
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
         restoreScopes: Set<RestoreScope>?,
+        // iOS 走 PhotoKit 的时间/定位快速路径，不写原始标签；参数保留以对齐跨端契约
+        @Suppress("UNUSED_PARAMETER") touchedRawTags: Set<String>?,
     ): SaveResult {
         val phAsset = fetchPhAsset(asset.id)
             ?: return SaveResult(

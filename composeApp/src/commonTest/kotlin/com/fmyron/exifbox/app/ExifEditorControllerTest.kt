@@ -11,6 +11,7 @@ import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.BatchTimeMode
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
+import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ExifEditorControllerTest {
@@ -56,6 +58,7 @@ class ExifEditorControllerTest {
         val lastAppliedModes = mutableListOf<SaveMode>()
         val requestedPermissionModes = mutableListOf<SaveMode>()
         val lastRestoreScopes = mutableMapOf<String, Set<RestoreScope>?>()
+    val lastRestoreTags = mutableMapOf<String, Set<String>?>()
 
         override suspend fun readMetadata(
             asset: PhotoAssetRef,
@@ -93,9 +96,11 @@ class ExifEditorControllerTest {
             asset: PhotoAssetRef,
             beforeBundle: PhotoMetadataBundle,
             restoreScopes: Set<RestoreScope>?,
+            touchedRawTags: Set<String>?,
         ): SaveResult {
             restoreCalls += 1
             lastRestoreScopes[asset.id] = restoreScopes
+            lastRestoreTags[asset.id] = touchedRawTags
             return SaveResult(assetId = asset.id, success = true)
         }
     }
@@ -738,6 +743,26 @@ class ExifEditorControllerTest {
 
         controller.restoreBatch(batch)
         assertEquals(setOf(RestoreScope.LOCATION), repo.lastRestoreScopes["1"])
+        // 原始标签只回写定位组，不能把快照里其它可写标签（如 Artist）一起写回去
+        assertEquals(ExifTagCatalog.GPS_TAG_NAMES, repo.lastRestoreTags["1"])
+    }
+
+    @Test
+    fun timeOnlyUndoOnlyRestoresTimeTags() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applySingleTime("2026:05:01 10:00:00")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        val batch = controller.state.historyBatches.first()
+        controller.restoreBatch(batch)
+
+        val tags = repo.lastRestoreTags["1"]
+        assertNotNull(tags)
+        assertEquals(ExifTagCatalog.TIME_TAG_NAMES, tags)
+        assertFalse("Artist" in tags)
+        assertFalse("Software" in tags)
     }
 
     @Test

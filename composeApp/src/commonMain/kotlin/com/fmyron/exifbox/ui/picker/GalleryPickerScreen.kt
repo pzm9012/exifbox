@@ -182,6 +182,9 @@ fun GalleryPickerScreen(
     suspend fun reloadPhotos(refreshFolders: Boolean = true) {
         loadGeneration += 1
         val generation = loadGeneration
+        // 换文件夹/刷新会让在途续页作废：那个协程的 finally 因代号不匹配不会再复位，
+        // 这里必须显式清掉，否则本页从此不再触发分页（只能看到首屏 120 张）。
+        isLoadingMore = false
         isLoading = true
         loadError = null
         loadMoreFailed = false

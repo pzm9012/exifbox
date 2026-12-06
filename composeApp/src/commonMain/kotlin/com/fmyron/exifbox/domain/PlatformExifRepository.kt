@@ -1,5 +1,6 @@
 package com.fmyron.exifbox.domain
 
+import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.GalleryFolder
 import kotlinx.serialization.Serializable
 
@@ -183,6 +184,31 @@ data class MetadataPatch(
             add(RestoreScope.TAGS)
         }
     }
+
+    /**
+     * 本补丁实际可能写到的**具体原始标签**，用于把撤销时的「快照里全部可写标签」收窄到真正的改动面。
+     *
+     * 返回 `null` 表示无法精确列举（隐私清理类补丁会成组抹掉大量标签），此时撤销按「快照里全部可写标签」恢复。
+     * 非空集合只包含：时间组（写拍摄时间）、定位组（写定位）、Artist / Software（结构化字段）、
+     * 以及 `rawTagOverrides` / `rawTagRemovals` 里显式点名的标签。
+     *
+     * 只按分组（[RestoreScope]）过滤是不够的：一次只改时间的撤销若把所有可写标签都写回去，
+     * 会把用户在同一张照片后续批次里改的作者/软件等字段覆盖掉。
+     */
+    fun touchedRawTags(): Set<String>? {
+        // 隐私清理成组删标签，逐个列举既易漏又无收益：交由调用方按「全部可写」恢复
+        if (hasPrivacyCleanup()) return null
+        return buildSet {
+            if (newDateTimeOriginal != null) addAll(ExifTagCatalog.TIME_TAG_NAMES)
+            if (clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null)) {
+                addAll(ExifTagCatalog.GPS_TAG_NAMES)
+            }
+            if (newArtist != null || clearArtist) add("Artist")
+            if (newSoftware != null || clearSoftware) add("Software")
+            addAll(rawTagOverrides.keys)
+            addAll(rawTagRemovals)
+        }
+    }
 }
 
 @Serializable
@@ -272,10 +298,14 @@ interface PlatformExifRepository {
      *
      * [restoreScopes] 是当初该照片实际动到的字段分组（由 `MetadataPatch.touchedRestoreScopes()` 推导），
      * 只恢复这些字段，不改写用户没编辑过的内容。传 null（兼容旧调用）时按「全部字段」恢复。
+     *
+     * [touchedRawTags] 是这些分组里**真正写过的标签名**（由 `MetadataPatch.touchedRawTags()` 推导）：
+     * 非空时原始标签只回写这些键；为 null 表示无法精确列举（隐私清理）或旧调用，按快照全部可写标签恢复。
      */
     suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
         restoreScopes: Set<RestoreScope>? = null,
+        touchedRawTags: Set<String>? = null,
     ): SaveResult
 }

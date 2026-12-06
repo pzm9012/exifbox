@@ -284,6 +284,7 @@ class AndroidExifRepository(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
         restoreScopes: Set<RestoreScope>?,
+        touchedRawTags: Set<String>?,
     ): SaveResult = withContext(Dispatchers.IO) {
         val scopes = restoreScopes ?: RestoreScope.entries.toSet()
         if (scopes.isEmpty()) {
@@ -298,12 +299,22 @@ class AndroidExifRepository(
             .filter { it.isWritable }
             .associate { it.key to it.rawValue }
 
+        // 只回写「这条补丁真正写过的标签」：按分组过滤仍会把快照里所有可写标签写回去，
+        // 撤销一批时间修改就会顺带覆盖用户在后续批次里改的作者/软件等字段。
+        // touchedRawTags 为 null（隐私清理 / 旧调用）时退回「快照全部可写标签」。
+        val restorableTagValues = if (touchedRawTags == null) {
+            originalWritableMap
+        } else {
+            originalWritableMap.filterKeys { it in touchedRawTags }
+        }
+
         // 只删除「本次补丁可能新增」的标签：快照里没有的标签，可能是本来就不存在（该删），
         // 也可能是当时读不到（绝不能删）。按分组 + 可读性双重限制，避免撤销误删原图定位。
         val tagsToRemove = INSPECTED_TAGS
             .map { it.second }
             .filter { tag ->
                 tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in originalWritableMap.keys &&
+                    (touchedRawTags == null || tag in touchedRawTags) &&
                     when {
                         tag in GPS_TAGS -> restoreLocation && beforeBundle.locationReadable
                         tag in TIME_TAGS -> restoreTime
@@ -321,7 +332,7 @@ class AndroidExifRepository(
             clearLocation = restoreLocation && knownLat == null && beforeBundle.locationReadable,
             newLatitudeWgs84 = if (restoreLocation) knownLat else null,
             newLongitudeWgs84 = if (restoreLocation) knownLon else null,
-            rawTagOverrides = if (scopes.isEmpty()) emptyMap() else originalWritableMap,
+            rawTagOverrides = restorableTagValues,
             rawTagRemovals = tagsToRemove,
         )
         val result = applyMetadataPatch(asset, restorePatch, SaveMode.MODIFY_ORIGINAL)
