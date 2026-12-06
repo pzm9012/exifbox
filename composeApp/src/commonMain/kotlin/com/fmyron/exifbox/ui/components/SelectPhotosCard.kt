@@ -20,13 +20,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fmyron.exifbox.i18n.strings
 import com.fmyron.exifbox.ui.theme.AppButton
 import com.fmyron.exifbox.ui.theme.AppCard
 import com.fmyron.exifbox.ui.theme.LocalThemeStyle
 import com.fmyron.exifbox.ui.theme.MaterialRoundedIcons
+import com.fmyron.exifbox.ui.theme.appCardCornerRadius
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -34,7 +38,12 @@ import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 首页/空态的统一选图入口。 */
+/**
+ * 首页/空态的统一选图入口。
+ *
+ * 三套引擎共用同一段「标题 + 说明 + 按钮」结构（[SelectPhotosCardContent]），
+ * 只有容器、文字样式与按钮外观按风格替换，避免同一份信息结构写两遍。
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SelectPhotosCard(
@@ -46,28 +55,21 @@ fun SelectPhotosCard(
         val buttonHeight = ButtonDefaults.MediumContainerHeight
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(appCardCornerRadius()),
             color = MaterialTheme.colorScheme.surfaceBright,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            Column(
+            SelectPhotosCardContent(
+                titleStyle = MaterialTheme.typography.titleLarge,
+                titleWeight = FontWeight.SemiBold,
+                summaryStyle = MaterialTheme.typography.bodyMedium,
+                titleColor = MaterialTheme.colorScheme.onSurface,
+                summaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                spacing = 14.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    text = s.selectPhotosCardTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = s.selectPhotosCardSummary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Button(
                     onClick = onPickPhotos,
                     shapes = ButtonDefaults.shapesFor(buttonHeight),
@@ -98,22 +100,15 @@ fun SelectPhotosCard(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),
     ) {
-        Column(
+        SelectPhotosCardContent(
+            titleStyle = MiuixTheme.textStyles.title4,
+            titleWeight = FontWeight.Medium,
+            summaryStyle = MiuixTheme.textStyles.body2,
+            titleColor = MiuixTheme.colorScheme.onSurface,
+            summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            spacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = s.selectPhotosCardTitle,
-                style = MiuixTheme.textStyles.title4,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = s.selectPhotosCardSummary,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
             AppButton(
                 onClick = onPickPhotos,
                 primary = true,
@@ -138,5 +133,38 @@ fun SelectPhotosCard(
                 }
             }
         }
+    }
+}
+
+/** 选图卡片的共享内容骨架：标题、说明与由调用方提供的按钮槽位。 */
+@Composable
+private fun SelectPhotosCardContent(
+    titleStyle: TextStyle,
+    titleWeight: FontWeight,
+    summaryStyle: TextStyle,
+    titleColor: Color,
+    summaryColor: Color,
+    spacing: Dp,
+    modifier: Modifier = Modifier,
+    button: @Composable () -> Unit,
+) {
+    val s = strings()
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        Text(
+            text = s.selectPhotosCardTitle,
+            style = titleStyle,
+            fontWeight = titleWeight,
+            color = titleColor,
+        )
+        Text(
+            text = s.selectPhotosCardSummary,
+            style = summaryStyle,
+            color = summaryColor,
+        )
+        button()
     }
 }

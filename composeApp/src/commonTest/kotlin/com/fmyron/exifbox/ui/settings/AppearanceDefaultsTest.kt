@@ -1,6 +1,5 @@
 package com.fmyron.exifbox.ui.settings
 
-import io.github.suqi8.coui.kmp.theme.ColorSchemeMode as CouiColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,14 +26,6 @@ class AppearanceDefaultsTest {
         assertEquals(
             ColorSchemeMode.MonetSystem,
             AppearanceConfig(style = ThemeStyle.MIUIX, mode = ThemeMode.SYSTEM, enableMonet = true).toColorSchemeMode(),
-        )
-        assertEquals(
-            CouiColorSchemeMode.Dark,
-            AppearanceConfig(style = ThemeStyle.COUI, mode = ThemeMode.DARK, enableMonet = false).toCouiColorSchemeMode(),
-        )
-        assertEquals(
-            CouiColorSchemeMode.MonetSystem,
-            AppearanceConfig(style = ThemeStyle.COUI, mode = ThemeMode.SYSTEM, enableMonet = true).toCouiColorSchemeMode(),
         )
     }
 

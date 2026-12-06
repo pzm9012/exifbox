@@ -1,5 +1,7 @@
 package com.fmyron.exifbox.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -64,11 +66,7 @@ fun ExifBoxTheme(
 ) {
     when {
         appearance.style.isMaterial -> {
-            val isDark = when (appearance.mode) {
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-            }
+            val isDark = resolveIsDark(appearance.mode)
             val dynamicSeed = if (appearance.dynamicColor) {
                 rememberPlatformDynamicSeedColor(isDark)
             } else {
@@ -83,8 +81,10 @@ fun ExifBoxTheme(
                     colorSpec = appearance.colorSpec,
                 )
             }
+            // 与 Miuix / COUI 的 ThemeController 对齐：切换色彩风格 / 规范 / 明暗时颜色平滑过渡，而不是硬跳。
+            val animatedColorScheme = colorScheme.animateAsState()
             MaterialExpressiveTheme(
-                colorScheme = colorScheme,
+                colorScheme = animatedColorScheme,
                 motionScheme = MotionScheme.expressive(),
             ) {
                 val materialIndication = LocalIndication.current
@@ -108,11 +108,7 @@ fun ExifBoxTheme(
         }
 
         appearance.style.isCoui -> {
-            val isDark = when (appearance.mode) {
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-            }
+            val isDark = resolveIsDark(appearance.mode)
             val baseCouiMode = when (appearance.mode) {
                 ThemeMode.SYSTEM -> CouiColorSchemeMode.System
                 ThemeMode.LIGHT -> CouiColorSchemeMode.Light
@@ -167,18 +163,18 @@ fun ExifBoxTheme(
         }
 
         else -> {
-            val isDark = when (appearance.mode) {
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-            }
+            val isDark = resolveIsDark(appearance.mode)
             val colorSchemeMode = appearance.toColorSchemeMode()
+            val dynamicSeed = if (appearance.enableMonet && appearance.dynamicColor) {
+                rememberPlatformDynamicSeedColor(isDark)
+            } else {
+                null
+            }
             val keyColor = if (!appearance.enableMonet) {
                 null
-            } else if (appearance.dynamicColor) {
-                rememberPlatformDynamicSeedColor(isDark) ?: AppearanceConfig.BLUE_SEED_COLOR
             } else {
-                AppearanceConfig.BLUE_SEED_COLOR
+                // seedKeyColor()：动态颜色关闭时给固定蓝色，开启时返回 null（此时用系统动态色，读不到再兜底蓝色）。
+                dynamicSeed ?: appearance.seedKeyColor() ?: AppearanceConfig.BLUE_SEED_COLOR
             }
             val colorSpec = appearance.effectiveMiuixColorSpec()
             val paletteStyle = appearance.toMiuixPaletteStyle()
@@ -271,6 +267,110 @@ internal fun buildMaterialColorScheme(
         onTertiaryFixed = Color(scheme.onTertiaryFixed),
         onTertiaryFixedVariant = Color(scheme.onTertiaryFixedVariant),
     )
+}
+
+/**
+ * Material [MaterialColorScheme] 的逐色过渡：切换色彩风格 / 色彩规范 / 明暗时颜色平滑过渡，
+ * 与 Miuix / COUI 的 ThemeController 行为对齐，避免「硬跳」。
+ */
+@Composable
+internal fun MaterialColorScheme.animateAsState(): MaterialColorScheme {
+    @Composable
+    fun animate(color: Color): Color = animateColorAsState(
+        targetValue = color,
+        animationSpec = spring(),
+        label = "material_color_transition",
+    ).value
+
+    return MaterialColorScheme(
+        primary = animate(primary),
+        onPrimary = animate(onPrimary),
+        primaryContainer = animate(primaryContainer),
+        onPrimaryContainer = animate(onPrimaryContainer),
+        inversePrimary = animate(inversePrimary),
+        secondary = animate(secondary),
+        onSecondary = animate(onSecondary),
+        secondaryContainer = animate(secondaryContainer),
+        onSecondaryContainer = animate(onSecondaryContainer),
+        tertiary = animate(tertiary),
+        onTertiary = animate(onTertiary),
+        tertiaryContainer = animate(tertiaryContainer),
+        onTertiaryContainer = animate(onTertiaryContainer),
+        background = animate(background),
+        onBackground = animate(onBackground),
+        surface = animate(surface),
+        onSurface = animate(onSurface),
+        surfaceVariant = animate(surfaceVariant),
+        onSurfaceVariant = animate(onSurfaceVariant),
+        surfaceTint = animate(surfaceTint),
+        inverseSurface = animate(inverseSurface),
+        inverseOnSurface = animate(inverseOnSurface),
+        error = animate(error),
+        onError = animate(onError),
+        errorContainer = animate(errorContainer),
+        onErrorContainer = animate(onErrorContainer),
+        outline = animate(outline),
+        outlineVariant = animate(outlineVariant),
+        scrim = animate(scrim),
+        surfaceBright = animate(surfaceBright),
+        surfaceDim = animate(surfaceDim),
+        surfaceContainer = animate(surfaceContainer),
+        surfaceContainerHigh = animate(surfaceContainerHigh),
+        surfaceContainerHighest = animate(surfaceContainerHighest),
+        surfaceContainerLow = animate(surfaceContainerLow),
+        surfaceContainerLowest = animate(surfaceContainerLowest),
+        primaryFixed = animate(primaryFixed),
+        primaryFixedDim = animate(primaryFixedDim),
+        onPrimaryFixed = animate(onPrimaryFixed),
+        onPrimaryFixedVariant = animate(onPrimaryFixedVariant),
+        secondaryFixed = animate(secondaryFixed),
+        secondaryFixedDim = animate(secondaryFixedDim),
+        onSecondaryFixed = animate(onSecondaryFixed),
+        onSecondaryFixedVariant = animate(onSecondaryFixedVariant),
+        tertiaryFixed = animate(tertiaryFixed),
+        tertiaryFixedDim = animate(tertiaryFixedDim),
+        onTertiaryFixed = animate(onTertiaryFixed),
+        onTertiaryFixedVariant = animate(onTertiaryFixedVariant),
+    )
+}
+
+/**
+ * 明暗解析：三套引擎共用，避免同一段 `when` 在主题入口里重复三遍。
+ * 首帧底色那条路径拿到的是宿主传入的 `systemDark`，所以它在 [appearanceLaunchBackgroundArgb] 里单独处理。
+ */
+@Composable
+private fun resolveIsDark(mode: ThemeMode): Boolean = when (mode) {
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+}
+
+/**
+ * 首帧窗口底色（ARGB）：与 [ExifBoxTheme] 各引擎实际页面底色同源，
+ * 供 `MainActivity.updateEdgeToEdge` 设置启动窗口背景，避免强制明暗时闪一帧反色。
+ *
+ * Material 首帧不读系统动态取色（用固定蓝色种子），单帧内看不出差异；
+ * 使用方不要在 `MainActivity` 里另写一套颜色分支，否则新引擎会漏。
+ */
+fun appearanceLaunchBackgroundArgb(config: AppearanceConfig, systemDark: Boolean): Int {
+    val isDark = when (config.mode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.SYSTEM -> systemDark
+    }
+    return when {
+        config.style.isMaterial -> buildMaterialColorScheme(
+            seedColor = AppearanceConfig.BLUE_SEED_COLOR,
+            isDark = isDark,
+            paletteStyle = config.paletteStyle,
+            colorSpec = config.colorSpec,
+        ).surfaceContainer.toArgb()
+
+        config.style.isCoui && isDark -> 0xFF000000.toInt()
+        config.style.isCoui -> 0xFFF2F2F2.toInt()
+        isDark -> 0xFF242424.toInt()
+        else -> 0xFFFFFFFF.toInt()
+    }
 }
 
 internal fun MaterialColorScheme.toMiuixColors(isDark: Boolean): MiuixColors {
@@ -401,57 +501,39 @@ internal fun buildCouiMonetColors(
         paletteStyle = paletteStyle,
         colorSpec = colorSpec,
     )
-    return if (isDark) {
-        couiDarkColorScheme(
-            primary = md3.primary,
-            onPrimary = md3.onPrimary,
-            primaryText = md3.primary,
-            labelTheme = md3.primary,
-            link = md3.primary,
-            secondary = md3.secondary,
-            secondaryVariant = md3.secondaryContainer,
-            secondaryButton = md3.secondaryContainer,
-            containerTheme = md3.primaryContainer,
-            labelOnColor = md3.onPrimaryContainer,
-            error = md3.error,
-            onError = md3.onError,
-            errorTextBg = md3.errorContainer,
-            backgroundWithCard = md3.surfaceContainer,
-            card = md3.surfaceBright,
-            surface = md3.surfaceContainerHigh,
-            surfaceContainerHighest = md3.surfaceContainerHighest,
-            labelPrimary = md3.onSurface,
-            labelPrimaryVariant = md3.onSurfaceVariant,
-            labelSecondary = md3.onSurfaceVariant,
-            outline = md3.outline,
-            divider = md3.outlineVariant,
-        )
-    } else {
-        couiLightColorScheme(
-            primary = md3.primary,
-            onPrimary = md3.onPrimary,
-            primaryText = md3.primary,
-            labelTheme = md3.primary,
-            link = md3.primary,
-            secondary = md3.secondary,
-            secondaryVariant = md3.secondaryContainer,
-            secondaryButton = md3.secondaryContainer,
-            containerTheme = md3.primaryContainer,
-            labelOnColor = md3.onPrimaryContainer,
-            error = md3.error,
-            onError = md3.onError,
-            errorTextBg = md3.errorContainer,
-            backgroundWithCard = md3.surfaceContainer,
-            card = md3.surfaceBright,
-            surface = md3.surfaceContainerHigh,
-            surfaceContainerHighest = md3.surfaceContainerHighest,
-            labelPrimary = md3.onSurface,
-            labelPrimaryVariant = md3.onSurfaceVariant,
-            labelSecondary = md3.onSurfaceVariant,
-            outline = md3.outline,
-            divider = md3.outlineVariant,
-        )
-    }
+    // 只写一份角色映射：先按明暗取 COUI 默认方案，再统一覆盖成 Monet 角色。
+    // 原先 light/dark 两个分支各写一遍完全相同的参数清单，改一处很容易漏掉另一处。
+    // 表面 token 一并覆盖（background / surfaceWithCard / bar / bottomBar / cardBackground），
+    // 否则 CouiCard 等组件会读 COUI 的硬编码默认白/灰，在 Monet 下与着色后的页面出现色差。
+    return (if (isDark) couiDarkColorScheme() else couiLightColorScheme()).copy(
+        primary = md3.primary,
+        onPrimary = md3.onPrimary,
+        primaryText = md3.primary,
+        labelTheme = md3.primary,
+        link = md3.primary,
+        secondary = md3.secondary,
+        secondaryVariant = md3.secondaryContainer,
+        secondaryButton = md3.secondaryContainer,
+        containerTheme = md3.primaryContainer,
+        labelOnColor = md3.onPrimaryContainer,
+        error = md3.error,
+        onError = md3.onError,
+        errorTextBg = md3.errorContainer,
+        background = md3.surface,
+        backgroundWithCard = md3.surfaceContainer,
+        surfaceWithCard = md3.surfaceContainer,
+        bar = md3.surfaceContainerLowest,
+        bottomBar = md3.surfaceContainerLowest,
+        card = md3.surfaceBright,
+        cardBackground = md3.surfaceBright,
+        surface = md3.surfaceContainerHigh,
+        surfaceContainerHighest = md3.surfaceContainerHighest,
+        labelPrimary = md3.onSurface,
+        labelPrimaryVariant = md3.onSurfaceVariant,
+        labelSecondary = md3.onSurfaceVariant,
+        outline = md3.outline,
+        divider = md3.outlineVariant,
+    )
 }
 
 internal fun CouiColors.toMiuixColors(): MiuixColors {

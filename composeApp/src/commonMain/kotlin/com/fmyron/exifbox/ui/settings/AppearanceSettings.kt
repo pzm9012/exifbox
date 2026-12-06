@@ -1,10 +1,6 @@
 package com.fmyron.exifbox.ui.settings
 
 import androidx.compose.ui.graphics.Color
-import com.materialkolor.dynamiccolor.ColorSpec
-import io.github.suqi8.coui.kmp.theme.ColorSchemeMode as CouiColorSchemeMode
-import io.github.suqi8.coui.kmp.theme.ThemeColorSpec as CouiThemeColorSpec
-import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle as CouiThemePaletteStyle
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec as MiuixThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle as MiuixThemePaletteStyle
@@ -89,20 +85,6 @@ data class AppearanceConfig(
         }
     }
 
-    fun toCouiColorSchemeMode(): CouiColorSchemeMode = if (enableMonet) {
-        when (mode) {
-            ThemeMode.SYSTEM -> CouiColorSchemeMode.MonetSystem
-            ThemeMode.LIGHT -> CouiColorSchemeMode.MonetLight
-            ThemeMode.DARK -> CouiColorSchemeMode.MonetDark
-        }
-    } else {
-        when (mode) {
-            ThemeMode.SYSTEM -> CouiColorSchemeMode.System
-            ThemeMode.LIGHT -> CouiColorSchemeMode.Light
-            ThemeMode.DARK -> CouiColorSchemeMode.Dark
-        }
-    }
-
     /** 动态颜色关闭时返回固定蓝色 #3482FF，开启时返回 null 以启用系统动态取色。 */
     fun seedKeyColor(): Color? = if (dynamicColor) null else BLUE_SEED_COLOR
 
@@ -121,28 +103,6 @@ data class AppearanceConfig(
         AppPaletteStyle.MONOCHROME -> MiuixThemePaletteStyle.Monochrome
         AppPaletteStyle.FIDELITY -> MiuixThemePaletteStyle.Fidelity
         AppPaletteStyle.CONTENT -> MiuixThemePaletteStyle.Content
-    }
-
-    fun effectiveCouiColorSpec(): CouiThemeColorSpec = when (colorSpec.effectiveFor(paletteStyle)) {
-        AppColorSpec.SPEC_2021 -> CouiThemeColorSpec.Spec2021
-        AppColorSpec.SPEC_2025 -> CouiThemeColorSpec.Spec2025
-    }
-
-    fun toCouiPaletteStyle(): CouiThemePaletteStyle = when (paletteStyle) {
-        AppPaletteStyle.TONAL_SPOT -> CouiThemePaletteStyle.TonalSpot
-        AppPaletteStyle.NEUTRAL -> CouiThemePaletteStyle.Neutral
-        AppPaletteStyle.VIBRANT -> CouiThemePaletteStyle.Vibrant
-        AppPaletteStyle.EXPRESSIVE -> CouiThemePaletteStyle.Expressive
-        AppPaletteStyle.RAINBOW -> CouiThemePaletteStyle.Rainbow
-        AppPaletteStyle.FRUIT_SALAD -> CouiThemePaletteStyle.FruitSalad
-        AppPaletteStyle.MONOCHROME -> CouiThemePaletteStyle.Monochrome
-        AppPaletteStyle.FIDELITY -> CouiThemePaletteStyle.Fidelity
-        AppPaletteStyle.CONTENT -> CouiThemePaletteStyle.Content
-    }
-
-    fun effectiveMaterialColorSpec(): ColorSpec.SpecVersion = when (colorSpec.effectiveFor(paletteStyle)) {
-        AppColorSpec.SPEC_2021 -> ColorSpec.SpecVersion.SPEC_2021
-        AppColorSpec.SPEC_2025 -> ColorSpec.SpecVersion.SPEC_2025
     }
 
     companion object {

@@ -242,6 +242,7 @@ fun AppTopAppBar(
         MaterialAppTopAppBar(
             title = title,
             modifier = modifier,
+            color = color,
             largeTitle = largeTitle,
             navigationIcon = navigationIcon,
             actions = actions,
@@ -1066,52 +1067,31 @@ fun AppNumberPicker(
     wrapAround: Boolean = false,
     textStyle: TextStyle? = null,
 ) {
+    // 两个引擎的 NumberPicker 都只有一个 `textStyle: TextStyle` 带默认值的重载
+    // （COUI 默认 headlineM、Miuix 默认 title1），所以「显式补上默认值」与「不传」等价，
+    // 不必再按 textStyle 是否为空写两套参数相同的调用。
     if (LocalThemeStyle.current.isCoui) {
-        if (textStyle != null) {
-            CouiNumberPicker(
-                value = value,
-                onValueChange = onValueChange,
-                range = range,
-                label = label,
-                visibleItemCount = visibleItemCount,
-                wrapAround = wrapAround,
-                textStyle = textStyle,
-                modifier = modifier,
-            )
-        } else {
-            CouiNumberPicker(
-                value = value,
-                onValueChange = onValueChange,
-                range = range,
-                label = label,
-                visibleItemCount = visibleItemCount,
-                wrapAround = wrapAround,
-                modifier = modifier,
-            )
-        }
+        CouiNumberPicker(
+            value = value,
+            onValueChange = onValueChange,
+            range = range,
+            modifier = modifier,
+            label = label,
+            visibleItemCount = visibleItemCount,
+            wrapAround = wrapAround,
+            textStyle = textStyle ?: io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.headlineM,
+        )
     } else {
-        if (textStyle != null) {
-            MiuixNumberPicker(
-                value = value,
-                onValueChange = onValueChange,
-                range = range,
-                label = label,
-                visibleItemCount = visibleItemCount,
-                wrapAround = wrapAround,
-                textStyle = textStyle,
-                modifier = modifier,
-            )
-        } else {
-            MiuixNumberPicker(
-                value = value,
-                onValueChange = onValueChange,
-                range = range,
-                label = label,
-                visibleItemCount = visibleItemCount,
-                wrapAround = wrapAround,
-                modifier = modifier,
-            )
-        }
+        MiuixNumberPicker(
+            value = value,
+            onValueChange = onValueChange,
+            range = range,
+            modifier = modifier,
+            label = label,
+            visibleItemCount = visibleItemCount,
+            wrapAround = wrapAround,
+            textStyle = textStyle ?: top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.title1,
+        )
     }
 }
 
@@ -1316,66 +1296,47 @@ fun AppWindowDialog(
         // COUI 17 对话框材质（边缘高光 + 内阴影）。窗口级毛玻璃需要 OverlayDialog + CouiScaffold 宿主，
         // 这里用 WindowDialog 只能拿到材质描边；不支持 RuntimeShader 的设备自动回退为纯色面板。
         val materialEffectsEnabled = LocalEnableTopBarBlur.current && isCouiMaterialSupported()
-        if (hasActions) {
-            CouiWindowDialog(
-                show = show,
-                title = title,
-                summary = summary,
-                onDismissRequest = onDismissRequest,
-                materialStroke = materialEffectsEnabled,
-                customContent = {
-                    Box(modifier = Modifier.padding(horizontal = 24.dp)) {
-                        content()
-                    }
-                },
-                content = {
-                    CouiDialogButtonBar(
-                        negative = negativeAction?.let {
-                            CouiDialogButtonBarAction(
-                                text = it.text,
-                                enabled = it.enabled,
-                                recommended = it.primary,
-                                onClick = it.onClick,
-                            )
-                        },
-                        neutral = neutralAction?.let {
-                            CouiDialogButtonBarAction(
-                                text = it.text,
-                                enabled = it.enabled,
-                                recommended = it.primary,
-                                onClick = it.onClick,
-                            )
-                        },
-                        positive = positiveAction?.let {
-                            CouiDialogButtonBarAction(
-                                text = it.text,
-                                enabled = it.enabled,
-                                recommended = it.primary,
-                                onClick = it.onClick,
-                            )
-                        },
-                    )
-                },
-            )
+        // 正文放进 customContent 并保持 24.dp 水平边距；没有按钮栏时自己补 16.dp 底部内边距。
+        val bodyPaddingBottom = if (hasActions) 0.dp else 16.dp
+        fun AppDialogAction.toBarAction() = CouiDialogButtonBarAction(
+            text = text,
+            enabled = enabled,
+            recommended = primary,
+            onClick = onClick,
+        )
+        // 面板没有真正模糊（窗口级毛玻璃需要 OverlayDialog 宿主，当前不做），
+        // 而 material 按钮的次要填充是 65%/20% 白——叠在实心面板上几乎不可见。
+        // 这里强制走常规填充（couiColorContainer8：浅色 8% 黑 / 深色 10% 白），
+        // 让取消等次要按钮有可见的灰底；主按钮仍用 recommended 的主题色实心。
+        val buttonBar: @Composable () -> Unit = if (hasActions) {
+            {
+                CouiDialogButtonBar(
+                    negative = negativeAction?.toBarAction(),
+                    neutral = neutralAction?.toBarAction(),
+                    positive = positiveAction?.toBarAction(),
+                    material = false,
+                )
+            }
         } else {
-            CouiWindowDialog(
-                show = show,
-                title = title,
-                summary = summary,
-                onDismissRequest = onDismissRequest,
-                materialStroke = materialEffectsEnabled,
-                customContent = {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 16.dp),
-                    ) {
-                        content()
-                    }
-                },
-                content = {},
-            )
+            {}
         }
+        CouiWindowDialog(
+            show = show,
+            title = title,
+            summary = summary,
+            onDismissRequest = onDismissRequest,
+            materialStroke = materialEffectsEnabled,
+            customContent = {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = bodyPaddingBottom),
+                ) {
+                    content()
+                }
+            },
+            content = buttonBar,
+        )
     } else {
         MiuixWindowDialog(
             show = show,
@@ -1392,25 +1353,7 @@ fun AppWindowDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        negativeAction?.let { action ->
-                            AppTextButton(
-                                text = action.text,
-                                enabled = action.enabled,
-                                primary = action.primary,
-                                onClick = action.onClick,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        neutralAction?.let { action ->
-                            AppTextButton(
-                                text = action.text,
-                                enabled = action.enabled,
-                                primary = action.primary,
-                                onClick = action.onClick,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        positiveAction?.let { action ->
+                        listOfNotNull(negativeAction, neutralAction, positiveAction).forEach { action ->
                             AppTextButton(
                                 text = action.text,
                                 enabled = action.enabled,

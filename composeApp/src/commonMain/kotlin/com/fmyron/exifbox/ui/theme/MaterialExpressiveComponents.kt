@@ -126,6 +126,7 @@ internal fun MaterialAppScaffold(
 internal fun MaterialAppTopAppBar(
     title: String,
     modifier: Modifier,
+    color: Color,
     largeTitle: String?,
     navigationIcon: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit,
@@ -133,8 +134,18 @@ internal fun MaterialAppTopAppBar(
     expandable: Boolean,
     hasBlur: Boolean,
 ) {
-    val containerColor = if (hasBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
-    val scrolledColor = if (hasBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
+    // 毛玻璃生效时顶栏必须透明（模糊层在下面画）；否则优先用调用方给的颜色，
+    // 保持 AppTopAppBar(color = ...) 在三个引擎下语义一致。
+    val containerColor = when {
+        hasBlur -> Color.Transparent
+        color != Color.Unspecified -> color
+        else -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    val scrolledColor = when {
+        hasBlur -> Color.Transparent
+        color != Color.Unspecified -> color
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
     val colors = TopAppBarDefaults.topAppBarColors(
         containerColor = containerColor,
         scrolledContainerColor = scrolledColor,
@@ -916,6 +927,7 @@ internal fun MaterialAppBasicComponent(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MaterialAppWindowDialog(
     show: Boolean,
@@ -953,20 +965,37 @@ internal fun MaterialAppWindowDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                neutralAction?.let { action ->
-                    TextButton(onClick = action.onClick, enabled = action.enabled) {
-                        Text(text = action.text)
-                    }
-                }
-                positiveAction?.let { action ->
-                    if (action.primary) {
-                        Button(onClick = action.onClick, enabled = action.enabled) {
+            // 纯加载/进度类弹窗没有操作按钮：直接不渲染，避免留一个空 Row。
+            if (neutralAction != null || positiveAction != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    neutralAction?.let { action ->
+                        TextButton(
+                            onClick = action.onClick,
+                            shapes = ButtonDefaults.shapes(),
+                            enabled = action.enabled,
+                        ) {
                             Text(text = action.text)
                         }
-                    } else {
-                        TextButton(onClick = action.onClick, enabled = action.enabled) {
-                            Text(text = action.text)
+                    }
+                    positiveAction?.let { action ->
+                        // M3E 的 shapes 参数没有默认值，不显式传会静默落到经典重载（不参与按压形变），
+                        // 这里的按钮要与 MaterialAppButton / MaterialAppTextButton 保持一致。
+                        if (action.primary) {
+                            Button(
+                                onClick = action.onClick,
+                                shapes = ButtonDefaults.shapes(),
+                                enabled = action.enabled,
+                            ) {
+                                Text(text = action.text)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = action.onClick,
+                                shapes = ButtonDefaults.shapes(),
+                                enabled = action.enabled,
+                            ) {
+                                Text(text = action.text)
+                            }
                         }
                     }
                 }
@@ -974,7 +1003,11 @@ internal fun MaterialAppWindowDialog(
         },
         dismissButton = negativeAction?.let { action ->
             {
-                TextButton(onClick = action.onClick, enabled = action.enabled) {
+                TextButton(
+                    onClick = action.onClick,
+                    shapes = ButtonDefaults.shapes(),
+                    enabled = action.enabled,
+                ) {
                     Text(text = action.text)
                 }
             }
