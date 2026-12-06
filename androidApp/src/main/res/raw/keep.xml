@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  COUI 数字滚轮的点击音：coui-ui 通过 SoundPool.load(context, R.raw.coui_numberpicker_click, 0)
+  加载这条 raw 资源，属于「代码里持有资源 id」的用法，资源收缩器（isShrinkResources）在
+  R8 之后有可能把它判定为未使用。这里显式 keep，避免 release 包静音。
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/coui_numberpicker_click" />

@@ -33,4 +33,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+
+    buildTypes {
+        release {
+            // 体积：未混淆时 dex 约 38MB，安装时还要被 dex2oat AOT 编译成 odex/vdex/art，
+            // 系统「存储占用」会到 70MB+（详见 docs/LEARNINGS.md G15）。开 R8 同时缩小 APK 与 AOT 产物。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
 }
