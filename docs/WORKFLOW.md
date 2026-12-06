@@ -23,12 +23,29 @@ Linux / Windows 上 Apple target 会自动跳过（`gradle.properties` 里 `kotl
 | --- | --- |
 | 共享逻辑单测（`commonTest`） | `./gradlew :composeApp:testAndroidHostTest --console=plain` |
 | 构建 Debug APK | `./gradlew :androidApp:assembleDebug --console=plain` |
+| 构建 Release APK（R8） | `./gradlew :androidApp:assembleRelease --console=plain`（产出未签名包，见下） |
 | 只编译共享模块 | `./gradlew :composeApp:assemble --console=plain` |
 | 清理 | `./gradlew clean` |
 | 查看可用任务 | `./gradlew :composeApp:tasks --all`（任务名会随 AGP 版本变化，找不到 test 任务时先跑这个） |
 
 APK 产物：`androidApp/build/outputs/apk/debug/androidApp-debug.apk`。
 单测报告：`composeApp/build/reports/tests/`。
+
+### 2.1 Release 构建（R8）与签名
+
+- `androidApp/build.gradle.kts` 的 `release` 开了 `isMinifyEnabled + isShrinkResources`，规则在 [`androidApp/proguard-rules.pro`](../androidApp/proguard-rules.pro)。R8 走 AGP 默认的**完整模式**（`android.enableR8.fullMode` 默认 true，本工程未关闭）。
+- 体积基准（2026-12-06 实测）：未混淆 release 14.39 MB / dex 38.28 MB → R8 后 **2.44 MB / dex 4.33 MB**；Debug 20.85 MB。
+- Gradle 产出的是 `androidapp-release-unsigned.apk`，**不能直接安装**。测试用临时签名：
+
+  ```powershell
+  $signer = "$env:LOCALAPPDATA\Android\Sdk\build-tools\37.0.0\apksigner.bat"
+  & $signer sign --ks "$env:USERPROFILE\.android\debug.keystore" --ks-key-alias androiddebugkey `
+      --ks-pass pass:android --key-pass pass:android build\ab\out.apk
+  ```
+
+  正式分发请用 Android Studio 的 *Generate Signed App Bundle / APK* 或自己的 keystore，不要用 debug key。
+- R8 报 `Missing classes detected` 时：**留在完整模式补规则**（`-dontwarn` 或补真实依赖），不要为省事退回兼容模式。本项目已为 `com.materialkolor.scheme.**` 加了 `-dontwarn`（COUI 的 `colorsFromSeed` 引用它，但我们从不调用，见 LEARNINGS G8）。
+- release 装到设备后的「存储占用」会明显大于 APK：系统还会 `dex2oat` 生成 odex/vdex/art（详见 LEARNINGS G15）。
 
 ## 3. 日常改动循环
 
@@ -123,6 +140,25 @@ open ExifBox.xcodeproj
 - 启动首帧：系统浅色 + App 强制深色（以及反过来）冷启动，确认没有反色闪屏。
 - 导航边界：COUI 模式下页面转场与预测性返回仍是 Miuix 动效（已知边界），只要不崩、不叠影即可。
 - iOS：设置里切 COUI/COUI Monet 生效且重启保持；COUI 材质在 iOS 上若不可用应回退纯色，不闪不崩。
+
+### 5.9 Release（R8）安装验证
+
+R8 完整模式下裁错只在运行时暴露，装 release 包后至少过一遍：
+
+1. 冷启动 → 首页，依次切 Miuix / Material / COUI 三种主题（首帧底色、配色桥接）。
+2. 选图页 → 选图 → 编辑 → 原地保存 与 另存新图 各一次（导航路由序列化 + 写回链路）。
+3. 编辑页五个弹窗：修改时间、地理位置、隐私清理、保存方式、原始 Tag。
+4. COUI 数字滚轮：**触觉**反馈正常；点击音只在系统「触摸提示音」开启时才有声，勿据此判断裁包（见 LEARNINGS G17）。
+5. 撤销 / 重做，以及从最近任务划掉后重新进入的恢复行为（`@Serializable` 路由状态）。
+
+体积核对（同一台机器，`debug` 与 `release` 分开装会互相覆盖）：
+
+```powershell
+adb shell pm path com.fmyron.exifbox
+adb shell dumpsys package com.fmyron.exifbox | Select-String -Pattern 'codePath|dexopt|compiler'
+```
+
+装完「设置 → 应用 → 存储」若显示 70 MB+，那是非 debuggable 包的 dex2oat 产物，不代表包变大（LEARNINGS G15）。
 
 ## 6. 真机回归矩阵（里程碑验收用）
 

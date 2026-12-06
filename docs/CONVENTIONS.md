@@ -44,12 +44,14 @@
 - iOS 能力差异（PhotoKit 不能改原字节流等）在仓库层返回带 `errorCode` 的结果，由 UI 决定置灰或提示，不要把错误留给用户点击后才发现。
 - 平台相关常量（RAW 扩展名、受保护 Tag、App Group ID、URL Scheme）集中在对应文件的 `companion object` / 常量里，不要散落魔法字符串。
 
-## 5. UI 与主题（Miuix / COUI 双引擎）
+## 5. UI 与主题（Miuix / Material 3 Expressive / COUI 三引擎）
 
-- 两套引擎：`Miuix 0.9.5-rc04`（默认）+ `COUI 2.1.0`（ColorOS 17 风格）。主题入口只有 `ExifBoxTheme(appearance)`（`ui/theme/AppTheme.kt`）：COUI 模式挂真实 `COUITheme`，并把 `colorScheme`/`textStyles` 精确桥接到 `MiuixTheme`，因此页面里的 `MiuixTheme.*` 原语在两种风格下都成立。新增/调整颜色或字号必须改 `toMiuixColors` / `toMiuixTextStyles`，并由 `AppThemeBridgingTest` 兜底。
+- 三套引擎：`Miuix 0.9.5-rc04`（默认）+ `Material 3 Expressive`（`org.jetbrains.compose.material3:1.13.0` + `com.materialkolor:material-color-utilities:6.1.0`）+ `COUI 2.1.0`（ColorOS 17 风格）。主题入口只有 `ExifBoxTheme(appearance)`（`ui/theme/AppTheme.kt`）：Material 挂 `MaterialExpressiveTheme` + `MotionScheme.expressive()`，COUI 挂真实 `COUITheme`，两者都把 `colorScheme` / 排版 / `LocalIndication` / `LocalOverscrollFactory` 精确桥接到 `MiuixTheme`，因此页面里的 `MiuixTheme.*` 原语在三种风格下都成立。新增/调整颜色或字号必须改 `toMiuixColors` / `toMiuixTextStyles`，并由 `AppThemeBridgingTest` 兜底。
+- 配色链路只有一条：Material 与 COUI 的 Monet 都由 `buildMaterialColorScheme` / `buildCouiMonetColors`（material-color-utilities 6.1.0）生成，**不要**改回 COUI 内置 `colorsFromSeed`（5.0/6.1 ABI 冲突，见 LEARNINGS G8）；COUI 以 `lightColors`/`darkColors` 注入。首帧窗口底色走 `appearanceLaunchBackgroundArgb(...)`，与引擎实际页面底色同源（Miuix 白/#242424、COUI 灰/#000、Material `surfaceContainer`），不要在 `MainActivity` 里另写 `when`。
+- Material 的组件实现集中在 `MaterialExpressiveComponents.kt`（900+ 行）与 `MaterialIcons.kt`（内置 Rounded 图标，**不要**引入 `material-icons-extended`）；`AppTopAppBar(color = ...)` 在 Material 下同样生效（仅毛玻璃时被透明色覆盖）。
 - **页面禁止直接使用 Miuix/Material/COUI 组件**：一律走 `ui/theme/AppComponents.kt` 的 `App*` 封装（Material 3 Expressive 实现拆分在 `MaterialExpressiveComponents.kt` 与 `MaterialIcons.kt`）。例外只有 `Text` 原语与按风格差异化处理的绘制（如 COUI/Material 下不画卡片内手动分割线）。
 - 风格判断只读 `LocalThemeStyle`（`ThemeStyle.isCoui` / `ThemeStyle.isMaterial`）；不要用平台、SDK 版本或开关判断风格。
-- 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），`rememberNavBackStack` + `NavDisplay`。**转场与预测性返回仍由 `miuix-nav` 提供**（COUI 没有导航模块），这是已知边界，不要为此引入第三个 nav 库。
+- 导航：`EditorRoute : @Serializable sealed interface`（`Workbench` / `PhotoEditor` / `GalleryPicker` / `RawTags` / `History` / `Settings` / `About`），`rememberNavBackStack` + `NavDisplay`。导航框架与预测性返回仍由 `miuix-nav` 提供（COUI / Material 都没有 nav 模块），**转场按主题选择**（`rememberThemeRouteTransition()`：COUI 用 `ThemeTransitions.CouiRouteTransition`、Material 用 `MaterialRouteTransition`、其余用 `NavTransitions.MiuixDefault`；新增主题时在这里加一套，不要改全局默认）**转场圆角**统一走 `NavDisplayEffects`：半径取 `rememberNavSystemCornerRadius()`（跟随设备屏幕圆角，读不到/非 Android 为 0 → 不裁剪），集合按几何选（横向滑入用 `Leading`，缩放卡片用 `All`），见 `rememberThemeNavEffects()`。**首屏重的二级页不要在转场里组合重内容**：数据提交前 `awaitNavigationSettled()`（`LocalNavTransitionScope.isRunning` + 超时兜底），转场期间只保留顶栏与加载指示，内容等停稳再出；这段等待是产品接受的取舍，临时提速请走「进页前预取」（宿主 `async` 发起、页面 `await` 复用、消费一次即失效；首屏查询统一走 `ui/picker/GalleryFirstPage.kt` 的 `loadGalleryFirstPage()`，不要在页面和宿主各写一套），不要改全局转场（见 LEARNINGS H1）。
 - 编辑页返回：有未保存修改先弹 `DiscardChangesDialog`；无修改直接清空选区回首页；保存中禁止返回、撤销与恢复。
 - 编辑状态：所有 `pendingPatch` / `batchTimePlan` 修改必须走 `WorkbenchUiState.applyEdit`；新编辑清空 redo 栈，保存结束清空两栈。
 - 照片入口：设置页支持 `APPLICATION`（应用内相册，**默认**）/ `DOCUMENTS`（系统文件选择器）/ `SYSTEM`（系统照片选择器）三种模式；系统照片选择器只有只读 `picker` URI；能力位一律以 `canModifyOriginal` 为准。
@@ -58,7 +60,7 @@
 - 顶栏毛玻璃：Miuix 走 `BlurredTopBarBox(backdrop = rememberTopBarBackdrop())` + `topBarContainerColor` + `applyTopBarBackdrop`，COUI 另需把 `backdrop` 传给 `AppTopAppBar(backdrop = ...)`；COUI 浅色与深色均启用凝光，捕获层 `onDraw` 必须先铺不透明 `backgroundWithCard`（否则 `coui-blur` 着色器反预乘会产生深色粗描边或浅灰带）。COUI 下 `BlurredTopBarBox` 直接渲染 `content()`，不加外层 `clipToBounds()` 或额外 24dp `Spacer`，交由 `CouiTopAppBar`/`CouiSmallTopAppBar` 内置 `BarClipShape` 处理 24dp 渐隐溢出。
 - COUI 材质只在 `isCouiMaterialSupported()` 为真时启用（Android 13+ 且 RuntimeShader 可用）；`coui-blur` 的 AAR minSdk 是 33，靠 `tools:overrideLibrary` 放行，**新增任何 coui-blur API 都必须经过这个守卫**，否则会在 Android 12 及以下崩类加载。
 - 图标：通用操作图标统一走 `App*Icon`（`AppMoreIcon` / `AppSearchIcon` / `AppCheckIcon` / `AppUndoIcon` / `AppRedoIcon` / `AppClearIcon` / `AppSaveIcon` / `AppHistoryIcon` / `AppFilterIcon` / `AppLockIcon` / `AppEditIcon`）；Material 使用轻量内置 `MaterialRoundedIcons`（避免引入 `material-icons-extended`），COUI 优先用 9 个原生 `COUIIcons.Basic.*`，其余回退 `MiuixIcons.Symbol.*`。
-- 弹窗/抽屉统一 `AppWindowDialog`，挂在 `NavDisplay` 同级、始终组合用 `show` 控制；COUI 下是窗口级 `CouiWindowDialog`（可开材质描边，窗口级毛玻璃需要 OverlayDialog 宿主，当前**不做**，对话框为实心面板）。
+- 弹窗/抽屉统一 `AppWindowDialog`，挂在 `NavDisplay` 同级、始终组合用 `show` 控制；COUI 下是窗口级 `CouiWindowDialog`（可开材质描边，窗口级毛玻璃需要 OverlayDialog 宿主，当前**不做**，对话框为实心面板）。**已知边界**：Material 用 `AlertDialog`，显隐是即时的、没有 Miuix/COUI 的进场动画；`AppNumberPicker` 在 Material 下仍渲染 Miuix 滚轮（M3 无等价组件，靠桥接配色对齐），这两项属可接受混搭，不要为对齐再引入第三方 picker。
 - 底部操作栏 `navigationBarsPadding()`、无 `bottomBar` 时用 `paddingValues.calculateBottomPadding()` 写进 `contentPadding`、顶部安全区交给 `TopAppBar` 默认 insets，规则不变。
 - 列表滚动配合 `Modifier.appOverScrollVertical(...)` 与 `overscrollEffect = rememberAppOverscrollEffect()`（Material 启用 Android 原生边缘拉伸形变，Miuix/COUI 禁用默认拉伸交由 `appOverScrollVertical` 处理）。
 - 列表页统一分组排版：`LazyColumn` 水平 0dp、顶部/底部额外留白 `+ 8.dp`；`AppSmallTitle` 用默认内边距；卡片水平边距统一 `appCardHorizontalPadding()`（Miuix 12dp / COUI 16dp），圆角 `appCardCornerRadius()`，不要写死 12/16。

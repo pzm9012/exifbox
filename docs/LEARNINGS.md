@@ -265,9 +265,9 @@
 原因：`restoreSnapshot` 只看快照：快照里 `latitudeWgs84 == null` 被当成「原本没有定位」（其实可能是读不到）；iOS 用 EXIF 时间覆盖 `PHAsset.creationDate`，而相册日期本来可能与 EXIF 不同。
 做法：写入时用 `MetadataPatch.touchedRestoreScopes()` 记下 `TIME/LOCATION/TAGS`，随历史批次保存（`HistoryBatchSummary.restoreScopes`）；撤销只恢复这些分组。删除型恢复还要再用 `locationReadable` 兜底：读不到的定位绝不「清空」，只提示 `restoreLocationUnavailableWarning`。单测见 `MetadataPatchRestoreScopeTest` 与 `ExifEditorControllerTest.restoreOnlyReceivesScopesTouchedByTheBatch`。
 
-## G. COUI 主题（双引擎）
+## G. 多引擎主题（Miuix / Material / COUI）
 
-**G1. 双引擎主题必须用「组件层 + 语义桥接」，不要在页面里判断风格**
+**G1. 多引擎主题必须用「组件层 + 语义桥接」，不要在页面里判断风格**
 现象：新增 COUI 后，若页面直接调 `MiuixTopAppBar`/`MiuixButton`，COUI 模式下会出现「COUI 背景 + Miuix 控件」的混搭；若只换 `COUITheme` 而不桥接，页面里的 `Text`/`Icon` 颜色字号不会跟随。
 做法：页面统一走 `ui/theme/AppComponents.kt` 的 `App*` 封装（按 `LocalThemeStyle` 分支）；`AppTheme.kt` 把 COUI `colorScheme`/`textStyles` 桥接给 `MiuixTheme`，桥接关系由 `AppThemeBridgingTest` 锁住（改颜色/字号必须同步改测试）。新增页面/组件时先加 `App*` 封装，再改页面。
 
@@ -291,14 +291,66 @@
 现象：`MainViewController` 不传 `appearanceOptions` 时，iOS 上切 COUI/COUI Monet、切明暗只存在内存里，重启回默认。
 做法：`MainViewController` 用 `NSUserDefaults` 读写 `theme_style` / `theme_mode` / `enable_blur` / `enable_predictive_back`，经 `AppearanceOptions.onConfigChange` 回写；`boolForKey` 对缺失键返回 false，**开关类必须先用 `objectForKey` 判断「有没有存过」**，否则默认 true 的开关会被读成 false。
 
+**G7. 启动窗口背景要跟随「用户强制主题」，且与引擎页面底色同源**
+现象：`themes.xml` 只有 values / values-night 两套 `windowBackground`；用户强制浅色（系统深色）或强制深色（系统浅色）时，首帧会闪一下反色。三引擎并存后，Material 的页面底色是 `surfaceContainer`（深 ≈ #211F26 / 浅 ≈ #F3EDF7），沿用 Miuix 的 #242424 / 白会闪一帧色差。
+做法：`MainActivity.updateEdgeToEdge()` 改为 `window.setBackgroundDrawable(ColorDrawable(appearanceLaunchBackgroundArgb(config, systemDark)))`，该函数（`ui/theme/AppTheme.kt`）是首帧底色的唯一来源：Miuix 白/#242424、COUI 灰/#000000、Material 取 `buildMaterialColorScheme(...).surfaceContainer`。首帧只取固定蓝色种子（不读系统动态色），单帧内看不出来。这不能替代 Compose 主题，只负责第一帧。
+
 **G8. `material-color-utilities` 5.0 与 6.1 存在 ABI 冲突（`DynamicScheme$Platform`），COUI 不可直接走内置 `colorsFromSeed`**
 现象：`miuix-ui:0.9.5-rc04` 传递引入 `material-color-utilities:6.1.0`，而 `coui-ui:2.1.0`（及 `material-kolor:5.0.1`）基于 5.0 编译；给 `CouiThemeController` 传入非空 `keyColor` 触发内置 `colorsFromSeed` 时，运行时抛 `NoClassDefFoundError: com/materialkolor/scheme/DynamicScheme$Platform`。
 做法：工程显式锁定 `material-color-utilities:6.1.0`（不引入 `material-kolor` 5.x），Material 与 COUI Monet 均通过 `AppTheme.kt` 内的 `buildMaterialColorScheme` / `buildCouiMonetColors` 基于 6.1.0 直接生成 9 档风格 × 2 档规范配色，COUI 以 `lightColors`/`darkColors` 注入 `CouiThemeController` 绕开内置 `colorsFromSeed`。
 
 **G9. Material 3 Expressive 嵌套 `MiuixTheme` 时必须保留 `LocalOverscrollFactory` 与按钮内 `LocalContentColor`**
 现象：`MiuixTheme` 会覆写 `LocalOverscrollFactory` 为整表平移回弹，并让无显式 `color` 的 `MiuixText` 读取 `MiuixLocalContentColor`（忽略 M3 `Button` 提供的 `onPrimary`）。
-做法：在 `MaterialExpressiveTheme` 内先捕获 `LocalIndication` 与 `LocalOverscrollFactory` 并在内层重新提供；所有可滚动页面改用 `rememberAppOverscrollEffect()`；在 `MaterialAppButton` 内把 `MaterialLocalContentColor` 桥接给 `MiuixLocalContentColor`。
+做法：在 `MaterialExpressiveTheme` 内先捕获 `LocalIndication` 与 `LocalOverscrollFactory` 并在内层重新提供；所有可滚动页面改用 `rememberAppOverscrollEffect()`；在 `MaterialAppButton` 内把 `MaterialLocalContentColor` 桥接给 `MiuixLocalContentColor`。切换 9 档风格 / 2 档规范时 Material 侧也要有颜色过渡（`animateAsState()`），否则从 Miuix/COUI 切过来会有硬跳。
 
-**G7. 启动窗口背景要跟随「用户强制主题」，不是系统夜间模式**
-现象：`themes.xml` 只有 values / values-night 两套 `windowBackground`；用户强制浅色（系统深色）或强制深色（系统浅色）时，首帧会闪一下反色。
-做法：`MainActivity.updateEdgeToEdge()` 里同时 `window.setBackgroundDrawable(ColorDrawable(...))`，颜色按「风格 + 明暗」取首帧底色（Miuix 白/#242424，COUI 灰/#000000）。这不能替代 Compose 主题，只负责第一帧。
+**G10. COUI 的 `materialStroke` 会连带把对话框按钮切成 material 填充，在未模糊的面板上等于不可见**
+现象：COUI 下「修改时间 / 地理位置」等对话框的取消按钮看起来"没有背景"，而主按钮正常。
+原因：`WindowDialog(materialStroke = true)` 会在内部 `LocalDialogMaterial provides true`（`DialogContentLayout.DialogSlotLocals`），`DialogButtonBar` 于是切 material 按钮：次要按钮填充是 `0xA6FFFFFF`（浅色 65% 白）/ `0x33FFFFFF`（深色 20% 白）。这层白色半透明是给"真的模糊过的窗口"用的；我们的面板是实心（窗口级毛玻璃需要 `OverlayDialog` + `CouiScaffold` 宿主，当前不做），白叠在浅灰面板上≈不可见。主按钮不受影响，因为 `recommendedColors` 是主题色实心填充。
+做法：保留面板描边，但给按钮栏显式 `material = false`，走 `couiColorContainer8` 常规填充（浅色 8% 黑 / 深色 10% 白），次要按钮就有可见灰底。若以后真的做窗口级模糊，再把这层放开。（真机确认：COUI 取消按钮灰底可见。）
+
+**G11. miuix-nav 想用 M3 Expressive 的弹簧，必须放开 `clampOvershoot`**
+现象：想给 Material 转场直接复用主题的 `MotionScheme.expressive()`，照抄回去编译能过，但运行时 `NavSettleSpec.Spring` 的 `init` 会 `require(dampingRatio >= 1f || !clampOvershoot)` 抛异常——Expressive 的空间动效是欠阻尼弹簧（dampingRatio ≈ 0.8）。
+做法：从 `MotionScheme.expressive().defaultSpatialSpec<Float>()` 转成 `SpringSpec`，读出 `dampingRatio / stiffness` 后按 `clampOvershoot = dampingRatio >= 1f` 传入（< 1 时放开过冲，这正是 Expressive 的回弹）；类型判断必须写 `spec is SpringSpec<*>`（泛型擦除，写 `<Float>` 编译不过），拿到的不是 `SpringSpec` 时退回默认弹簧。
+
+**G12. 转场圆角：半径可以跟随屏幕，圆角集合必须按几何选**
+现象：给三套转场统一加"与屏幕圆角一致"的裁剪。
+做法：`NavDisplay(effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius(), cornerClipMode = …))`。半径来源是 Android 的 `RoundedCorner` insets（读不到退框架 `rounded_corner_radius_bottom`，再没有就是 `0.dp`；非 Android 恒 0），为 0 时 `absoluteSquircleClip` 直接 `return this`、零成本。集合不能一刀切：横向滑入时只有**前缘**两侧的角与背景相接 → `NavCornerClipMode.Leading`；缩放卡片（Material 的 fade-through）四角都会露出背景 → `All`。裁剪只在 `depth ∈ (-1, 0)` 的转场过程中生效，停稳的整页不裁。（真机确认：COUI/Miuix 只圆前缘、Material 四角全圆，半径与屏幕角一致。）
+
+**G13. COUI Monet 必须连"表面"token 一起映射，否则 CouiCard 会保留硬编码白/灰**
+现象：COUI 开 Monet 后，页面背景已经着色，但卡片仍是中性白（深色是半透明白），有轻微色差。
+原因：`buildCouiMonetColors` 只覆盖了 `backgroundWithCard` / `card` / `surface`，而 `CouiCard.defaultColors` 读的是 **`cardBackground`**，`Colors.kt` 里该参数的默认值是硬编码 `0xFFFFFFFF` / `0x1AFFFFFF`，与 seed 无关。`background` / `surfaceWithCard` / `bar` / `bottomBar` 同理，读它们的组件（Surface、导航栏）会各自保留默认值。
+做法：先按明暗取 `couiLightColorScheme()` / `couiDarkColorScheme()` 作为底，再用**一份** `.copy(...)` 覆盖成 Monet 角色（顺带消掉原先 light/dark 两份逐字相同的参数清单）：`background → surface`、`backgroundWithCard`/`surfaceWithCard → surfaceContainer`、`bar`/`bottomBar → surfaceContainerLowest`、`card`/`cardBackground → surfaceBright`、`surface → surfaceContainerHigh`。回归测试 `couiMonetMapsCardAndBarSurfaces` 守住这几个映射。
+
+**G14. material3 Expressive 的 `shapes` 参数没有默认值，漏传会静默落回经典重载**
+现象：同一屏里按钮形状/按压形变不一致——`MaterialAppButton` 用 `Button(shapes = ButtonDefaults.shapes())`，而弹窗里写 `Button(onClick=…)`。
+原因：material3 里 `Button` / `TextButton` 各有两个重载，expressive 那个是 `Button(onClick, shapes: ButtonShapes, …)`，**`shapes` 无默认值**；不传 shapes 的调用会绑定到经典 `Button(shape = ButtonDefaults.shape, …)`，于是没有按压形变。编译不会报错，属于静默降级。
+做法：所有按钮统一显式传 `shapes = ButtonDefaults.shapes()`；另外 `AlertDialog.confirmButton` 在纯加载/进度弹窗里没有动作时要直接不渲染 `Row`，别留空占位。
+
+**G15. 安装后的「存储占用」≠ APK 体积：release 会被 dex2oat AOT 编译**
+现象：同一个应用，debug 装完约 20+ MB，release 装完却到 75 MB，而 release APK 明明更小。
+原因：Android 的「应用大小」= APK + **dex2oat 产物**（`/data/app/…/oat/<abi>/` 下的 odex + vdex + art）+ 解压出的 so。debug 包带 `android:debuggable=true`，系统只用 `verify` 过滤器（不 AOT，靠 JIT），几乎不产物体积；release 非 debuggable 走 `speed`/`speed-profile`，产物可达 dex 的 1.5–1.8 倍。本仓库实测：未混淆 release dex 38.28 MB → 安装后 70 MB 量级，与 75 MB 吻合；debug dex 51 MB 却只占 20+ MB。
+做法：解释体积时先区分「APK / 下载体积」与「安装占用」，别拿 APK 大小对比设置页数值。核对命令：`adb shell dumpsys package <pkg> | Select-String codePath,dexopt`，`adb shell cmd package compile -m verify -f <pkg>`（关 AOT，占用应回落）/ `-m speed -f <pkg>`（反向验证）。想真正减小安装占用只能减小 dex 本身（R8 + `isShrinkResources`），或让系统按 baseline profile 只编译热点。
+
+**G16. R8 完整模式（full mode）缺类直接失败，反射目标必须显式 keep**
+现象：给 release 打开 `isMinifyEnabled` 后构建失败：`Missing classes detected while running R8` → `com.materialkolor.scheme.DynamicScheme`（由 `coui-ui` 的 `colorsFromSeed` 引用）。
+原因：AGP 8.0 起 `android.enableR8.fullMode` 默认 true（本工程未关闭），完整模式不再沿用兼容模式对库的宽松假设：缺类当错误、反射目标一律不自动保留。我们刻意不引入 material-kolor（ABI 冲突，G8）也从不调用 `colorsFromSeed`，所以正解是 `-dontwarn com.materialkolor.scheme.**`，不是退回兼容模式。
+做法：`androidApp/proguard-rules.pro` 里保留 kotlinx.serialization 官方规则 + `$$serializer`、`-keep com.fmyron.exifbox.domain.**`、`-keep EditorRoute$*`；缺类先确认真的不会执行再 `-dontwarn`。体积基准：release APK 14.39 MB → 2.44 MB、dex 38.28 MB → 4.33 MB。完整模式下**必须真机回归**序列化路由、弹窗与写回链路，R8 裁错只在运行时暴露。
+
+**G17. COUI 数字滚轮的点击音跟随系统"触摸提示音"，且滚轮本身自带触觉反馈**
+现象：release 包（R8）里 COUI 数字滚轮点击无声，第一反应是 R8 裁掉了资源或代码。
+原因：`coui-ui-android` 的 `PickerPlatform.android.kt` 只在 `Settings.System.SOUND_EFFECTS_ENABLED != 0` 且 `soundId != 0` 时才 `SoundPool.play`（走 `STREAM_SYSTEM`），系统触摸提示音关闭就是静默；而 `CouiNumberPicker` 另有**独立触觉反馈**（`rememberCouiScaledHaptic`，强度随滚轮速度 50–100%、25ms 节流），声音只是附加项。实测该现象与 R8 无关：旧 R8 包 dex 里仍含 `COUINumberPickerSound`、包内仍含 ogg（被资源混淆重命名为 `res/hC.ogg`）。
+做法：此现象**不要**改混淆或关资源收缩，先确认系统「触摸提示音」与铃声模式。若产品要求"无视系统开关发声"，应新增应用内开关并走 `AudioAttributes(USAGE_ASSISTANCE_SONIFICATION)`，**不要**挂 `STREAM_MUSIC`（会与音乐混播、静音模式下突兀，也与 ColorOS 原生行为不一致）。`res/raw/keep.xml` 的 `tools:keep="@raw/coui_numberpicker_click"` 与 `-keep NumberPickerClickSound` 作为资源收缩保险保留即可。
+
+**G18. 两个引擎的 `NumberPicker` 都只有一个带默认 `textStyle` 的重载**
+现象：`AppNumberPicker` 为每种引擎写了「传 textStyle / 不传」两套参数完全相同的调用，共四份。
+原因：`CouiNumberPicker` 的签名是 `textStyle: TextStyle = COUITheme.textStyles.headlineM`，`MiuixNumberPicker` 是 `textStyle: TextStyle = MiuixTheme.textStyles.title1`——都是**非空带默认值的单一重载**，所以 `textStyle = textStyle ?: 引擎默认值` 与「不传」完全等价。
+做法：每个引擎只调用一次并显式补默认值，避免四份参数表各自漂移；改这类合并前先核对库的默认值，别凭"看起来一样"就合并。
+
+## H. Compose 性能
+
+**H1. 转场期间不要组合重内容：等 `isRunning` 停稳再提交**
+现象：进入内置选择器（首屏 120 张网格）时转场明显顿。实测矩阵：把该页转场改成 `NavTransitions.None` → 瞬间切入后**完全顺滑**；Miuix 关掉顶栏模糊 → **仍然顿**；把「数据提交」拆成三次（照片/文件夹/预取）→ **更顿**；合并回一次 → **与原来无差别**。
+结论：成本在「滑入期间每帧同时绘制两页」，而进入页正好在这段动画里组合网格与缩略图；与顶栏模糊、与状态提交次数都无关。
+已核对排除项：`NavDisplayEffects` 默认 `enableCornerClip = true` 但半径 `0.dp`，`absoluteSquircleClip` 四角全 0 时直接 `return this`（零成本）；scrim 只是全屏纯色。
+做法：提交数据前等转场停稳——读 `LocalNavTransitionScope.current.isRunning`，`withFrameNanos` 轮询到 false，配 `withTimeoutOrNull(800ms)` 兜底；滑入期间这一页保持轻量（只有顶栏 + 加载指示，**不要**放图片网格），重内容在停稳后一次性组合。
+取舍：miuix-nav 默认的程序化转场是 **500ms** tween，所以内容会比「边滑边出」晚这一段。三条提速路都试过并否决——阈值式提前放行（`|relativeDepth| < x`）会把重帧塞回动画尾段；给该路由单独配 280ms 的 `navGraphicsTransition` 能减半等待但破坏全局转场一致；骨架屏则只是换观感、不减少等待。**当前决定：接受这段延迟**（顶栏 + 加载指示可见），不在动画窗口里插入重内容。真要提速只走「进页前预取」：宿主在点击时 `scope.async` 发起首屏照片 + 文件夹查询，页面挂载后 `Deferred.await()` 复用这次结果（消费一次即置空，避免二次进入读到过期数据），不要重复发第二次查询。注意收益只体现在「查询慢于转场」的大相册——小相册本来就在转场结束前查完，观感不变。

@@ -1,14 +1,15 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-05 的源码检查与本地构建验证：**单测 110/110 通过（17 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2，APK 17.54 MB）；真机写回尚未验证。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-06 的源码检查与本地构建验证：**单测 114/114 通过（17 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2，APK 20.85 MB）；`commonMain` 元数据编译通过（iOS 未链接）。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认；**真机写回尚未验证**。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 17 个测试类、110 个用例全部通过（2026-12-05，JDK 21） |
-| `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，约 17.54 MB |
-| iOS 编译 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW；本轮涉及 `iosMain`（ImageIO 删除语义、GPS 数值写入、选择器分支、分享队列补收、外观持久化、COUI 双引擎），**未编译验证** |
+| `:composeApp:testAndroidHostTest` | 通过 | 17 个测试类、114 个用例全部通过（2026-12-06，JDK 21） |
+| `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，约 20.74 MB |
+| `:composeApp:compileCommonMainKotlinMetadata` | 通过 | commonMain 的 Material 3（含 Expressive）/ material-color-utilities API 在 KMP 元数据下可解析（2026-12-06），是 iOS 可编译的强信号但**不等于** iOS 链接通过 |
+| iOS 编译 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW；本轮涉及 `iosMain`（ImageIO 删除语义、GPS 数值写入、选择器分支、分享队列补收、外观持久化、三引擎主题）与 commonMain 的 Material 3 依赖，**未编译验证** |
 | 真机写回/权限/格式 | 未验证 | 依赖下方清单逐项执行 |
 
 ## 1.1 本轮修复（审查问题闭环）
@@ -39,8 +40,8 @@
 - **iOS**：`MainViewController` 用 `NSUserDefaults` 持久化 `theme_style`/`theme_mode`/`enable_blur`/`enable_predictive_back`，与 Android 对齐（此前只存在内存）。
 - **启动首帧**：`MainActivity.updateEdgeToEdge` 同时设置窗口背景，跟随强制浅/深色，消除主题与系统不一致时的反色闪屏。
 - **主题设置与测试**：设置项重构为「界面风格（Miuix / Material / COUI）」「深浅模式」「启用 Monet 颜色」「动态颜色」「色彩风格（9 档，默认 TonalSpot）」「色彩规范（2021 / 2025，默认 2025）」，双端持久化并兼容旧配置迁移；`AppThemeBridgingTest` 与 `AppearanceDefaultsTest` 覆盖全部 9 × 2 组合回归测试。
-- **已知边界**：导航转场/预测性返回仍用 `miuix-nav`；COUI 图标除 3 个原生项外继续用 `MiuixIcons.Symbol`，Material 使用轻量内置 `MaterialRoundedIcons`；三 UI 库使 Debug APK 约 21 MB。
-- **待真机**：5 档风格 × 明暗逐屏检查（Miuix `Text` 与 COUI 卡片/按钮/对话框按钮栏/下拉/数字选择器）；顶栏滚动凝光与 pin 住顶栏的模糊观感；Android 12 及以下回退纯色；iOS 编译与 COUI 材质可用性。
+- **已知边界**：导航转场/预测性返回仍用 `miuix-nav`；COUI 图标除 3 个原生项外继续用 `MiuixIcons.Symbol`，Material 使用轻量内置 `MaterialRoundedIcons`；`AppNumberPicker` 在 Material 下仍渲染 Miuix 滚轮（M3 无等价组件），Material 对话框为即时显隐（无进场动画）；首帧窗口底色统一走 `appearanceLaunchBackgroundArgb`（Miuix 白/#242424、COUI 灰/#000、Material `surfaceContainer`）；三 UI 库使 Debug APK 约 20.6 MB。
+- **待真机**：3 引擎 × 明暗逐屏检查（Miuix `Text` 与 COUI/Material 的卡片/按钮/对话框按钮栏/下拉/数字选择器，Material 额外看分段列表圆角、下拉跟随点击位置、开关 ✓/× 与震感、顶栏折叠/固定、边缘拉伸形变）；顶栏滚动凝光与 pin 住顶栏的模糊观感；Android 12 及以下回退纯色；iOS 编译与 COUI/Material 材质可用性。
 
 ## 2. 里程碑总览
 
@@ -79,7 +80,7 @@
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销）、Android 分享意图与 iOS 分享事件接入。
-- **测试**：`CoordTransformTest`(2) / `ExifDateTimeUtilsTest`(7) / `FilenameTimeParserTest`(3) / `ExifTagCatalogTest`(5) / `WorkbenchStateTest`(11) / `BatchTimePlannerTest`(12) / `SavePlannerTest`(6) / `PhotoPickerDefaultsTest`(3) / `ExifEditorControllerTest`(16) / `ExifClonePlannerTest`(4) / `AppStringsTest`(2) / `AppearanceDefaultsTest`(2) / `GalleryPagingTest`(10) / `AndroidExifUtf8Test`(5) / `ExifTagCatalogAndroidParityTest`(3)，共 91 例。
+- **测试**：`AndroidExifUtf8Test`(6) / `AppearanceDefaultsTest`(3) / `AppStringsTest`(2) / `AppThemeBridgingTest`(8) / `BatchTimePlannerTest`(12) / `CoordTransformTest`(2) / `ExifClonePlannerTest`(5) / `ExifDateTimeUtilsTest`(8) / `ExifEditorControllerTest`(23) / `ExifTagCatalogAndroidParityTest`(3) / `ExifTagCatalogTest`(5) / `FilenameTimeParserTest`(4) / `GalleryPagingTest`(8) / `MetadataPatchRestoreScopeTest`(5) / `PhotoPickerDefaultsTest`(3) / `SavePlannerTest`(6) / `WorkbenchStateTest`(11)，共 114 例。
 - **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权（设置页可选；当前默认照片入口已切换为应用内置选择器）。
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
@@ -181,3 +182,21 @@
 - 2026-12-05：**修复文件夹下拉只列部分相册**——新增 `PlatformGallerySource.loadGalleryFolders()`，Android 只查 `BUCKET_ID` + `BUCKET_DISPLAY_NAME` 两列并累加张数，下拉显示「名称（张数）」且「全部照片」显示可访问总数；选中文件夹后按 `bucketId` 重新从第一页分页（不再在已加载集合里过滤），跨相册多选保持不变。平台接口为空时退回 `GalleryPaging.withAllFolder` 的推导逻辑。依据：代码 + 单测（`GalleryPagingTest` 新增 2 例）；真机待确认。
   - 本轮验证：`:composeApp:testAndroidHostTest` 105/105、`:androidApp:assembleDebug` 成功（JDK 21）；iOS 未编译验证。
 - 2026-12-05：**冗余实现收敛（清单漂移修复 + 保存异常兜底 + 样板/死代码清理）**——GPS/TIME/DEVICE/PROTECTED/READ_ONLY 标签清单上提 commonMain `ExifTagCatalog`，两端仓储与克隆排除全部改引用：iOS 位置清理补齐 12 项缺失 GPS 标签、TIME 清理补齐 3 个 SubSec、全清备份清单与 `PROTECTED_IOS_KEYS` 统一；`confirmSave`/`restoreBatch` 补取消透传与未预期异常兜底（修 `isProcessing` 可能卡死）；`hasNonTimeEdits` 改由 `MetadataPatch` 原语推导；抽 `BackNavigationIcon` 替换 8 处顶栏样板；删除 `PrivacyCleanPreset`/`privacyPreset`/`MainViewController` 参数化死路径/UTC 默认参数；移除 composeApp 未用的 activity-compose 与 serialization-json、coil 归位 androidMain。依据：代码 + 单测 91/91 + Debug APK 构建成功；iOS 未编译验证。
+- 2026-12-06：**Material 3 Expressive 提交的审查修复（P1/P2）**——
+  - 文档归位：CONVENTIONS §5 改「三引擎」并补 Material 配色链路与边界（`AppNumberPicker` 仍用 Miuix、Material 对话框即时显隐、首帧底色同源）；LEARNINGS 编号恢复 G7→G8→G9 顺序，G7 结论扩到 Material 的 `surfaceContainer`；PROGRESS 计数/待真机/测试清单按实测更新（114 例 / 20.74 MB）。
+  - 首帧底色：`MainActivity.updateEdgeToEdge` 改用 `appearanceLaunchBackgroundArgb(config, systemDark)`，Material 取生成的 `surfaceContainer`，修冷启动闪一帧色差；新增回归测试。
+  - 死代码：删除生产零调用的 `toCouiColorSchemeMode` / `effectiveCouiColorSpec` / `toCouiPaletteStyle` / `effectiveMaterialColorSpec`；`seedKeyColor()` 接回 Miuix 分支，避免「测试保护没人用的函数」。
+  - 性能：`rememberPlatformDynamicSeedColor` 加 `remember(context, isDark)`，动态配色不再每次重组重算。
+  - 观感：Material 增加 `animateAsState()` 逐色 spring 过渡；`AppTopAppBar(color = …)` 在 Material 下生效（毛玻璃时仍透明）；`SelectPhotosCard` 抽共享内容骨架、卡片圆角改用 `appCardCornerRadius()`（24dp → 16dp）。
+  - 测试：9×2 由「primary 透传」升级为「角色不撞色 + Monochrome/Expressive 色度对比 + COUI 底色/文字不撞色」。
+  - 依据：`:composeApp:testAndroidHostTest` 114/114、`:androidApp:assembleDebug` 成功（20.74 MB）、`:composeApp:compileCommonMainKotlinMetadata` 通过；**iOS 与真机未验证**。
+- 2026-12-06：**修内置选择器转场卡顿（真机验证通过）**——四个对照实验定位：① 该页转场改 `NavTransitions.None` 后完全顺滑；② Miuix 关顶栏模糊仍顿；③ 数据提交拆成三次（照片/文件夹/预取）更顿；④ 合并回一次与原来无差别。结合源码核对（默认 `enableCornerClip` 半径 0 时 `absoluteSquircleClip` 直接返回、scrim 为纯色层），确认成本是「滑入期间每帧同时绘制两页重内容」。最终做法：提交数据前 `awaitNavigationSettled()` 等转场**完全停稳**（`isRunning == false`，`withFrameNanos` 轮询 + 800ms 超时兜底），滑入期间只保留顶栏 + 加载指示，真实网格在停稳后一次性组合。转场本身沿用全局默认（`NavTransitions.MiuixDefault`，程序化 500ms tween）——**接受内容比"边滑边出"晚这一段**。三条提速尝试均按产品决定否决：骨架屏（只换观感）、阈值提前放行（重帧回落到动画尾段）、该路由单独 280ms 短转场（破坏全局转场一致）。保留网格常驻/覆盖层/浮层确认栏与「文件夹与首屏并发查、一次性提交」。另加**进页前预取**：点「选择照片」时宿主 `scope.async` 发起首屏 + 文件夹查询，选图页挂载后 `Deferred.await()` 复用结果（消费一次即置空），避免重复查询；收益只在大相册（查询慢于转场）时可见。行为不变项：分页 offset/`endReached` 语义、部分权限提示、错误重试、跨相册多选、大字体预留。依据：**ColorOS 真机（Find X6 Pro）逐版对照** + 单测 114/114 + APK 构建成功（见 LEARNINGS H1）。
+- 2026-12-06：**COUI 主题独立转场**——新增 `app/ThemeTransitions.kt`，`NavDisplay(transition = rememberThemeRouteTransition())`：COUI 用 `CouiRouteTransition`（新页整页滑入、不缩放；被覆盖页仅 1/4 宽度视差、不做 alpha 淡出以省一层全屏合成；程序化转场 300ms `COUIMoveEaseEasing`），Miuix 继续用 `NavTransitions.MiuixDefault`。返回手势与预测性返回未变（`dismissDirection` 仍为 `None`）。依据：**ColorOS 真机（Find X6 Pro）确认手感符合预期** + 单测 114/114 + `assembleDebug` 成功。
+- 2026-12-06：**Material 主题独立转场**——`ThemeTransitions.kt` 增加 `MaterialRouteTransition`：fade-through 几何（新页自下方 12dp 淡入 + 0.92→1 放大、无水平位移；被覆盖页保持原位，靠 scrim 压暗），动效参数直接取主题的 `MotionScheme.expressive().defaultSpatialSpec()`，把 `dampingRatio/stiffness` 映射成 `NavSettleSpec.Spring`（欠阻尼需 `clampOvershoot = false`，否则 `require` 抛异常，见 LEARNINGS G11）。`rememberThemeRouteTransition()` 现在按 COUI / Material / 其余三路分派。新页 alpha 淡入比 COUI 那套多一次全屏离屏合成，重页面仍由 `awaitNavigationSettled()` 保护。依据：**ColorOS 真机（Find X6 Pro）确认手感符合预期** + 单测 114/114 + `assembleDebug` 成功。
+- 2026-12-06：**整理 NumberPicker 分支并补 release 回归清单**——`AppNumberPicker` 由每个引擎两套「传/不传 `textStyle`」调用合并为一次（两个引擎的 `textStyle` 都是非空带默认值的单一重载：COUI 默认 `headlineM`、Miuix 默认 `title1`，故「显式补默认值」与「不传」等价，见 LEARNINGS G18）；`WORKFLOW.md` 新增 §5.9「Release（R8）安装验证」清单（三主题切换、选图→原地/另存、编辑页五个弹窗、滚轮触觉、杀进程恢复，附体积核对命令）。依据：单测 115/115 + `assembleDebug` 成功。
+- 2026-12-06：**COUI 数字滚轮点击音：定性为系统设置，非 R8**——release 包实测无声，排查确认是手机「触摸提示音」未开启（`Settings.System.SOUND_EFFECTS_ENABLED = 0`），与 R8 无关：旧 R8 包的播放代码与 ogg 资源都在（dex 含 `COUINumberPickerSound`、包内 `res/hC.ogg`），`SoundPool` 只在系统开关打开时才 `play`。滚轮本身另有库自带触觉反馈（`rememberCouiScaledHaptic`，强度随速度 50–100%、25ms 节流），声音只是附加项。结论：**不把点击音捆到媒体声道**（绕过用户静音意图、会与音乐混播、与 ColorOS 原生行为不一致）；若日后产品要求可选音效，应新增应用内开关并走 `USAGE_ASSISTANCE_SONIFICATION`。保留 `res/raw/keep.xml` 的 `tools:keep` 与 `-keep NumberPickerClickSound` 作为资源收缩保险。产物：`build/ab/exifbox-release-r8-sound.apk`、`build/ab/exifbox-debug-sound-ab.apk`。详见 LEARNINGS G17。
+- 2026-12-06：**release 开启 R8 并解释安装体积**——`androidApp` 增加 `release { isMinifyEnabled = true; isShrinkResources = true }` 与 `proguard-rules.pro`（kotlinx.serialization 官方规则、`$$serializer`、`domain.**`、`EditorRoute$*`、`materialkolor.scheme.**` 的 `-dontwarn`）。实测：未混淆 release APK 14.39 MB / dex 38.28 MB → R8 后 **2.44 MB / 4.33 MB**（Debug 20.85 MB）。同时确认「release 装完 75 MB」不是包变大，而是非 debuggable 包被 dex2oat AOT 编译（debug 只 verify），依据见 LEARNINGS G15/G16。产物：`build/ab/exifbox-release-r8.apk`（debug key 临时签名，供真机回归）。**R8 后的运行时行为待真机验证**（序列化路由、弹窗、写回链路）。
+- 2026-12-06：**补齐 COUI Monet 表面色并统一 Material 弹窗按钮**——① `buildCouiMonetColors` 改为「按明暗取默认方案 + 一份 `.copy()` 覆盖」，并补 `background`/`surfaceWithCard`/`bar`/`bottomBar`/`cardBackground` 的映射（此前 `CouiCard` 读 `cardBackground` 会保留 COUI 硬编码白/灰，Monet 下与页面有色差）；同时消掉 light/dark 两份逐字相同的参数清单。② `MaterialAppWindowDialog` 的按钮显式传 `ButtonDefaults.shapes()`（M3E 的 `shapes` 无默认值，漏传会静默落回经典重载、失去按压形变），无动作时不再渲染空 `Row`。③ `ExifBoxTheme` 三处重复的 `isDark` 解析抽成 `resolveIsDark()`。新增回归测试 `couiMonetMapsCardAndBarSurfaces`。依据：单测 **115/115** + `assembleDebug` 成功（20.85 MB）；COUI Monet 卡片底色与 Material 弹窗按钮形变**待真机观感确认**。
+- 2026-12-06：**整理本轮改动并审查冗余代码**——① 抽出 `ui/picker/GalleryFirstPage.kt`（`GalleryFirstPage` + `loadGalleryFirstPage()`），宿主预取与选图页不再各写一套「权限 → 首屏照片 → 文件夹 → 部分授权」查询（`GalleryPrefetchResult` 与宿主里的 25 行查询块一并删除）；② 选图页两条提交路径合并为本地 `commitFirstPage(page, applyFolders)`；③ `AppWindowDialog` 的 COUI 分支由两个近乎相同的 `CouiWindowDialog` 合并为一个，动作映射抽成局部扩展 `AppDialogAction.toBarAction()`；④ Miuix 按钮行改为 `listOfNotNull(...).forEach`，去掉三份同样的 `AppTextButton`；⑤ 死代码扫描（未使用 import / 私有声明）无命中，`getValue/setValue` 与 `MaterialApp*`、`rememberTheme*` 均为误报（前者是委托隐式使用，后者跨文件调用）。行为不变；依据：单测 114/114 + `assembleDebug` 成功（20.85 MB），真机确认转场、圆角、对话框按钮灰底与预取提速均符合预期。
+- 2026-12-06：**转场自动圆角**——`NavDisplay(effects = rememberThemeNavEffects())`：`cornerClipRadius` 取 `rememberNavSystemCornerRadius()`（跟随设备屏幕圆角，读不到或非 Android 为 0 → 不裁剪、零成本），`cornerClipMode` 按几何分：COUI / Miuix 横向滑入用 `Leading`（只圆前缘两角），Material 缩放卡片用 `All`（四角）；裁剪只在转场过程中生效，停稳的整页不裁。依据：**ColorOS 真机（Find X6 Pro）确认圆角生效且与屏幕角一致** + 单测 114/114 + `assembleDebug` 成功。
+- 2026-12-06：**修 COUI 对话框次要按钮看不见**——`AppWindowDialog` 的 COUI 分支给 `CouiDialogButtonBar` 显式传 `material = false`：面板仍保留 `materialStroke` 材质描边，但按钮回到 `couiColorContainer8` 常规填充（浅色 8% 黑 / 深色 10% 白）。原因是 `materialStroke = true` 会连带把按钮切成 material 填充（65% 白），而我们没有真正模糊面板，白色叠在实心面板上等于不可见（见 LEARNINGS G10）。主按钮仍是 recommended 主题色实心。依据：**ColorOS 真机（Find X6 Pro）确认次要按钮灰底可见** + 单测 114/114 + `assembleDebug` 成功。

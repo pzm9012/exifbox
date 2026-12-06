@@ -111,7 +111,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 - 所有页面只面向 `ui/theme/AppComponents.kt` 的 `App*` 组件；风格由 `LocalThemeStyle` 决定，不在页面里判断平台或 SDK 版本。
 - 材质：顶栏使用 coui-blur 的 `TopAppBarGlow`（凝光：backdrop 模糊 + 渐变底色）；对话框使用 `materialStroke` 材质描边。**窗口级毛玻璃需要 `OverlayDialog` + `CouiScaffold` 宿主，当前不做**——对话框保持实心面板，这是明确的产品边界。
 - `coui-blur` 的 AAR minSdk 是 33，通过 `tools:overrideLibrary` 放行；能力由 `isCouiMaterialSupported()` 守卫（Android 13+ 且 RuntimeShader 可用），低版本/不支持时自动回退纯色顶栏与对话框。
-- 导航仍由 `miuix-nav` 提供（COUI 没有导航模块）：COUI 模式下转场与预测性返回保持 Miuix 动效，属已知边界。
+- 导航框架仍由 `miuix-nav` 提供（COUI / Material 都没有 nav 模块），但**转场按主题选择**：`rememberThemeRouteTransition()` 在 COUI 下用 `app/ThemeTransitions.kt` 的 `CouiRouteTransition`（新页整页滑入、不缩放；被覆盖页只做 1/4 宽度视差、不加 alpha；程序化转场 300ms `COUIMoveEaseEasing` tween），Material 下用 `MaterialRouteTransition`（fade-through：新页自下方 12dp 淡入 + 0.92→1 放大，被覆盖页不动；时长/曲线取自主题的 `MotionScheme.expressive().defaultSpatialSpec()`），Miuix 仍用 `NavTransitions.MiuixDefault`；预测性返回与返回手势仍走 miuix-nav。转场圆角由 `NavDisplayEffects` 统一处理：半径跟随设备屏幕圆角（`rememberNavSystemCornerRadius()`），集合按几何选择（滑入用 `Leading`、缩放卡片用 `All`），只在动画过程中裁剪。
 - 代价：三套 UI 库使 Debug APK 约为 21 MB；升级任一 UI 库都需双端真机回归。
 
 ### 3.2 模块与源码地图
