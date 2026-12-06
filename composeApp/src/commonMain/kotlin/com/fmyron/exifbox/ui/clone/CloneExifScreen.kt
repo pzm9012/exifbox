@@ -48,6 +48,7 @@ import com.fmyron.exifbox.ui.theme.AppSmallTitle
 import com.fmyron.exifbox.ui.theme.AppTextButton
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.squircleClip
@@ -138,7 +139,7 @@ fun CloneExifScreen(
                     .fillMaxSize()
                     .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                overscrollEffect = null,
+                overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
                     top = paddingValues.calculateTopPadding() + 8.dp,
                     bottom = paddingValues.calculateBottomPadding() + 12.dp,

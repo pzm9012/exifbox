@@ -70,7 +70,7 @@ docs/                           专题文档（见上表）
 4. **GPS 一律以 WGS-84 落盘**：GCJ-02 只在展示层转换（`CoordTransform`），回写前必须逆变换；中国大陆以外坐标直接透传。
 5. **能力不足就降级**：Android 默认走应用内置选择器（自建 `MediaStore` 相册，支持直接修改原图；设置页可切 SAF 系统文件选择器或系统照片选择器）；系统照片选择器返回只读 `picker` URI（仅支持存为新图，属设计预期而非 bug）；只读 URI / 无 `assetIdentifier` / 权限被永久拒绝 / iOS 改「非时间定位」字段 → 置灰「修改原图」或给出「去系统设置」入口，改走 `SaveMode.SAVE_AS_NEW` 并说明原因，不要静默失败。
 6. **写失败要可解释**：写回路径返回 `SaveResult`（`errorCode` + 按界面语言本地化的 `errorMessage`/`warningMessage`），不把业务异常抛进 UI 导致闪退；能力不足/读不到（例如定位被系统脱敏）要提示原因，不能静默当成「没有」。
-7. **不擅自升级/新增依赖**：Miuix 处于 rc 阶段、COUI 为 2.1.0，两者都**锁版本**，升级必须双端真机回归；新依赖先确认必要性，版本只登记在 `libs.versions.toml`（`coui-blur` 的 AAR minSdk 33，靠 `tools:overrideLibrary` + `isCouiMaterialSupported()` 守卫）。
+7. **不擅自升级/新增依赖**：Miuix（0.9.5-rc04）、COUI（2.1.0）、Compose Material3（1.13.0）与 `material-color-utilities`（6.1.0）均**锁版本**，升级必须双端真机回归；新依赖先确认必要性，版本只登记在 `libs.versions.toml`（`coui-blur` 的 AAR minSdk 33，靠 `tools:overrideLibrary` + `isCouiMaterialSupported()` 守卫）。
 8. **改完必验**：`testAndroidHostTest` + `assembleDebug` 至少跑通；涉及写回、权限、格式的改动必须在真机走一遍对应清单。
 9. **文档同步**：完成/放弃的工作更新 [`docs/PROGRESS.md`](docs/PROGRESS.md)；可复用的平台结论写进 [`docs/LEARNINGS.md`](docs/LEARNINGS.md)；不要另起散落 md。
 

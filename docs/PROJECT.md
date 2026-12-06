@@ -104,15 +104,15 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 - UI 不直接调用平台 API，也不做权限判断；能力位由 `PhotoAssetRef.canModifyOriginal` 携带。
 - 保存成功才清空 `pendingPatch`，失败保留供重试；原地保存成功后重新读一次元数据刷新界面。
 
-### 3.1.1 主题与组件层（Miuix / COUI 双引擎）
+### 3.1.1 主题与组件层（Miuix / Material 3 Expressive / COUI 三引擎）
 
-- 两套 UI 引擎共用同一套页面代码：`Miuix 0.9.5-rc04`（默认）与 `COUI 2.1.0`（ColorOS 17 风格；`coui-ui` + `coui-preference` + `coui-blur`）。版本统一登记在 `libs.versions.toml`。
-- `ExifBoxTheme(appearance)` 是唯一主题入口：COUI 模式挂真实 `COUITheme`，并把其 `colorScheme` / `textStyles` 桥接给 `MiuixTheme`，保证页面里的 `Text` / `Icon` 等 Miuix 原语跟随 COUI 语义 token。
+- 三套 UI 引擎共用同一套页面代码：`Miuix 0.9.5-rc04`（默认）、`Material 3 Expressive`（`org.jetbrains.compose.material3:material3:1.13.0` + `com.materialkolor:material-color-utilities:6.1.0`）与 `COUI 2.1.0`（`coui-ui` + `coui-preference` + `coui-blur`）。版本统一登记在 `libs.versions.toml`。
+- `ExifBoxTheme(appearance)` 是唯一主题入口：Material 挂 `MaterialExpressiveTheme` + `MotionScheme.expressive()`，COUI 挂真实 `COUITheme`，两者均把 `colorScheme` / 排版 / `LocalIndication` / `LocalOverscrollFactory` 桥接给 `MiuixTheme`；三套引擎共享统一的 Monet 开关、动态颜色、9 档色彩风格与 2 档色彩规范（2021 / 2025）。
 - 所有页面只面向 `ui/theme/AppComponents.kt` 的 `App*` 组件；风格由 `LocalThemeStyle` 决定，不在页面里判断平台或 SDK 版本。
 - 材质：顶栏使用 coui-blur 的 `TopAppBarGlow`（凝光：backdrop 模糊 + 渐变底色）；对话框使用 `materialStroke` 材质描边。**窗口级毛玻璃需要 `OverlayDialog` + `CouiScaffold` 宿主，当前不做**——对话框保持实心面板，这是明确的产品边界。
 - `coui-blur` 的 AAR minSdk 是 33，通过 `tools:overrideLibrary` 放行；能力由 `isCouiMaterialSupported()` 守卫（Android 13+ 且 RuntimeShader 可用），低版本/不支持时自动回退纯色顶栏与对话框。
 - 导航仍由 `miuix-nav` 提供（COUI 没有导航模块）：COUI 模式下转场与预测性返回保持 Miuix 动效，属已知边界。
-- 代价：双 UI 库让 Debug APK 从约 13.4 MB 增至约 17.4 MB；升级任一 UI 库都需双端真机回归。
+- 代价：三套 UI 库使 Debug APK 约为 21 MB；升级任一 UI 库都需双端真机回归。
 
 ### 3.2 模块与源码地图
 

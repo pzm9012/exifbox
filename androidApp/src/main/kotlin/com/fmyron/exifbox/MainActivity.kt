@@ -423,9 +423,24 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     }
 
     private fun loadAppearanceConfig(): AppearanceConfig {
+        val rawStyle = settingsPrefs.getString(KEY_THEME_STYLE, null)
+        val enableMonet = if (settingsPrefs.contains(KEY_ENABLE_MONET)) {
+            settingsPrefs.getBoolean(KEY_ENABLE_MONET, false)
+        } else {
+            AppearanceDefaults.legacyMonetEnabled(rawStyle)
+        }
+        val dynamicColor = if (settingsPrefs.contains(KEY_DYNAMIC_COLOR)) {
+            settingsPrefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+        } else {
+            AppearanceDefaults.legacyDynamicColor(rawStyle)
+        }
         return AppearanceConfig(
-            style = AppearanceDefaults.decodeStyle(settingsPrefs.getString(KEY_THEME_STYLE, null)),
+            style = AppearanceDefaults.decodeStyle(rawStyle),
             mode = AppearanceDefaults.decodeMode(settingsPrefs.getString(KEY_THEME_MODE, null)),
+            enableMonet = enableMonet,
+            dynamicColor = dynamicColor,
+            paletteStyle = AppearanceDefaults.decodePaletteStyle(settingsPrefs.getString(KEY_PALETTE_STYLE, null)),
+            colorSpec = AppearanceDefaults.decodeColorSpec(settingsPrefs.getString(KEY_COLOR_SPEC, null)),
             enableBlur = settingsPrefs.getBoolean(KEY_ENABLE_BLUR, true),
             enablePredictiveBack = settingsPrefs.getBoolean(KEY_ENABLE_PREDICTIVE_BACK, true),
         )
@@ -435,6 +450,10 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         settingsPrefs.edit()
             .putString(KEY_THEME_STYLE, AppearanceDefaults.encodeStyle(config.style))
             .putString(KEY_THEME_MODE, AppearanceDefaults.encodeMode(config.mode))
+            .putBoolean(KEY_ENABLE_MONET, config.enableMonet)
+            .putBoolean(KEY_DYNAMIC_COLOR, config.dynamicColor)
+            .putString(KEY_PALETTE_STYLE, AppearanceDefaults.encodePaletteStyle(config.paletteStyle))
+            .putString(KEY_COLOR_SPEC, AppearanceDefaults.encodeColorSpec(config.colorSpec))
             .putBoolean(KEY_ENABLE_BLUR, config.enableBlur)
             .putBoolean(KEY_ENABLE_PREDICTIVE_BACK, config.enablePredictiveBack)
             .apply()
@@ -670,6 +689,10 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         const val KEY_SAVE_MODE_PREFERENCE = "save_mode_preference"
         const val KEY_THEME_STYLE = "theme_style"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_ENABLE_MONET = "enable_monet"
+        const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        const val KEY_PALETTE_STYLE = "palette_style"
+        const val KEY_COLOR_SPEC = "color_spec"
         const val KEY_ENABLE_BLUR = "enable_blur"
         const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
         const val KEY_WELCOME_SHOWN = "welcome_dialog_shown"

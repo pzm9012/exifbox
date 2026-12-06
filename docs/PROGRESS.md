@@ -30,16 +30,16 @@
 | 空保存时分享导入被滞留 | `confirmSave` 无写入早退补 `drainPendingSharedImport()` | 代码 |
 | `@Serializable` 依赖靠传递引入 | `libs.kotlinx.serialization.core` 显式声明到 `commonMain` | 构建通过 |
 
-## 1.2 COUI 主题（`feat/coui-theme`）
+## 1.2 多引擎主题（Miuix / Material 3 Expressive / COUI，`feat/coui-theme`）
 
-- **双引擎**：`Miuix 0.9.5-rc04`（默认）+ `COUI 2.1.0`（`coui-ui`/`coui-preference`/`coui-blur`），`ExifBoxTheme` 为唯一入口，COUI 颜色/字号桥接给 `MiuixTheme`。
-- **组件层**：新增 `ui/theme/AppComponents.kt`，9 个页面全部改走 `App*` 封装；页面内仅保留 `Text`/`Icon` 原语与按风格差异化的绘制。
+- **三引擎**：`Miuix 0.9.5-rc04`（默认）+ `Material 3 Expressive`（`compose.material3:1.13.0` + `material-color-utilities:6.1.0`）+ `COUI 2.1.0`（`coui-ui`/`coui-preference`/`coui-blur`），`ExifBoxTheme` 为唯一入口并桥接语义 token。
+- **组件层与 M3E 适配**：新增 `AppComponents.kt`、`MaterialExpressiveComponents.kt`、`MaterialIcons.kt`，9 个页面统一走 `App*` 封装；M3E 支持 `LargeFlexibleTopAppBar`/固定顶栏、Segmented List（外 16dp / 内 4dp / 2dp 间距）、点击位置锚定 `DropdownMenuGroup` + `SelectableDropdownMenuItem` 高亮、带 ✓/× 图标的 `Switch`、整行水波纹 + `VirtualKey` 触感反馈、原生边缘拉伸回弹、`LinearWavyProgressIndicator` / `LoadingIndicator`、大号形变首页选图按钮与内置 Material Rounded 图标。
 - **材质**：COUI 浅色与深色顶栏均接入 coui-blur `TopAppBarGlow`（捕获层先铺不透明 `backgroundWithCard` 消除着色器反预乘描边与深色灰带，交由 COUI 内置 `BarClipShape` 处理 24dp 渐隐溢出，编辑页已接滚动联动）；对话框开启 `materialStroke` 材质描边。窗口级毛玻璃未做（需要 OverlayDialog + `CouiScaffold` 宿主），对话框保持实心面板。
 - **守卫**：`coui-blur` AAR minSdk 33 → `tools:overrideLibrary` 放行 + `isCouiMaterialSupported()`（Android 13+/RuntimeShader）守卫，低版本与 iOS 自动回退纯色。
 - **iOS**：`MainViewController` 用 `NSUserDefaults` 持久化 `theme_style`/`theme_mode`/`enable_blur`/`enable_predictive_back`，与 Android 对齐（此前只存在内存）。
 - **启动首帧**：`MainActivity.updateEdgeToEdge` 同时设置窗口背景，跟随强制浅/深色，消除主题与系统不一致时的反色闪屏。
-- **测试**：新增 `AppThemeBridgingTest`（颜色/字号语义 token 回归）、`AppearanceDefaultsTest`（5 档风格编解码）。
-- **已知边界**：导航转场/预测性返回仍用 `miuix-nav`（COUI 无 nav 模块）；图标仅 3 个走 `COUIIcons`，其余继续用 `MiuixIcons.Symbol`（COUI 只发布 9 个基础图标）；双 UI 库使 Debug APK 13.41 → 17.54 MB。
+- **主题设置与测试**：设置项重构为「界面风格（Miuix / Material / COUI）」「深浅模式」「启用 Monet 颜色」「动态颜色」「色彩风格（9 档，默认 TonalSpot）」「色彩规范（2021 / 2025，默认 2025）」，双端持久化并兼容旧配置迁移；`AppThemeBridgingTest` 与 `AppearanceDefaultsTest` 覆盖全部 9 × 2 组合回归测试。
+- **已知边界**：导航转场/预测性返回仍用 `miuix-nav`；COUI 图标除 3 个原生项外继续用 `MiuixIcons.Symbol`，Material 使用轻量内置 `MaterialRoundedIcons`；三 UI 库使 Debug APK 约 21 MB。
 - **待真机**：5 档风格 × 明暗逐屏检查（Miuix `Text` 与 COUI 卡片/按钮/对话框按钮栏/下拉/数字选择器）；顶栏滚动凝光与 pin 住顶栏的模糊观感；Android 12 及以下回退纯色；iOS 编译与 COUI 材质可用性。
 
 ## 2. 里程碑总览

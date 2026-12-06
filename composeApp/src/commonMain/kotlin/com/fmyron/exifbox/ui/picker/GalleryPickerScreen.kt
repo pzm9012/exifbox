@@ -56,6 +56,7 @@ import com.fmyron.exifbox.ui.theme.AppOverlayDropdownPreference
 import com.fmyron.exifbox.ui.theme.AppScaffold
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
@@ -394,7 +395,7 @@ fun GalleryPickerScreen(
                             .fillMaxSize()
                             .appOverScrollVertical(scrollBehavior)
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        overscrollEffect = null,
+                        overscrollEffect = rememberAppOverscrollEffect(),
                         contentPadding = PaddingValues(
                             start = 12.dp,
                             end = 12.dp,

@@ -12,6 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.OverscrollEffect
+import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon as MaterialIcon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TopAppBarDefaults as MaterialTopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior as MaterialTopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,7 +88,15 @@ import top.yukonga.miuix.kmp.basic.Surface as MiuixSurface
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.More as MiuixMoreSymbol
 import top.yukonga.miuix.kmp.icon.symbol.Ok as MiuixOkSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Clear as MiuixClearSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Edit as MiuixEditSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Filter as MiuixFilterSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Lock as MiuixLockSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Redo as MiuixRedoSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Save as MiuixSaveSymbol
 import top.yukonga.miuix.kmp.icon.symbol.Search as MiuixSearchSymbol
+import top.yukonga.miuix.kmp.icon.symbol.Undo as MiuixUndoSymbol
+import top.yukonga.miuix.kmp.icon.symbol.WorldClock as MiuixWorldClockSymbol
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference as MiuixRadioButtonPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.basic.DropdownEntry as MiuixDropdownEntry
@@ -115,35 +130,57 @@ sealed interface AppScrollBehavior {
             get() = delegate.nestedScrollConnection
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
+    class Material(val delegate: MaterialTopAppBarScrollBehavior) : AppScrollBehavior {
+        override val nestedScrollConnection: NestedScrollConnection
+            get() = delegate.nestedScrollConnection
+    }
+
     class Miuix(val delegate: MiuixScrollBehaviorType) : AppScrollBehavior {
         override val nestedScrollConnection: NestedScrollConnection
             get() = delegate.nestedScrollConnection
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun rememberAppScrollBehavior(): AppScrollBehavior {
-    return if (LocalThemeStyle.current.isCoui) {
-        AppScrollBehavior.Coui(COUIScrollBehavior())
-    } else {
-        AppScrollBehavior.Miuix(MiuixScrollBehavior())
+fun rememberAppScrollBehavior(expandable: Boolean = true): AppScrollBehavior {
+    val style = LocalThemeStyle.current
+    return when {
+        style.isMaterial -> AppScrollBehavior.Material(
+            if (expandable) {
+                MaterialTopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+            } else {
+                MaterialTopAppBarDefaults.pinnedScrollBehavior()
+            },
+        )
+        style.isCoui -> AppScrollBehavior.Coui(COUIScrollBehavior())
+        else -> AppScrollBehavior.Miuix(MiuixScrollBehavior())
     }
 }
 
-/** 主题自适应纵向回弹滚动：COUI 走原生 COUI overscroll，Miuix 同步顶栏 overscrollOffset。 */
+/** 主题自适应纵向回弹滚动：Material 走平台默认滚动反馈，COUI 走原生 COUI overscroll，Miuix 同步顶栏 overscrollOffset。 */
 @Composable
 fun Modifier.appOverScrollVertical(scrollBehavior: AppScrollBehavior? = null): Modifier {
-    return if (LocalThemeStyle.current.isCoui) {
-        this.couiOverScrollVertical()
-    } else {
-        val miuixBehavior = (scrollBehavior as? AppScrollBehavior.Miuix)?.delegate
-        if (miuixBehavior != null) {
-            this.miuixOverScrollVertical(onOffsetChanged = { miuixBehavior.state.overscrollOffset = it })
-        } else {
-            this.miuixOverScrollVertical()
+    val style = LocalThemeStyle.current
+    return when {
+        style.isMaterial -> this
+        style.isCoui -> this.couiOverScrollVertical()
+        else -> {
+            val miuixBehavior = (scrollBehavior as? AppScrollBehavior.Miuix)?.delegate
+            if (miuixBehavior != null) {
+                this.miuixOverScrollVertical(onOffsetChanged = { miuixBehavior.state.overscrollOffset = it })
+            } else {
+                this.miuixOverScrollVertical()
+            }
         }
     }
 }
+
+/** 主题自适应列表 overscrollEffect：Material 启用系统拉伸形变，Miuix/COUI 交由 appOverScrollVertical 处理。 */
+@Composable
+fun rememberAppOverscrollEffect(): OverscrollEffect? =
+    if (LocalThemeStyle.current.isMaterial) rememberOverscrollEffect() else null
 
 /**
  * 主题自适应 Scaffold：
@@ -158,7 +195,14 @@ fun AppScaffold(
     bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppScaffold(
+            modifier = modifier,
+            topBar = topBar,
+            bottomBar = bottomBar,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiScaffold(
             modifier = modifier,
             topBar = topBar,
@@ -180,6 +224,7 @@ fun AppScaffold(
  * - COUI 模式下根据 [expandable] 选择原生 [CouiTopAppBar] 或 [CouiSmallTopAppBar]，匹配 COUI 默认字号与布局；
  * - Miuix 模式下使用 [MiuixTopAppBar]。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppTopAppBar(
     title: String,
@@ -192,7 +237,19 @@ fun AppTopAppBar(
     expandable: Boolean = true,
     backdrop: AppBackdrop? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        val materialBehavior = (scrollBehavior as? AppScrollBehavior.Material)?.delegate
+        MaterialAppTopAppBar(
+            title = title,
+            modifier = modifier,
+            largeTitle = largeTitle,
+            navigationIcon = navigationIcon,
+            actions = actions,
+            scrollBehavior = materialBehavior,
+            expandable = expandable,
+            hasBlur = backdrop != null,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         val couiBehavior = (scrollBehavior as? AppScrollBehavior.Coui)?.delegate
         val couiBackdrop = backdrop as? AppBackdrop.Coui
         // COUI 17 的「凝光」材质：顶栏内部自绘 backdrop 模糊 + 渐变底色，
@@ -270,7 +327,14 @@ fun AppIconButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppIconButton(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiIconButton(
             onClick = onClick,
             modifier = modifier,
@@ -295,7 +359,14 @@ fun AppToolbarTextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppToolbarTextButton(
+            text = text,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiToolbarTextButton(
             text = text,
             onClick = onClick,
@@ -330,7 +401,14 @@ fun AppOverlayIconDropdownMenu(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppOverlayIconDropdownMenu(
+            items = items,
+            modifier = modifier,
+            enabled = enabled,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiOverlayIconDropdownMenu(
             entry = CouiDropdownEntry(
                 items = items.map { item ->
@@ -372,7 +450,13 @@ fun AppCard(
     insideMargin: PaddingValues = PaddingValues(0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppCard(
+            modifier = modifier,
+            insideMargin = insideMargin,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiCard(
             modifier = modifier,
             insideMargin = insideMargin,
@@ -392,7 +476,9 @@ fun AppSmallTitle(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppSmallTitle(text = text, modifier = modifier)
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiSmallTitle(text = text, modifier = modifier)
     } else {
         MiuixSmallTitle(text = text, modifier = modifier)
@@ -409,7 +495,17 @@ fun AppButton(
     insideMargin: PaddingValues? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppButton(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            primary = primary,
+            minWidth = minWidth,
+            insideMargin = insideMargin,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiButton(
             onClick = onClick,
             modifier = modifier,
@@ -444,7 +540,19 @@ fun AppTextButton(
     minHeight: Dp? = null,
     minWidth: Dp? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppTextButton(
+            text = text,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            primary = primary,
+            textStyle = textStyle,
+            insideMargin = insideMargin,
+            minHeight = minHeight,
+            minWidth = minWidth,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiTextButton(
             text = text,
             onClick = onClick,
@@ -480,7 +588,16 @@ fun AppSwitchPreference(
     summary: String? = null,
     enabled: Boolean = true,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppSwitchPreference(
+            title = title,
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            summary = summary,
+            enabled = enabled,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiSwitchPreference(
             title = title,
             summary = summary,
@@ -507,15 +624,21 @@ fun AppPreferenceEndValueText(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    val style = if (LocalThemeStyle.current.isCoui) {
-        io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyS
+    val isMaterial = LocalThemeStyle.current.isMaterial
+    val style = when {
+        isMaterial -> MaterialTheme.typography.bodyMedium
+        LocalThemeStyle.current.isCoui -> io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyS
+        else -> top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2
+    }
+    val textColor = if (isMaterial) {
+        MaterialTheme.colorScheme.primary
     } else {
-        top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2
+        top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantActions
     }
     top.yukonga.miuix.kmp.basic.Text(
         text = text,
         style = style,
-        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantActions,
+        color = textColor,
         modifier = modifier,
     )
 }
@@ -529,7 +652,16 @@ fun AppArrowPreference(
     endActions: @Composable RowScope.() -> Unit = {},
     onClick: (() -> Unit)? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppArrowPreference(
+            title = title,
+            modifier = modifier,
+            summary = summary,
+            enabled = enabled,
+            endActions = endActions,
+            onClick = onClick,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiArrowPreference(
             title = title,
             summary = summary,
@@ -559,7 +691,16 @@ fun AppCheckboxPreference(
     summary: String? = null,
     enabled: Boolean = true,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppCheckboxPreference(
+            title = title,
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            summary = summary,
+            enabled = enabled,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiCheckboxPreference(
             title = title,
             summary = summary,
@@ -590,7 +731,17 @@ fun AppOverlayDropdownPreference(
     showValue: Boolean = true,
     onSelectedIndexChange: ((Int) -> Unit)? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppOverlayDropdownPreference(
+            items = items,
+            selectedIndex = selectedIndex,
+            title = title,
+            modifier = modifier,
+            summary = summary,
+            showValue = showValue,
+            onSelectedIndexChange = onSelectedIndexChange,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiOverlayDropdownPreference(
             items = items,
             selectedIndex = selectedIndex,
@@ -632,7 +783,12 @@ fun AppCardListGroup(
     content: AppCardListScope.() -> Unit,
 ) {
     val scope = AppCardListScope().apply(content)
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppCardListGroup(
+            modifier = modifier,
+            items = scope.items,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiCard(modifier = modifier) {
             CouiCardListGroup {
                 scope.items.forEachIndexed { index, itemContent ->
@@ -666,7 +822,21 @@ fun AppTextField(
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            label = label,
+            useLabelAsPlaceholder = useLabelAsPlaceholder,
+            singleLine = singleLine,
+            textStyle = textStyle,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         if (textStyle != null) {
             CouiTextField(
                 value = value,
@@ -729,55 +899,159 @@ fun AppTextField(
 
 /** 卡片默认水平外边距：COUI 规范为 16.dp，Miuix 默认为 12.dp。 */
 @Composable
-fun appCardHorizontalPadding(): Dp = if (LocalThemeStyle.current.isCoui) 16.dp else 12.dp
+fun appCardHorizontalPadding(): Dp = if (LocalThemeStyle.current.isCoui || LocalThemeStyle.current.isMaterial) 16.dp else 12.dp
 
 /** 卡片默认圆角：跟随当前主题默认规格。 */
 @Composable
-fun appCardCornerRadius(): Dp = if (LocalThemeStyle.current.isCoui) {
-    CouiCardDefaults.CornerRadius
-} else {
-    MiuixCardDefaults.CornerRadius
+fun appCardCornerRadius(): Dp = when {
+    LocalThemeStyle.current.isMaterial -> MaterialCardCornerRadius
+    LocalThemeStyle.current.isCoui -> CouiCardDefaults.CornerRadius
+    else -> MiuixCardDefaults.CornerRadius
 }
 
-/** 主题自适应「更多」图标：COUI 使用原生 COUIIcons.Basic.More，Miuix 使用 MiuixIcons.Symbol.More。 */
+/** 主题自适应「更多」图标：Material 使用 MaterialRoundedIcons.MoreVert，COUI 使用 COUIIcons.Basic.More，Miuix 使用 MiuixIcons.Symbol.More。 */
 @Composable
 fun AppMoreIcon(
     contentDescription: String?,
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
-        CouiIcon(imageVector = COUIIcons.Basic.CouiMoreIcon, contentDescription = contentDescription, tint = tint, modifier = modifier)
-    } else {
-        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixMoreSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    when {
+        LocalThemeStyle.current.isMaterial -> MaterialIcon(imageVector = MaterialRoundedIcons.MoreVert, contentDescription = contentDescription, tint = tint, modifier = modifier)
+        LocalThemeStyle.current.isCoui -> CouiIcon(imageVector = COUIIcons.Basic.CouiMoreIcon, contentDescription = contentDescription, tint = tint, modifier = modifier)
+        else -> MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixMoreSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
     }
 }
 
-/** 主题自适应「搜索」图标：COUI 使用原生 COUIIcons.Basic.Search。 */
+/** 主题自适应「搜索」图标。 */
 @Composable
 fun AppSearchIcon(
     contentDescription: String?,
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
-        CouiIcon(imageVector = COUIIcons.Basic.CouiSearchIcon, contentDescription = contentDescription, tint = tint, modifier = modifier)
-    } else {
-        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixSearchSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    when {
+        LocalThemeStyle.current.isMaterial -> MaterialIcon(imageVector = MaterialRoundedIcons.Search, contentDescription = contentDescription, tint = tint, modifier = modifier)
+        LocalThemeStyle.current.isCoui -> CouiIcon(imageVector = COUIIcons.Basic.CouiSearchIcon, contentDescription = contentDescription, tint = tint, modifier = modifier)
+        else -> MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixSearchSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
     }
 }
 
-/** 主题自适应「确认/勾选」图标：COUI 使用原生 COUIIcons.Basic.Check。 */
+/** 主题自适应「确认/勾选」图标。 */
 @Composable
 fun AppCheckIcon(
     contentDescription: String?,
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
-        CouiIcon(imageVector = COUIIcons.Basic.CouiCheckIcon, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    when {
+        LocalThemeStyle.current.isMaterial -> MaterialIcon(imageVector = MaterialRoundedIcons.Check, contentDescription = contentDescription, tint = tint, modifier = modifier)
+        LocalThemeStyle.current.isCoui -> CouiIcon(imageVector = COUIIcons.Basic.CouiCheckIcon, contentDescription = contentDescription, tint = tint, modifier = modifier)
+        else -> MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixOkSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppUndoIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.Undo, contentDescription = contentDescription, tint = tint, modifier = modifier)
     } else {
-        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixOkSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixUndoSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppRedoIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.Redo, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixRedoSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppClearIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.CleaningServices, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixClearSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppSaveIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.Save, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixSaveSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppHistoryIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.History, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixWorldClockSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppFilterIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.FilterList, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixFilterSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppLockIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.Lock, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixLockSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
+    }
+}
+
+@Composable
+fun AppEditIcon(
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialIcon(imageVector = MaterialRoundedIcons.Edit, contentDescription = contentDescription, tint = tint, modifier = modifier)
+    } else {
+        MiuixIcon(painter = rememberSymbolPainter(MiuixIcons.Symbol.MiuixEditSymbol), contentDescription = contentDescription, tint = tint, modifier = modifier)
     }
 }
 
@@ -849,7 +1123,15 @@ fun AppRadioButtonPreference(
     modifier: Modifier = Modifier,
     summary: String? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppRadioButtonPreference(
+            title = title,
+            selected = selected,
+            onClick = onClick,
+            modifier = modifier,
+            summary = summary,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiRadioButtonPreference(
             title = title,
             selected = selected,
@@ -873,7 +1155,12 @@ fun AppLinearProgressIndicator(
     progress: Float? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppLinearProgressIndicator(
+            progress = progress,
+            modifier = modifier,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiLinearProgressIndicator(
             progress = progress,
             modifier = modifier,
@@ -890,7 +1177,9 @@ fun AppLinearProgressIndicator(
 fun AppInfiniteProgressIndicator(
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppInfiniteProgressIndicator(modifier = modifier)
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiInfiniteProgressIndicator(modifier = modifier)
     } else {
         MiuixInfiniteProgressIndicator(modifier = modifier)
@@ -901,7 +1190,9 @@ fun AppInfiniteProgressIndicator(
 fun AppHorizontalDivider(
     modifier: Modifier = Modifier,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppHorizontalDivider(modifier = modifier)
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiHorizontalDivider(modifier = modifier)
     } else {
         MiuixHorizontalDivider(modifier = modifier)
@@ -915,7 +1206,14 @@ fun AppSurface(
     color: Color = Color.Unspecified,
     content: @Composable () -> Unit,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppSurface(
+            modifier = modifier,
+            shape = shape,
+            color = color,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         if (color != Color.Unspecified) {
             CouiSurface(modifier = modifier, shape = shape, color = color, content = content)
         } else {
@@ -941,7 +1239,18 @@ fun AppBasicComponent(
     endActions: @Composable RowScope.() -> Unit = {},
     onClick: (() -> Unit)? = null,
 ) {
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppBasicComponent(
+            title = title,
+            modifier = modifier,
+            titleColor = titleColor,
+            summary = summary,
+            summaryColor = summaryColor,
+            enabled = enabled,
+            endActions = endActions,
+            onClick = onClick,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         CouiBasicComponent(
             title = title,
             titleColor = if (titleColor != null) CouiBasicComponentDefaults.titleColor(color = titleColor) else CouiBasicComponentDefaults.titleColor(),
@@ -992,7 +1301,18 @@ fun AppWindowDialog(
     content: @Composable () -> Unit = {},
 ) {
     val hasActions = negativeAction != null || neutralAction != null || positiveAction != null
-    if (LocalThemeStyle.current.isCoui) {
+    if (LocalThemeStyle.current.isMaterial) {
+        MaterialAppWindowDialog(
+            show = show,
+            title = title,
+            summary = summary,
+            onDismissRequest = onDismissRequest,
+            negativeAction = negativeAction,
+            neutralAction = neutralAction,
+            positiveAction = positiveAction,
+            content = content,
+        )
+    } else if (LocalThemeStyle.current.isCoui) {
         // COUI 17 对话框材质（边缘高光 + 内阴影）。窗口级毛玻璃需要 OverlayDialog + CouiScaffold 宿主，
         // 这里用 WindowDialog 只能拿到材质描边；不支持 RuntimeShader 的设备自动回退为纯色面板。
         val materialEffectsEnabled = LocalEnableTopBarBlur.current && isCouiMaterialSupported()

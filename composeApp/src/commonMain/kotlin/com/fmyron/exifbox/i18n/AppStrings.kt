@@ -143,15 +143,17 @@ interface AppStrings {
     val saveModeSettingTitle: String
     val settingsSectionTheme: String
     val styleMiuix: String
-    val styleMiuixMonet: String
-    val styleMiuixMonetBlue: String
+    val styleMaterial: String
     val styleCoui: String
-    val styleCouiMonet: String
     val settingsUiStyleTitle: String
     val themeFollowSystem: String
     val themeLight: String
     val themeDark: String
     val settingsThemeTitle: String
+    val settingsEnableMonetTitle: String
+    val settingsDynamicColorTitle: String
+    val settingsPaletteStyleTitle: String
+    val settingsColorSpecTitle: String
     val settingsBlurTitle: String
     val settingsBlurSummary: String
     val settingsPredictiveBackTitle: String

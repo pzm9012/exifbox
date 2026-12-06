@@ -1,80 +1,85 @@
 package com.fmyron.exifbox.ui.settings
 
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode as CouiColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AppearanceDefaultsTest {
 
     @Test
-    fun mapsAllStyleAndModeCombinationsToColorSchemeMode() {
+    fun colorSchemeModeMapsMonetToggleAndLightDarkMode() {
         assertEquals(
             ColorSchemeMode.System,
-            AppearanceConfig(ThemeStyle.MIUIX, ThemeMode.SYSTEM).toColorSchemeMode(),
+            AppearanceConfig(style = ThemeStyle.MIUIX, mode = ThemeMode.SYSTEM, enableMonet = false).toColorSchemeMode(),
         )
         assertEquals(
             ColorSchemeMode.Light,
-            AppearanceConfig(ThemeStyle.MIUIX, ThemeMode.LIGHT).toColorSchemeMode(),
+            AppearanceConfig(style = ThemeStyle.MIUIX, mode = ThemeMode.LIGHT, enableMonet = false).toColorSchemeMode(),
         )
         assertEquals(
             ColorSchemeMode.Dark,
-            AppearanceConfig(ThemeStyle.MIUIX, ThemeMode.DARK).toColorSchemeMode(),
+            AppearanceConfig(style = ThemeStyle.MIUIX, mode = ThemeMode.DARK, enableMonet = false).toColorSchemeMode(),
         )
         assertEquals(
             ColorSchemeMode.MonetSystem,
-            AppearanceConfig(ThemeStyle.MONET, ThemeMode.SYSTEM).toColorSchemeMode(),
+            AppearanceConfig(style = ThemeStyle.MIUIX, mode = ThemeMode.SYSTEM, enableMonet = true).toColorSchemeMode(),
         )
         assertEquals(
-            ColorSchemeMode.MonetLight,
-            AppearanceConfig(ThemeStyle.MONET, ThemeMode.LIGHT).toColorSchemeMode(),
+            CouiColorSchemeMode.Dark,
+            AppearanceConfig(style = ThemeStyle.COUI, mode = ThemeMode.DARK, enableMonet = false).toCouiColorSchemeMode(),
         )
         assertEquals(
-            ColorSchemeMode.MonetDark,
-            AppearanceConfig(ThemeStyle.MONET, ThemeMode.DARK).toColorSchemeMode(),
+            CouiColorSchemeMode.MonetSystem,
+            AppearanceConfig(style = ThemeStyle.COUI, mode = ThemeMode.SYSTEM, enableMonet = true).toCouiColorSchemeMode(),
         )
     }
 
     @Test
-    fun decodesUnknownValuesToDefaults() {
+    fun styleAndLegacyMigrationRoundTrip() {
         assertEquals(ThemeStyle.MIUIX, AppearanceDefaults.decodeStyle(null))
         assertEquals(ThemeStyle.MIUIX, AppearanceDefaults.decodeStyle("INVALID"))
-        assertEquals(ThemeStyle.MONET, AppearanceDefaults.decodeStyle(AppearanceDefaults.encodeStyle(ThemeStyle.MONET)))
+        assertEquals(ThemeStyle.MATERIAL, AppearanceDefaults.decodeStyle(AppearanceDefaults.encodeStyle(ThemeStyle.MATERIAL)))
+        assertEquals(ThemeStyle.COUI, AppearanceDefaults.decodeStyle(AppearanceDefaults.encodeStyle(ThemeStyle.COUI)))
 
-        assertEquals(ThemeMode.SYSTEM, AppearanceDefaults.decodeMode(null))
-        assertEquals(ThemeMode.SYSTEM, AppearanceDefaults.decodeMode("INVALID"))
-        assertEquals(ThemeMode.DARK, AppearanceDefaults.decodeMode(AppearanceDefaults.encodeMode(ThemeMode.DARK)))
+        // Legacy persisted values migrate cleanly
+        assertEquals(ThemeStyle.MIUIX, AppearanceDefaults.decodeStyle("MONET"))
+        assertEquals(ThemeStyle.MIUIX, AppearanceDefaults.decodeStyle("MONET_BLUE"))
+        assertEquals(ThemeStyle.COUI, AppearanceDefaults.decodeStyle("COUI_MONET"))
+        assertEquals(ThemeStyle.MATERIAL, AppearanceDefaults.decodeStyle("MATERIAL_MONET"))
+        assertTrue(AppearanceDefaults.legacyMonetEnabled("MONET"))
+        assertTrue(AppearanceDefaults.legacyMonetEnabled("COUI_MONET"))
+        assertFalse(AppearanceDefaults.legacyMonetEnabled("MIUIX"))
+        assertFalse(AppearanceDefaults.legacyDynamicColor("MONET_BLUE"))
+        assertTrue(AppearanceDefaults.legacyDynamicColor("MONET"))
     }
 
     @Test
-    fun decodesAndMapsCouiThemeStyles() {
-        assertEquals(ThemeStyle.COUI, AppearanceDefaults.decodeStyle("COUI"))
-        assertEquals(ThemeStyle.COUI_MONET, AppearanceDefaults.decodeStyle("COUI_MONET"))
-        assertEquals("COUI", AppearanceDefaults.encodeStyle(ThemeStyle.COUI))
-        assertEquals("COUI_MONET", AppearanceDefaults.encodeStyle(ThemeStyle.COUI_MONET))
-        assertEquals(
-            io.github.suqi8.coui.kmp.theme.ColorSchemeMode.Dark,
-            AppearanceConfig(style = ThemeStyle.COUI, mode = ThemeMode.DARK).toCouiColorSchemeMode(),
-        )
-        assertEquals(
-            io.github.suqi8.coui.kmp.theme.ColorSchemeMode.MonetSystem,
-            AppearanceConfig(style = ThemeStyle.COUI_MONET, mode = ThemeMode.SYSTEM).toCouiColorSchemeMode(),
-        )
-    }
+    fun dynamicColorSeedAndPaletteSpecDefaults() {
+        val defaultConfig = AppearanceConfig()
+        assertFalse(defaultConfig.enableMonet)
+        assertTrue(defaultConfig.dynamicColor)
+        assertEquals(AppPaletteStyle.TONAL_SPOT, defaultConfig.paletteStyle)
+        assertEquals(AppColorSpec.SPEC_2025, defaultConfig.colorSpec)
+        assertNull(defaultConfig.seedKeyColor())
+        assertEquals(AppearanceConfig.BLUE_SEED_COLOR, defaultConfig.copy(dynamicColor = false).seedKeyColor())
 
-    @Test
-    fun distinguishesDynamicMonetFromFixedMonetBlue() {
-        assertEquals(ThemeStyle.MONET_BLUE, AppearanceDefaults.decodeStyle("MONET_BLUE"))
-        assertEquals("MONET_BLUE", AppearanceDefaults.encodeStyle(ThemeStyle.MONET_BLUE))
-        assertEquals(
-            ColorSchemeMode.MonetSystem,
-            AppearanceConfig(style = ThemeStyle.MONET_BLUE, mode = ThemeMode.SYSTEM).toColorSchemeMode(),
-        )
-        assertNull(AppearanceConfig(style = ThemeStyle.MONET).miuixKeyColor())
-        assertNull(AppearanceConfig(style = ThemeStyle.MIUIX).miuixKeyColor())
-        assertEquals(
-            AppearanceConfig.MIUIX_MONET_BLUE_KEY_COLOR,
-            AppearanceConfig(style = ThemeStyle.MONET_BLUE).miuixKeyColor(),
-        )
+        // Spec 2025 auto-falls back to 2021 for unsupported palette styles
+        assertEquals(AppColorSpec.SPEC_2025, AppColorSpec.SPEC_2025.effectiveFor(AppPaletteStyle.TONAL_SPOT))
+        assertEquals(AppColorSpec.SPEC_2025, AppColorSpec.SPEC_2025.effectiveFor(AppPaletteStyle.EXPRESSIVE))
+        assertEquals(AppColorSpec.SPEC_2021, AppColorSpec.SPEC_2025.effectiveFor(AppPaletteStyle.RAINBOW))
+        assertEquals(AppColorSpec.SPEC_2021, AppColorSpec.SPEC_2025.effectiveFor(AppPaletteStyle.MONOCHROME))
+
+        assertEquals(AppPaletteStyle.TONAL_SPOT, AppearanceDefaults.decodePaletteStyle(null))
+        assertEquals(AppColorSpec.SPEC_2025, AppearanceDefaults.decodeColorSpec(null))
+        AppPaletteStyle.entries.forEach { style ->
+            assertEquals(style, AppearanceDefaults.decodePaletteStyle(AppearanceDefaults.encodePaletteStyle(style)))
+        }
+        AppColorSpec.entries.forEach { spec ->
+            assertEquals(spec, AppearanceDefaults.decodeColorSpec(AppearanceDefaults.encodeColorSpec(spec)))
+        }
     }
 }

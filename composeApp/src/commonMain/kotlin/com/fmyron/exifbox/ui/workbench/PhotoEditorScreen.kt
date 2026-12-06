@@ -38,7 +38,12 @@ import com.fmyron.exifbox.ui.theme.AppCardListGroup
 import com.fmyron.exifbox.ui.theme.AppDropdownMenuItem
 import com.fmyron.exifbox.ui.theme.AppIconButton
 import com.fmyron.exifbox.ui.theme.AppLinearProgressIndicator
+import com.fmyron.exifbox.ui.theme.AppClearIcon
 import com.fmyron.exifbox.ui.theme.AppMoreIcon
+import com.fmyron.exifbox.ui.theme.AppRedoIcon
+import com.fmyron.exifbox.ui.theme.AppSaveIcon
+import com.fmyron.exifbox.ui.theme.AppUndoIcon
+import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import com.fmyron.exifbox.ui.theme.AppOverlayIconDropdownMenu
 import com.fmyron.exifbox.ui.theme.AppScaffold
@@ -49,16 +54,9 @@ import com.fmyron.exifbox.ui.theme.LocalThemeStyle
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Clear
-import top.yukonga.miuix.kmp.icon.symbol.Redo
-import top.yukonga.miuix.kmp.icon.symbol.Save
-import top.yukonga.miuix.kmp.icon.symbol.Undo
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -89,7 +87,7 @@ fun PhotoEditorScreen(
     onOpenSettings: () -> Unit,
 ) {
     val s = strings()
-    val scrollBehavior = rememberAppScrollBehavior()
+    val scrollBehavior = rememberAppScrollBehavior(expandable = false)
     val backdrop = rememberTopBarBackdrop()
     val displayDateTime = remember(state.selectedBundles, state.pendingPatch, state.batchTimePlan, s) {
         state.displayDateTime()
@@ -132,8 +130,7 @@ fun PhotoEditorScreen(
                     ) {
                         BackNavigationIcon(onBack, enabled = !state.isProcessing)
                         AppIconButton(onClick = onUndo, enabled = state.canUndo && !state.isProcessing) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
+                            AppUndoIcon(
                                 contentDescription = s.undo,
                                 tint = if (state.canUndo && !state.isProcessing) {
                                     MiuixTheme.colorScheme.onSurface
@@ -143,8 +140,7 @@ fun PhotoEditorScreen(
                             )
                         }
                         AppIconButton(onClick = onRedo, enabled = state.canRedo && !state.isProcessing) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Redo),
+                            AppRedoIcon(
                                 contentDescription = s.redo,
                                 tint = if (state.canRedo && !state.isProcessing) {
                                     MiuixTheme.colorScheme.onSurface
@@ -160,8 +156,7 @@ fun PhotoEditorScreen(
                         onClick = onOpenPrivacySheet,
                         enabled = !state.isProcessing,
                     ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Clear),
+                        AppClearIcon(
                             contentDescription = s.privacyCleanTitle,
                             tint = if (state.hasPrivacyPending && !state.isProcessing) {
                                 MiuixTheme.colorScheme.primary
@@ -192,8 +187,7 @@ fun PhotoEditorScreen(
                         onClick = onSave,
                         enabled = state.hasPendingChanges && !state.isProcessing,
                     ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Save),
+                        AppSaveIcon(
                             contentDescription = s.save,
                             tint = if (state.hasPendingChanges && !state.isProcessing) {
                                 MiuixTheme.colorScheme.primary
@@ -217,7 +211,7 @@ fun PhotoEditorScreen(
                 .fillMaxSize()
                 .appOverScrollVertical(scrollBehavior)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            overscrollEffect = null,
+            overscrollEffect = rememberAppOverscrollEffect(),
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,
                 bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -277,7 +271,7 @@ fun PhotoEditorScreen(
                     displayTimeDetails?.let { details ->
                         item {
                             Column {
-                                if (!LocalThemeStyle.current.isCoui) {
+                                if (!LocalThemeStyle.current.isCoui && !LocalThemeStyle.current.isMaterial) {
                                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 }
                                 Text(
@@ -367,7 +361,7 @@ fun PhotoEditorScreen(
                     displayCameraDetails?.let { details ->
                         item {
                             Column {
-                                if (!LocalThemeStyle.current.isCoui) {
+                                if (!LocalThemeStyle.current.isCoui && !LocalThemeStyle.current.isMaterial) {
                                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 }
                                 Text(

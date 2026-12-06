@@ -28,6 +28,7 @@ import com.fmyron.exifbox.ui.theme.AppSwitchPreference
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 
 /**
@@ -74,7 +75,7 @@ fun SettingsScreen(
                     .fillMaxSize()
                     .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                overscrollEffect = null,
+                overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
                     top = paddingValues.calculateTopPadding() + 8.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -150,8 +151,10 @@ fun SettingsScreen(
                 }
 
                 item {
-                    val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MONET, ThemeStyle.MONET_BLUE, ThemeStyle.COUI, ThemeStyle.COUI_MONET)
+                    val styleOptions = listOf(ThemeStyle.MIUIX, ThemeStyle.MATERIAL, ThemeStyle.COUI)
                     val modeOptions = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
+                    val paletteOptions = AppPaletteStyle.entries
+                    val specOptions = AppColorSpec.entries
                     AppSmallTitle(text = s.settingsSectionTheme)
                     AppCardListGroup(
                         modifier = Modifier
@@ -161,7 +164,7 @@ fun SettingsScreen(
                     ) {
                         item {
                             AppOverlayDropdownPreference(
-                                items = listOf(s.styleMiuix, s.styleMiuixMonet, s.styleMiuixMonetBlue, s.styleCoui, s.styleCouiMonet),
+                                items = listOf(s.styleMiuix, s.styleMaterial, s.styleCoui),
                                 selectedIndex = styleOptions.indexOf(appearanceConfig.style).coerceAtLeast(0),
                                 title = s.settingsUiStyleTitle,
                                 showValue = true,
@@ -180,6 +183,50 @@ fun SettingsScreen(
                                     onAppearanceChange(appearanceConfig.copy(mode = modeOptions[index]))
                                 },
                             )
+                        }
+                        if (!appearanceConfig.style.isMaterial) {
+                            item {
+                                AppSwitchPreference(
+                                    title = s.settingsEnableMonetTitle,
+                                    checked = appearanceConfig.enableMonet,
+                                    onCheckedChange = { enabled ->
+                                        onAppearanceChange(appearanceConfig.copy(enableMonet = enabled))
+                                    },
+                                )
+                            }
+                        }
+                        if (appearanceConfig.usesMonetPalette) {
+                            item {
+                                AppSwitchPreference(
+                                    title = s.settingsDynamicColorTitle,
+                                    checked = appearanceConfig.dynamicColor,
+                                    onCheckedChange = { enabled ->
+                                        onAppearanceChange(appearanceConfig.copy(dynamicColor = enabled))
+                                    },
+                                )
+                            }
+                            item {
+                                AppOverlayDropdownPreference(
+                                    items = paletteOptions.map { it.displayName },
+                                    selectedIndex = paletteOptions.indexOf(appearanceConfig.paletteStyle).coerceAtLeast(0),
+                                    title = s.settingsPaletteStyleTitle,
+                                    showValue = true,
+                                    onSelectedIndexChange = { index ->
+                                        onAppearanceChange(appearanceConfig.copy(paletteStyle = paletteOptions[index]))
+                                    },
+                                )
+                            }
+                            item {
+                                AppOverlayDropdownPreference(
+                                    items = specOptions.map { it.displayName },
+                                    selectedIndex = specOptions.indexOf(appearanceConfig.colorSpec).coerceAtLeast(0),
+                                    title = s.settingsColorSpecTitle,
+                                    showValue = true,
+                                    onSelectedIndexChange = { index ->
+                                        onAppearanceChange(appearanceConfig.copy(colorSpec = specOptions[index]))
+                                    },
+                                )
+                            }
                         }
                         item {
                             AppSwitchPreference(

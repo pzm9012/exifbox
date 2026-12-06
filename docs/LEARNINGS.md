@@ -291,6 +291,14 @@
 现象：`MainViewController` 不传 `appearanceOptions` 时，iOS 上切 COUI/COUI Monet、切明暗只存在内存里，重启回默认。
 做法：`MainViewController` 用 `NSUserDefaults` 读写 `theme_style` / `theme_mode` / `enable_blur` / `enable_predictive_back`，经 `AppearanceOptions.onConfigChange` 回写；`boolForKey` 对缺失键返回 false，**开关类必须先用 `objectForKey` 判断「有没有存过」**，否则默认 true 的开关会被读成 false。
 
+**G8. `material-color-utilities` 5.0 与 6.1 存在 ABI 冲突（`DynamicScheme$Platform`），COUI 不可直接走内置 `colorsFromSeed`**
+现象：`miuix-ui:0.9.5-rc04` 传递引入 `material-color-utilities:6.1.0`，而 `coui-ui:2.1.0`（及 `material-kolor:5.0.1`）基于 5.0 编译；给 `CouiThemeController` 传入非空 `keyColor` 触发内置 `colorsFromSeed` 时，运行时抛 `NoClassDefFoundError: com/materialkolor/scheme/DynamicScheme$Platform`。
+做法：工程显式锁定 `material-color-utilities:6.1.0`（不引入 `material-kolor` 5.x），Material 与 COUI Monet 均通过 `AppTheme.kt` 内的 `buildMaterialColorScheme` / `buildCouiMonetColors` 基于 6.1.0 直接生成 9 档风格 × 2 档规范配色，COUI 以 `lightColors`/`darkColors` 注入 `CouiThemeController` 绕开内置 `colorsFromSeed`。
+
+**G9. Material 3 Expressive 嵌套 `MiuixTheme` 时必须保留 `LocalOverscrollFactory` 与按钮内 `LocalContentColor`**
+现象：`MiuixTheme` 会覆写 `LocalOverscrollFactory` 为整表平移回弹，并让无显式 `color` 的 `MiuixText` 读取 `MiuixLocalContentColor`（忽略 M3 `Button` 提供的 `onPrimary`）。
+做法：在 `MaterialExpressiveTheme` 内先捕获 `LocalIndication` 与 `LocalOverscrollFactory` 并在内层重新提供；所有可滚动页面改用 `rememberAppOverscrollEffect()`；在 `MaterialAppButton` 内把 `MaterialLocalContentColor` 桥接给 `MiuixLocalContentColor`。
+
 **G7. 启动窗口背景要跟随「用户强制主题」，不是系统夜间模式**
 现象：`themes.xml` 只有 values / values-night 两套 `windowBackground`；用户强制浅色（系统深色）或强制深色（系统浅色）时，首帧会闪一下反色。
 做法：`MainActivity.updateEdgeToEdge()` 里同时 `window.setBackgroundDrawable(ColorDrawable(...))`，颜色按「风格 + 明暗」取首帧底色（Miuix 白/#242424，COUI 灰/#000000）。这不能替代 Compose 主题，只负责第一帧。

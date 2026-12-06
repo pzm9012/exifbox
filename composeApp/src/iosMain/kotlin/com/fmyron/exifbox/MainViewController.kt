@@ -21,6 +21,10 @@ import platform.UIKit.UIViewController
 /** iOS 侧外观配置键；与 Android 分开命名，避免两端共享 UserDefaults/SharedPreferences 语义混淆。 */
 private const val KEY_THEME_STYLE = "theme_style"
 private const val KEY_THEME_MODE = "theme_mode"
+private const val KEY_ENABLE_MONET = "enable_monet"
+private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+private const val KEY_PALETTE_STYLE = "palette_style"
+private const val KEY_COLOR_SPEC = "color_spec"
 private const val KEY_ENABLE_BLUR = "enable_blur"
 private const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
 
@@ -28,24 +32,45 @@ private const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
  * 读取 iOS 侧外观配置。
  * `boolForKey` 对缺失键返回 false，因此开关类必须先用 `objectForKey` 判断「有没有存过」。
  */
-private fun loadAppearanceConfig(defaults: NSUserDefaults): AppearanceConfig = AppearanceConfig(
-    style = AppearanceDefaults.decodeStyle(defaults.stringForKey(KEY_THEME_STYLE)),
-    mode = AppearanceDefaults.decodeMode(defaults.stringForKey(KEY_THEME_MODE)),
-    enableBlur = if (defaults.objectForKey(KEY_ENABLE_BLUR) == null) {
-        true
+private fun loadAppearanceConfig(defaults: NSUserDefaults): AppearanceConfig {
+    val rawStyle = defaults.stringForKey(KEY_THEME_STYLE)
+    val enableMonet = if (defaults.objectForKey(KEY_ENABLE_MONET) == null) {
+        AppearanceDefaults.legacyMonetEnabled(rawStyle)
     } else {
-        defaults.boolForKey(KEY_ENABLE_BLUR)
-    },
-    enablePredictiveBack = if (defaults.objectForKey(KEY_ENABLE_PREDICTIVE_BACK) == null) {
-        true
+        defaults.boolForKey(KEY_ENABLE_MONET)
+    }
+    val dynamicColor = if (defaults.objectForKey(KEY_DYNAMIC_COLOR) == null) {
+        AppearanceDefaults.legacyDynamicColor(rawStyle)
     } else {
-        defaults.boolForKey(KEY_ENABLE_PREDICTIVE_BACK)
-    },
-)
+        defaults.boolForKey(KEY_DYNAMIC_COLOR)
+    }
+    return AppearanceConfig(
+        style = AppearanceDefaults.decodeStyle(rawStyle),
+        mode = AppearanceDefaults.decodeMode(defaults.stringForKey(KEY_THEME_MODE)),
+        enableMonet = enableMonet,
+        dynamicColor = dynamicColor,
+        paletteStyle = AppearanceDefaults.decodePaletteStyle(defaults.stringForKey(KEY_PALETTE_STYLE)),
+        colorSpec = AppearanceDefaults.decodeColorSpec(defaults.stringForKey(KEY_COLOR_SPEC)),
+        enableBlur = if (defaults.objectForKey(KEY_ENABLE_BLUR) == null) {
+            true
+        } else {
+            defaults.boolForKey(KEY_ENABLE_BLUR)
+        },
+        enablePredictiveBack = if (defaults.objectForKey(KEY_ENABLE_PREDICTIVE_BACK) == null) {
+            true
+        } else {
+            defaults.boolForKey(KEY_ENABLE_PREDICTIVE_BACK)
+        },
+    )
+}
 
 private fun saveAppearanceConfig(defaults: NSUserDefaults, config: AppearanceConfig) {
     defaults.setObject(AppearanceDefaults.encodeStyle(config.style), forKey = KEY_THEME_STYLE)
     defaults.setObject(AppearanceDefaults.encodeMode(config.mode), forKey = KEY_THEME_MODE)
+    defaults.setBool(config.enableMonet, forKey = KEY_ENABLE_MONET)
+    defaults.setBool(config.dynamicColor, forKey = KEY_DYNAMIC_COLOR)
+    defaults.setObject(AppearanceDefaults.encodePaletteStyle(config.paletteStyle), forKey = KEY_PALETTE_STYLE)
+    defaults.setObject(AppearanceDefaults.encodeColorSpec(config.colorSpec), forKey = KEY_COLOR_SPEC)
     defaults.setBool(config.enableBlur, forKey = KEY_ENABLE_BLUR)
     defaults.setBool(config.enablePredictiveBack, forKey = KEY_ENABLE_PREDICTIVE_BACK)
 }

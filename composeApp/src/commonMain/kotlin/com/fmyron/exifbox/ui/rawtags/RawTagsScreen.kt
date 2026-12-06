@@ -40,15 +40,13 @@ import com.fmyron.exifbox.ui.theme.AppTextField
 import com.fmyron.exifbox.ui.theme.AppScaffold
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.AppWindowDialog
+import com.fmyron.exifbox.ui.theme.AppEditIcon
+import com.fmyron.exifbox.ui.theme.AppFilterIcon
+import com.fmyron.exifbox.ui.theme.AppLockIcon
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Edit
-import top.yukonga.miuix.kmp.icon.symbol.Filter
-import top.yukonga.miuix.kmp.icon.symbol.Lock
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 
@@ -102,8 +100,7 @@ fun RawTagsScreen(
                 navigationIcon = { BackNavigationIcon(onBack) },
                 actions = {
                     AppIconButton(onClick = { onlyModified = !onlyModified }) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Filter),
+                        AppFilterIcon(
                             contentDescription = if (onlyModified) s.rawTagsShowAll else s.rawTagsOnlyModified,
                             tint = if (onlyModified) {
                                 MiuixTheme.colorScheme.primary
@@ -150,7 +147,7 @@ fun RawTagsScreen(
                     .fillMaxSize()
                     .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                overscrollEffect = null,
+                overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
                     top = 4.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -256,15 +253,13 @@ fun RawTagsScreen(
                                         },
                                         endActions = {
                                             if (!tag.isWritable) {
-                                                Icon(
-                                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Lock),
+                                                AppLockIcon(
                                                     contentDescription = s.rawTagsReadOnly,
                                                     tint = MiuixTheme.colorScheme.disabledOnSurface,
                                                     modifier = Modifier.size(16.dp),
                                                 )
                                             } else {
-                                                Icon(
-                                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                                                AppEditIcon(
                                                     contentDescription = s.rawTagsEditField,
                                                     tint = if (isModified) {
                                                         MiuixTheme.colorScheme.primary

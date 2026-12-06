@@ -14,16 +14,13 @@ import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.theme.AppDropdownMenuItem
+import com.fmyron.exifbox.ui.theme.AppHistoryIcon
 import com.fmyron.exifbox.ui.theme.AppIconButton
 import com.fmyron.exifbox.ui.theme.AppMoreIcon
 import com.fmyron.exifbox.ui.theme.AppOverlayIconDropdownMenu
 import com.fmyron.exifbox.ui.theme.AppScaffold
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.WorldClock
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 首页：应用入口，只负责选图与二级入口。 */
@@ -46,8 +43,7 @@ fun HomeScreen(
                     backdrop = backdrop,
                     actions = {
                         AppIconButton(onClick = onOpenHistory) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.WorldClock),
+                            AppHistoryIcon(
                                 contentDescription = s.historyTitle,
                                 tint = MiuixTheme.colorScheme.onSurface,
                             )

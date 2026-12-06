@@ -35,13 +35,11 @@ import com.fmyron.exifbox.ui.theme.AppTextButton
 import com.fmyron.exifbox.ui.theme.AppScaffold
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
+import com.fmyron.exifbox.ui.theme.AppUndoIcon
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
+import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Undo
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -82,7 +80,7 @@ fun HistoryScreen(
                     .fillMaxSize()
                     .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                overscrollEffect = null,
+                overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
                     top = paddingValues.calculateTopPadding() + 8.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
@@ -162,8 +160,7 @@ fun HistoryScreen(
                                         onClick = { onRestoreBatch(batch) },
                                     )
                                 } else {
-                                    Icon(
-                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Undo),
+                                    AppUndoIcon(
                                         contentDescription = s.historyRevertedContentDescription,
                                         tint = MiuixTheme.colorScheme.disabledOnSurface,
                                         modifier = Modifier.size(18.dp),
