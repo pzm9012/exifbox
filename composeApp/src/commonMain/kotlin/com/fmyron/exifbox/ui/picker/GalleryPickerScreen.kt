@@ -248,18 +248,22 @@ fun GalleryPickerScreen(
     LaunchedEffect(Unit) {
         isLoading = true
         loadError = null
-        // 宿主在进页前已开始预取：挂载后直接 await，避免再发一次同样的查询。
-        // 预取结果同样等转场停稳才提交，保证滑入期间这一页是轻的。
-        if (prefetch != null) {
+        // 宿主在进页前已开始预取：挂载后**立刻**把引用接过来并通知宿主置空。
+        // 必须早于 await：等待期间用户可能立刻返回，effect 被取消会抛 CancellationException，
+        // 若把 onPrefetchConsumed() 放在 await 之后，宿主的 galleryPrefetch 会永久残留，
+        // 下次进相册就复用旧快照（新拍的照片刷不出来）。
+        val pendingPrefetch = prefetch
+        if (pendingPrefetch != null) {
+            onPrefetchConsumed()
             val result = try {
-                prefetch.await()
+                pendingPrefetch.await()
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {
                 null
             }
-            onPrefetchConsumed()
             if (result != null) {
+                // 预取结果同样等转场停稳才提交，保证滑入期间这一页是轻的。
                 awaitNavigationSettled()
                 commitFirstPage(result)
                 return@LaunchedEffect

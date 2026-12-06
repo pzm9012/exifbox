@@ -354,3 +354,8 @@
 已核对排除项：`NavDisplayEffects` 默认 `enableCornerClip = true` 但半径 `0.dp`，`absoluteSquircleClip` 四角全 0 时直接 `return this`（零成本）；scrim 只是全屏纯色。
 做法：提交数据前等转场停稳——读 `LocalNavTransitionScope.current.isRunning`，`withFrameNanos` 轮询到 false，配 `withTimeoutOrNull(800ms)` 兜底；滑入期间这一页保持轻量（只有顶栏 + 加载指示，**不要**放图片网格），重内容在停稳后一次性组合。
 取舍：miuix-nav 默认的程序化转场是 **500ms** tween，所以内容会比「边滑边出」晚这一段。三条提速路都试过并否决——阈值式提前放行（`|relativeDepth| < x`）会把重帧塞回动画尾段；给该路由单独配 280ms 的 `navGraphicsTransition` 能减半等待但破坏全局转场一致；骨架屏则只是换观感、不减少等待。**当前决定：接受这段延迟**（顶栏 + 加载指示可见），不在动画窗口里插入重内容。真要提速只走「进页前预取」：宿主在点击时 `scope.async` 发起首屏照片 + 文件夹查询，页面挂载后 `Deferred.await()` 复用这次结果（消费一次即置空，避免二次进入读到过期数据），不要重复发第二次查询。注意收益只体现在「查询慢于转场」的大相册——小相册本来就在转场结束前查完，观感不变。
+
+**H2. 跨页面预取的引用"挂载即移交"，发起前先取消上一次**
+现象：点「选择照片」进入内置选择器后**立刻返回**，之后再进相册，网格永远是上一次的快照（新拍的照片刷不出来），只能重启应用恢复。
+原因：预取是宿主持有的 `Deferred`，约定由选图页在 `LaunchedEffect` 里 `await()` 后回调 `onPrefetchConsumed()` 置空。但用户在 `await()` 期间返回会让 effect 被取消、`CancellationException` 直接抛出，跳过了置空；宿主仍持有旧 `Deferred`，而发起侧又用 `if (galleryPrefetch != null) return` 拦截，于是再也不会重新查询。
+做法：① **消费侧**在 `await()` **之前**就调 `onPrefetchConsumed()`（先接管引用，之后无论取消还是失败都不会泄漏）；② **发起侧**不用 `!= null` 提前返回，改成 `galleryPrefetch?.cancel()` 后再重新 `async`。任何"宿主预取 → 页面消费一次"的缓存都适用这两条；只做 ① 仍会留下"预取发起但页面没进"的残留。

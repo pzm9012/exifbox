@@ -114,11 +114,14 @@ fun ExifEditorApp(
         }
 
         // 进内置选择器前预取首屏：点「选择照片」时就开始查，页面挂载后直接 await 这次结果，
-        // 不再发第二次查询。消费一次即置空，避免二次进入拿到过期结果。
+        // 不再发第二次查询。
         var galleryPrefetch by remember { mutableStateOf<Deferred<GalleryFirstPage?>?>(null) }
         fun prefetchGallery() {
             val source = gallerySource ?: return
-            if (galleryPrefetch != null) return
+            // 每次都取消上一次再重新发起：选图页只在其 LaunchedEffect 里消费一次，
+            // 若用户点了「选择照片」又立刻返回，那次 Deferred 不会被消费；
+            // 用 `!= null` 拦截会让它永久驻留，下次进相册复用过期快照（新照片刷不出来）。
+            galleryPrefetch?.cancel()
             galleryPrefetch = scope.async {
                 val granted = try {
                     source.hasReadPermission()
@@ -212,8 +215,9 @@ fun ExifEditorApp(
             LocalAppStrings provides appStrings,
             LocalEnableTopBarBlur provides appearance.enableBlur,
         ) {
-            // 导航框架仍由 miuix-nav 提供（COUI / Material 都没有 nav 模块），但转场按主题选：
-            // COUI 用自己的一套（见 ThemeTransitions.kt），其余风格沿用 miuix-nav 默认。
+            // 导航框架仍由 miuix-nav 提供（COUI / Material 都没有 nav 模块），转场按主题分派：
+            // ThemeTransitions.kt 里 COUI 是横向滑入、Material 是 fade-through，
+            // 其余风格沿用 miuix-nav 默认；圆角也在这里按几何选集合。
             NavDisplay(
                 backStack = backStack,
                 onBack = ::handleBack,
