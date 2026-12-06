@@ -27,11 +27,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +48,9 @@ import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.fmyron.exifbox.ui.theme.AppButton
 import com.fmyron.exifbox.ui.theme.AppCard
 import com.fmyron.exifbox.ui.theme.AppInfiniteProgressIndicator
@@ -60,12 +64,34 @@ import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import com.fmyron.exifbox.ui.theme.rememberAppScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
+ * 底部确认栏占位高度：确认栏是内容区内的浮层（不是 Scaffold bottomBar），
+ * 预留固定高度可以让网格 contentPadding 恒定，避免「数据到位 → 确认栏出现 → 整个网格重排」。
+ */
+private val ConfirmBarSpace = 88.dp
+
+/**
+ * 转场窗口里只提交一次状态，且**等转场完全停稳再提交**：
+ * 滑入过程中本页保持轻量（顶栏 + 加载指示），重内容在动画结束后一次性组合。
+ *
+ * 这是产品取舍：宁可内容晚约一个转场（miuix-nav 默认 500ms）出现，也不要在动画尾段插入重帧。
+ * 如果哪天真要提速，正确做法是缩短该路由的转场或预取数据，而不是在这里提前放行。
+ */
+private const val NAV_SETTLE_TIMEOUT_MS = 800L
+
+/**
  * Android 端应用内置选择器：直接读取 MediaStore 真实 URI，支持文件夹筛选、分页加载、部分权限增量授权与多选。
+ *
+ * 进入本页的卡顿来自「转场期间每帧都要绘制两页内容」：页面本身静止时是顺滑的（去掉转场即可复现），
+ * 所以这里不在转场里做重活：
+ * 1. 文件夹清单与首屏照片并发查、一次性提交；
+ * 2. 提交前等转场停稳（`LocalNavTransitionScope.isRunning` + 超时兜底），
+ *    滑入的这一页在动画期间只有顶栏和加载指示，重内容在动画结束后组合一次。
  */
 @Composable
 fun GalleryPickerScreen(
@@ -73,6 +99,8 @@ fun GalleryPickerScreen(
     onConfirmSelection: (List<PhotoAssetRef>) -> Unit,
     onBack: () -> Unit,
     isProcessing: Boolean = false,
+    prefetch: Deferred<GalleryFirstPage?>? = null,
+    onPrefetchConsumed: () -> Unit = {},
     onPreviewPhoto: (assets: List<PhotoAssetRef>, index: Int) -> Unit = { _, _ -> },
 ) {
     val s = strings()
@@ -101,58 +129,16 @@ fun GalleryPickerScreen(
         GalleryPaging.filter(photos, activeFolderId)
     }
 
-    suspend fun reloadPhotos(refreshFolders: Boolean = true) {
-        loadGeneration += 1
-        val generation = loadGeneration
-        isLoading = true
-        loadError = null
-        loadMoreFailed = false
-        try {
-            val granted = gallerySource.hasReadPermission()
-            val pageSize = PlatformGallerySource.DEFAULT_PAGE_SIZE
-            if (!granted) {
-                if (generation != loadGeneration) return
-                hasPermission = false
-                isPartialPermission = false
-                folderList = emptyList()
-                photos = emptyList()
-                endReached = true
-                return
+    // 本页所在路由的转场状态（miuix-nav 提供的粗粒度信号，读它不会引起每帧重组）
+    val navScope = LocalNavTransitionScope.current
+
+    /** 等进入本页的转场完全停稳；信号异常时按超时放行，绝不把内容卡死。 */
+    suspend fun awaitNavigationSettled() {
+        if (!navScope.isRunning) return
+        withTimeoutOrNull(NAV_SETTLE_TIMEOUT_MS) {
+            while (navScope.isRunning) {
+                withFrameNanos { }
             }
-            val folders = if (refreshFolders) {
-                try {
-                    gallerySource.loadGalleryFolders()
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    // 文件夹清单查不到不影响照片列表，退回到已加载照片推导
-                    emptyList()
-                }
-            } else {
-                null
-            }
-            val firstPage = gallerySource.loadGalleryPhotos(
-                limit = pageSize,
-                offset = 0,
-                bucketId = selectedFolderId,
-            )
-            // 期间切换过文件夹/刷新过：这一页已经过期，直接丢弃
-            if (generation != loadGeneration) return
-            hasPermission = true
-            isPartialPermission = gallerySource.hasPartialReadPermission()
-            folders?.let { folderList = it }
-            photos = firstPage
-            endReached = firstPage.size < pageSize
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (throwable: Throwable) {
-            if (generation != loadGeneration) return
-            photos = emptyList()
-            isPartialPermission = false
-            endReached = true
-            loadError = throwable.message ?: s.galleryLoadFailed
-        } finally {
-            if (generation == loadGeneration) isLoading = false
         }
     }
 
@@ -183,6 +169,59 @@ fun GalleryPickerScreen(
         }
     }
 
+    /** 首屏数据到位后一次性提交：页面与预取两条路径共用，避免提交逻辑各写一遍。 */
+    fun commitFirstPage(page: GalleryFirstPage, applyFolders: Boolean = true) {
+        hasPermission = true
+        isPartialPermission = page.isPartialPermission
+        photos = page.photos
+        endReached = page.photos.size < PlatformGallerySource.DEFAULT_PAGE_SIZE
+        if (applyFolders) folderList = page.folders
+        isLoading = false
+    }
+
+    suspend fun reloadPhotos(refreshFolders: Boolean = true) {
+        loadGeneration += 1
+        val generation = loadGeneration
+        isLoading = true
+        loadError = null
+        loadMoreFailed = false
+        try {
+            val granted = gallerySource.hasReadPermission()
+            if (!granted) {
+                if (generation != loadGeneration) return
+                hasPermission = false
+                isPartialPermission = false
+                folderList = emptyList()
+                photos = emptyList()
+                endReached = true
+                return
+            }
+            // 文件夹清单与首屏照片并发查，凑齐后一次性提交：
+            // 转场窗口里只允许发生一次状态变更，避免「照片先到 → 文件夹后到」把一帧拆成两帧。
+            val page = loadGalleryFirstPage(
+                source = gallerySource,
+                bucketId = selectedFolderId,
+                refreshFolders = refreshFolders,
+            )
+            // 转场还在跑就先别提交：滑入中的这一页保持轻量（顶栏 + 加载指示），
+            // 避免每帧同时绘制「重内容 + 被覆盖页」。
+            awaitNavigationSettled()
+            // 期间切换过文件夹/刷新过：这一页已经过期，直接丢弃
+            if (generation != loadGeneration) return
+            commitFirstPage(page, applyFolders = refreshFolders)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            if (generation != loadGeneration) return
+            photos = emptyList()
+            isPartialPermission = false
+            endReached = true
+            loadError = throwable.message ?: s.galleryLoadFailed
+        } finally {
+            if (generation == loadGeneration) isLoading = false
+        }
+    }
+
     fun selectFolder(folderId: String?) {
         if (folderId == selectedFolderId) return
         selectedFolderId = folderId
@@ -209,6 +248,23 @@ fun GalleryPickerScreen(
     LaunchedEffect(Unit) {
         isLoading = true
         loadError = null
+        // 宿主在进页前已开始预取：挂载后直接 await，避免再发一次同样的查询。
+        // 预取结果同样等转场停稳才提交，保证滑入期间这一页是轻的。
+        if (prefetch != null) {
+            val result = try {
+                prefetch.await()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
+            }
+            onPrefetchConsumed()
+            if (result != null) {
+                awaitNavigationSettled()
+                commitFirstPage(result)
+                return@LaunchedEffect
+            }
+        }
         try {
             val alreadyGranted = gallerySource.hasReadPermission()
             if (!alreadyGranted) {
@@ -224,6 +280,8 @@ fun GalleryPickerScreen(
 
     val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
+    // 大字体下确认栏会变高，预留高度跟着字体缩放走，避免最后一行被浮层压住。
+    val confirmBarSpace = ConfirmBarSpace * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
     AppScaffold(
         topBar = {
             BlurredTopBarBox(backdrop = backdrop) {
@@ -246,10 +304,115 @@ fun GalleryPickerScreen(
                 )
             }
         },
-        bottomBar = {
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .applyTopBarBackdrop(backdrop),
+        ) {
+            // 网格常驻：加载中/无权限/出错/空相册都只在它上面叠覆盖层，
+            // 数据到位时不再销毁重建子树，也不会因为底部栏出现而整体重排。
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .appOverScrollVertical(scrollBehavior)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                overscrollEffect = rememberAppOverscrollEffect(),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = paddingValues.calculateTopPadding() + 8.dp,
+                    bottom = paddingValues.calculateBottomPadding() + 8.dp + confirmBarSpace,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (hasPermission && photos.isNotEmpty()) {
+                    item(key = "folder_filter", span = { GridItemSpan(maxLineSpan) }) {
+                        AppCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                        ) {
+                            AppOverlayDropdownPreference(
+                                items = folders.map { folder ->
+                                    if (folder.count > 0) s.galleryFolderWithCount(folder.name, folder.count) else folder.name
+                                },
+                                selectedIndex = activeFolderIndex,
+                                title = s.galleryFolderTitle,
+                                showValue = true,
+                                onSelectedIndexChange = { index ->
+                                    selectFolder(folders.getOrNull(index)?.id)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (isPartialPermission) {
+                    item(key = "partial_permission_banner", span = { GridItemSpan(maxLineSpan) }) {
+                        PermissionPromptAppCard(
+                            title = s.galleryPartialPermissionTitle,
+                            summary = null,
+                            onRequestMore = { requestMorePermissions() },
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                }
+
+                itemsIndexed(displayedPhotos, key = { _, asset -> asset.id }) { index, asset ->
+                    val selectionIndex = selectedAssets.indexOfFirst { it.id == asset.id }
+                    val isSelected = selectionIndex >= 0
+                    GalleryGridTile(
+                        asset = asset,
+                        selectionOrder = if (isSelected) selectionIndex + 1 else null,
+                        onToggleSelect = {
+                            selectedAssets = if (isSelected) {
+                                selectedAssets.filterNot { it.id == asset.id }
+                            } else {
+                                selectedAssets + asset
+                            }
+                        },
+                        onPreview = {
+                            onPreviewPhoto(displayedPhotos, index)
+                        },
+                    )
+                }
+
+                // 滚到底部自动续页（文件夹视图同样按 BUCKET_ID 分页）
+                if (!isLoading && !endReached) {
+                    item(key = "load_more_footer", span = { GridItemSpan(maxLineSpan) }) {
+                        LoadMoreFooter(
+                            failed = loadMoreFailed,
+                            onLoad = { scope.launch { loadMorePhotos() } },
+                        )
+                    }
+                }
+            }
+
+            GalleryStatusOverlay(
+                isLoading = isLoading,
+                hasPermission = hasPermission,
+                isPartialPermission = isPartialPermission,
+                permissionDenied = permissionDenied,
+                loadError = loadError,
+                photosEmpty = photos.isEmpty(),
+                canOpenAppSettings = gallerySource.canOpenAppSettings,
+                onRequestMore = { requestMorePermissions() },
+                onOpenAppSettings = { gallerySource.openAppSettings() },
+                onRetry = { scope.launch { reloadPhotos() } },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = paddingValues.calculateTopPadding())
+                    .navigationBarsPadding(),
+            )
+
+            // 确认栏是浮层而不是 Scaffold bottomBar：出现时只多画一条，不改变内容区高度。
             if (hasPermission && photos.isNotEmpty()) {
                 Row(
                     modifier = Modifier
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .background(MiuixTheme.colorScheme.background)
                         .navigationBarsPadding()
@@ -274,60 +437,109 @@ fun GalleryPickerScreen(
                     }
                 }
             }
-        },
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .applyTopBarBackdrop(backdrop)
-                .then(
-                    if (isLoading || !hasPermission || loadError != null || photos.isEmpty()) {
-                        Modifier
-                            .padding(paddingValues)
-                            .navigationBarsPadding()
+        }
+    }
+}
+
+/**
+ * 选图页的状态覆盖层：加载中 / 无权限 / 加载失败 / 空相册。
+ *
+ * 与网格并列组合而不是互斥替换——网格始终在场，覆盖层出现或消失都不会触发子树重建。
+ */
+@Composable
+private fun GalleryStatusOverlay(
+    isLoading: Boolean,
+    hasPermission: Boolean,
+    isPartialPermission: Boolean,
+    permissionDenied: Boolean,
+    loadError: String?,
+    photosEmpty: Boolean,
+    canOpenAppSettings: Boolean,
+    onRequestMore: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val s = strings()
+    Box(modifier = modifier) {
+        when {
+            isLoading -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppInfiniteProgressIndicator()
+                    Text(
+                        text = s.galleryLoading,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+
+            !hasPermission -> {
+                PermissionPromptAppCard(
+                    title = s.galleryNoPermissionTitle,
+                    summary = if (permissionDenied) {
+                        s.galleryPermissionDeniedSummary
                     } else {
-                        Modifier
+                        s.galleryPermissionRetrySummary
                     },
-                ),
-        ) {
-            when {
-                isLoading -> {
+                    onRequestMore = onRequestMore,
+                    requestLabel = if (permissionDenied) s.galleryRecheckPermission else s.galleryGrantPermission,
+                    onOpenSettings = if (permissionDenied && canOpenAppSettings) onOpenAppSettings else null,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = appCardHorizontalPadding())
+                        .padding(top = 8.dp),
+                )
+            }
+
+            loadError != null -> {
+                AppCard(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = appCardHorizontalPadding())
+                        .fillMaxWidth(),
+                    insideMargin = PaddingValues(16.dp),
+                ) {
                     Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AppInfiniteProgressIndicator()
                         Text(
-                            text = s.galleryLoading,
+                            text = s.galleryLoadFailed,
+                            style = MiuixTheme.textStyles.title4,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = loadError,
+                            style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
+                        AppButton(
+                            onClick = onRetry,
+                            primary = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(text = s.retry)
+                        }
                     }
                 }
+            }
 
-                !hasPermission -> {
+            photosEmpty -> {
+                if (isPartialPermission) {
                     PermissionPromptAppCard(
-                        title = s.galleryNoPermissionTitle,
-                        summary = if (permissionDenied) {
-                            s.galleryPermissionDeniedSummary
-                        } else {
-                            s.galleryPermissionRetrySummary
-                        },
-                        onRequestMore = { requestMorePermissions() },
-                        requestLabel = if (permissionDenied) s.galleryRecheckPermission else s.galleryGrantPermission,
-                        onOpenSettings = if (permissionDenied && gallerySource.canOpenAppSettings) {
-                            { gallerySource.openAppSettings() }
-                        } else {
-                            null
-                        },
+                        title = s.galleryPartialPermissionTitle,
+                        summary = s.galleryPartialEmptySummary,
+                        onRequestMore = onRequestMore,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(horizontal = appCardHorizontalPadding())
                             .padding(top = 8.dp),
                     )
-                }
-
-                loadError != null -> {
+                } else {
                     AppCard(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -335,135 +547,11 @@ fun GalleryPickerScreen(
                             .fillMaxWidth(),
                         insideMargin = PaddingValues(16.dp),
                     ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = s.galleryLoadFailed,
-                                style = MiuixTheme.textStyles.title4,
-                                fontWeight = FontWeight.Medium,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = loadError ?: s.unknownError,
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                            AppButton(
-                                onClick = { scope.launch { reloadPhotos() } },
-                                primary = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(text = s.retry)
-                            }
-                        }
-                    }
-                }
-
-                photos.isEmpty() -> {
-                    if (isPartialPermission) {
-                        PermissionPromptAppCard(
-                            title = s.galleryPartialPermissionTitle,
-                            summary = s.galleryPartialEmptySummary,
-                            onRequestMore = { requestMorePermissions() },
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(horizontal = appCardHorizontalPadding())
-                                .padding(top = 8.dp),
+                        Text(
+                            text = s.galleryEmptyPhotos,
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                    } else {
-                        AppCard(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(horizontal = appCardHorizontalPadding())
-                                .fillMaxWidth(),
-                            insideMargin = PaddingValues(16.dp),
-                        ) {
-                            Text(
-                                text = s.galleryEmptyPhotos,
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .appOverScrollVertical(scrollBehavior)
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        overscrollEffect = rememberAppOverscrollEffect(),
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = paddingValues.calculateTopPadding() + 8.dp,
-                            bottom = paddingValues.calculateBottomPadding() + 8.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        item(key = "folder_filter", span = { GridItemSpan(maxLineSpan) }) {
-                            AppCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp),
-                            ) {
-                                AppOverlayDropdownPreference(
-                                    items = folders.map { folder ->
-                                        if (folder.count > 0) s.galleryFolderWithCount(folder.name, folder.count) else folder.name
-                                    },
-                                    selectedIndex = activeFolderIndex,
-                                    title = s.galleryFolderTitle,
-                                    showValue = true,
-                                    onSelectedIndexChange = { index ->
-                                        selectFolder(folders.getOrNull(index)?.id)
-                                    },
-                                )
-                            }
-                        }
-
-                        if (isPartialPermission) {
-                            item(key = "partial_permission_banner", span = { GridItemSpan(maxLineSpan) }) {
-                                PermissionPromptAppCard(
-                                    title = s.galleryPartialPermissionTitle,
-                                    summary = null,
-                                    onRequestMore = { requestMorePermissions() },
-                                    modifier = Modifier.padding(bottom = 6.dp),
-                                )
-                            }
-                        }
-
-                        itemsIndexed(displayedPhotos, key = { _, asset -> asset.id }) { index, asset ->
-                            val selectionIndex = selectedAssets.indexOfFirst { it.id == asset.id }
-                            val isSelected = selectionIndex >= 0
-                            GalleryGridTile(
-                                asset = asset,
-                                selectionOrder = if (isSelected) selectionIndex + 1 else null,
-                                onToggleSelect = {
-                                    selectedAssets = if (isSelected) {
-                                        selectedAssets.filterNot { it.id == asset.id }
-                                    } else {
-                                        selectedAssets + asset
-                                    }
-                                },
-                                onPreview = {
-                                    onPreviewPhoto(displayedPhotos, index)
-                                },
-                            )
-                        }
-
-                        // 滚到底部自动续页（文件夹视图同样按 BUCKET_ID 分页）
-                        if (!isLoading && !endReached) {
-                            item(key = "load_more_footer", span = { GridItemSpan(maxLineSpan) }) {
-                                LoadMoreFooter(
-                                    failed = loadMoreFailed,
-                                    onLoad = { scope.launch { loadMorePhotos() } },
-                                )
-                            }
-                        }
                     }
                 }
             }

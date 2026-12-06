@@ -16,6 +16,8 @@ import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.ui.about.AboutScreen
+import com.fmyron.exifbox.ui.picker.GalleryFirstPage
+import com.fmyron.exifbox.ui.picker.loadGalleryFirstPage
 import com.fmyron.exifbox.ui.theme.ExifBoxTheme
 import com.fmyron.exifbox.ui.clone.CloneExifScreen
 import com.fmyron.exifbox.ui.components.LocalEnableTopBarBlur
@@ -39,6 +41,9 @@ import com.fmyron.exifbox.ui.sheets.TimeEditBottomSheet
 import com.fmyron.exifbox.ui.viewer.PhotoViewerScreen
 import com.fmyron.exifbox.ui.workbench.PhotoEditorScreen
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavKey
@@ -106,6 +111,32 @@ fun ExifEditorApp(
                 initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
                 onShowToast = { message -> onShowToast?.invoke(message) },
             )
+        }
+
+        // 进内置选择器前预取首屏：点「选择照片」时就开始查，页面挂载后直接 await 这次结果，
+        // 不再发第二次查询。消费一次即置空，避免二次进入拿到过期结果。
+        var galleryPrefetch by remember { mutableStateOf<Deferred<GalleryFirstPage?>?>(null) }
+        fun prefetchGallery() {
+            val source = gallerySource ?: return
+            if (galleryPrefetch != null) return
+            galleryPrefetch = scope.async {
+                val granted = try {
+                    source.hasReadPermission()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!granted) return@async null
+                // 查询口径与选图页共用 loadGalleryFirstPage：照片失败放弃预取，文件夹失败退化为空清单
+                try {
+                    loadGalleryFirstPage(source)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    null
+                }
+            }
         }
 
         LaunchedEffect(photoPickerOptions?.mode) {
@@ -181,11 +212,13 @@ fun ExifEditorApp(
             LocalAppStrings provides appStrings,
             LocalEnableTopBarBlur provides appearance.enableBlur,
         ) {
-            // 导航/转场仍由 miuix-nav 提供（COUI 没有导航模块）：COUI 模式下保持 Miuix 动效，
-            // 这是双引擎的已知边界，见 docs/PROJECT.md 3.1.1。
+            // 导航框架仍由 miuix-nav 提供（COUI / Material 都没有 nav 模块），但转场按主题选：
+            // COUI 用自己的一套（见 ThemeTransitions.kt），其余风格沿用 miuix-nav 默认。
             NavDisplay(
                 backStack = backStack,
                 onBack = ::handleBack,
+                transition = rememberThemeRouteTransition(),
+                effects = rememberThemeNavEffects(),
             ) {
                 entry<EditorRoute.Workbench> {
                     HomeScreen(
@@ -194,7 +227,10 @@ fun ExifEditorApp(
                                 append = false,
                                 photoPicker = photoPicker,
                                 hasGallerySource = gallerySource != null,
-                                onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
+                                onOpenGallery = {
+                                    prefetchGallery()
+                                    pushUnique(EditorRoute.GalleryPicker)
+                                },
                                 onLoaded = ::showPhotoEditor,
                             )
                         },
@@ -220,7 +256,10 @@ fun ExifEditorApp(
                                     append = true,
                                     photoPicker = photoPicker,
                                     hasGallerySource = gallerySource != null,
-                                    onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
+                                    onOpenGallery = {
+                                        prefetchGallery()
+                                        pushUnique(EditorRoute.GalleryPicker)
+                                    },
                                     onLoaded = ::showPhotoEditor,
                                 )
                             },
@@ -279,6 +318,8 @@ fun ExifEditorApp(
                             GalleryPickerScreen(
                                 gallerySource = source,
                                 isProcessing = state.isProcessing,
+                                prefetch = galleryPrefetch,
+                                onPrefetchConsumed = { galleryPrefetch = null },
                                 onPreviewPhoto = { assets, index ->
                                     viewerAssets = assets
                                     viewerInitialPage = index
@@ -316,7 +357,10 @@ fun ExifEditorApp(
                                 controller.openCloneTargetPicker(
                                     photoPicker = photoPicker,
                                     hasGallerySource = gallerySource != null,
-                                    onOpenGallery = { pushUnique(EditorRoute.GalleryPicker) },
+                                    onOpenGallery = {
+                                        prefetchGallery()
+                                        pushUnique(EditorRoute.GalleryPicker)
+                                    },
                                 )
                             },
                             onApplyClone = { patch ->
