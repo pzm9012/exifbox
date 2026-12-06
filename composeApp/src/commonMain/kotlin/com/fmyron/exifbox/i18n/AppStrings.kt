@@ -212,6 +212,8 @@ interface AppStrings {
     val privacyConfirmButton: String
     val saveModeSheetTitle: String
     fun saveModeOriginalUnavailable(reason: String): String
+    /** iOS：只读副本旁边提供的「授权相册读写后重新选图」入口。 */
+    val saveModeRequestAlbumAccess: String
     val saveModeRememberChoice: String
     val locationDialogTitle: String
     val locationDialogSummary: String

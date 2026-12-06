@@ -46,6 +46,17 @@ data class StructuredMetadata(
     val fileModifiedEpochMs: Long? = null,
     val latitudeWgs84: Double? = null,
     val longitudeWgs84: Double? = null,
+    /**
+     * iOS 专用：读取时 `PHAsset.location`（相册位置）的坐标。
+     *
+     * 与 [latitudeWgs84]/[longitudeWgs84]（文件 EXIF GPS）分开保存：iOS 原地改定位只写
+     * PhotoKit 的 `PHAsset.location`，不会同步文件里的 GPS。撤销时若用文件快照，
+     * 会把用户之前改过的相册位置又改回拍照时的坐标。
+     */
+    val assetLocationLatitude: Double? = null,
+    val assetLocationLongitude: Double? = null,
+    /** iOS 专用：是否成功读到 `PHAsset.location`，用于区分「相册里没有位置」与「读不到」。 */
+    val assetLocationReadable: Boolean = false,
     val make: String? = null,
     val model: String? = null,
     val lensModel: String? = null,

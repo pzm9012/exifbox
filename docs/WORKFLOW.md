@@ -67,6 +67,7 @@ open ExifBox.xcodeproj
 
 - Xcode 的 preBuild 脚本会自动执行 `./gradlew :composeApp:embedAndSignAppleFrameworkForXcode` 产出 `ComposeApp.framework`；因此构建机需要能跑 Gradle 与 JDK。
 - 如需先单独验证 Kotlin 侧编译，可跑 `./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64`。
+- **Windows / Linux 也能做 klib 级验证**：`:composeApp:compileKotlinIosArm64` 用预编译的 platform klib，能在没有 Xcode 的机器上抓出 `iosMain` 的编译错误（扩展属性缺 import、API 名字写错等）。它不链接、不产出可运行产物，真机行为仍需 macOS。改 `iosMain` 后至少跑这一条，别把「本机不能编译 iOS」当借口。
 - 签名三处必须一致：宿主 `com.fmyron.exifbox`、扩展 `com.fmyron.exifbox.ShareExtension`、App Group `group.com.fmyron.exifbox`（两个 target 的 entitlements 都要开）。
 - 扩展 target 有 `APPLICATION_EXTENSION_API_ONLY = YES`，且**不得链接 ComposeApp**（内存红线）。
 - URL Scheme `exifbox` 已注册在 `iosApp/iosApp/Info.plist`；扩展通过 `exifbox://import?files=...` 拉起主 App。
@@ -151,7 +152,7 @@ R8 完整模式下裁错只在运行时暴露，装 release 包后至少过一�
 4. COUI 数字滚轮：**触觉**反馈正常；点击音只在系统「触摸提示音」开启时才有声，勿据此判断裁包（见 LEARNINGS G17）。
 5. 撤销 / 重做，以及从最近任务划掉后重新进入的恢复行为（`@Serializable` 路由状态）。
 
-体积核对（同一台机器，`debug` 与 `release` 分开装会互相覆盖）：
+- 体积核对（同一台机器，`debug` 与 `release` 分开装会互相覆盖）：
 
 ```powershell
 adb shell pm path com.fmyron.exifbox

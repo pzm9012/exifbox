@@ -636,6 +636,38 @@ class ExifEditorController(
         state = state.copy(showSaveSheet = false)
     }
 
+    /**
+     * 主动申请相册读写权限，成功后交给调用方重新选图（iOS 只读副本走的就是这条路）。
+     *
+     * 重新读一次元数据无法让已下载的只读副本变成可写 —— 副本没有 `assetIdentifier`，
+     * 只有重新从相册选一次才可能拿到可原地写的 `PHAsset`，所以这里只负责授权，重选由 UI 触发。
+     */
+    fun requestAlbumAccessAndRepick(onGranted: () -> Unit) {
+        if (state.isProcessing) return
+        val assets = state.selectedBundles.map { it.asset }
+        if (assets.isEmpty()) {
+            onGranted()
+            return
+        }
+        state = state.copy(isProcessing = true)
+        scope.launch {
+            val granted = try {
+                repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
+            } catch (ce: CancellationException) {
+                state = state.copy(isProcessing = false)
+                throw ce
+            } catch (_: Throwable) {
+                false
+            }
+            state = state.copy(isProcessing = false)
+            if (granted) {
+                onGranted()
+            } else {
+                onShowToast(appStrings().savePermissionDeniedToast)
+            }
+        }
+    }
+
     fun toggleSyncAllTimes(checked: Boolean) {
         if (state.isProcessing) return
         state = state.applyEdit(

@@ -50,6 +50,8 @@ import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.NSDictionary
+import platform.Foundation.allKeys
+import platform.Foundation.localTimeZone
 import platform.Foundation.NSLocale
 import platform.Foundation.NSNumber
 import platform.Foundation.NSTimeZone
@@ -137,6 +139,11 @@ class IosExifRepository : PlatformExifRepository {
             it.coordinate.useContents { latitude to longitude }
         } ?: (null to null)
 
+        // 相册位置单独留一份：撤销定位要回到「相册里的位置」，而不是文件里可能过期的 GPS
+        val albumLocation = phAsset?.location?.let {
+            it.coordinate.useContents { latitude to longitude }
+        }
+
         val isLivePhoto = phAsset != null &&
             (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
 
@@ -188,6 +195,9 @@ class IosExifRepository : PlatformExifRepository {
             fileModifiedEpochMs = modifiedEpochMs,
             latitudeWgs84 = lat,
             longitudeWgs84 = lon,
+            assetLocationLatitude = albumLocation?.first,
+            assetLocationLongitude = albumLocation?.second,
+            assetLocationReadable = phAsset != null,
             make = tiffDict?.objectForKey(kCGImagePropertyTIFFMake.toKotlinString()) as? String,
             model = tiffDict?.objectForKey(kCGImagePropertyTIFFModel.toKotlinString()) as? String,
             lensModel = exifDict?.objectForKey(kCGImagePropertyExifLensModel.toKotlinString()) as? String,
@@ -355,13 +365,25 @@ class IosExifRepository : PlatformExifRepository {
         }
         val restoreTime = RestoreScope.TIME in scopes
         val restoreLocation = RestoreScope.LOCATION in scopes
-        val knownLat = beforeBundle.structured.latitudeWgs84
-        val knownLon = beforeBundle.structured.longitudeWgs84
+        // 撤销定位要回到「相册位置」：iOS 原地改定位只写 PHAsset.location，文件里的 GPS 不会跟着更新。
+        // 优先用读取时保存的相册位置快照；只有拿不到 PHAsset 的老数据才退回文件 GPS。
+        val albumLocationReadable = beforeBundle.structured.assetLocationReadable
+        val knownLat = if (albumLocationReadable) {
+            beforeBundle.structured.assetLocationLatitude
+        } else {
+            beforeBundle.structured.latitudeWgs84
+        }
+        val knownLon = if (albumLocationReadable) {
+            beforeBundle.structured.assetLocationLongitude
+        } else {
+            beforeBundle.structured.longitudeWgs84
+        }
+        val locationReadable = albumLocationReadable || beforeBundle.locationReadable
 
         val restorePatch = MetadataPatch(
             // 相册日期以读取时的 PHAsset.creationDate 为准，不用文件 EXIF 时间覆盖用户可能调整过的日期
             newDateTimeOriginal = null,
-            clearLocation = restoreLocation && knownLat == null && beforeBundle.locationReadable,
+            clearLocation = restoreLocation && knownLat == null && locationReadable,
             newLatitudeWgs84 = if (restoreLocation) knownLat else null,
             newLongitudeWgs84 = if (restoreLocation) knownLon else null,
         )
@@ -378,7 +400,7 @@ class IosExifRepository : PlatformExifRepository {
             patch = restorePatch,
             overrideCreationDate = originalCreationDate,
         )
-        return if (restoreLocation && !beforeBundle.locationReadable) {
+        return if (restoreLocation && !locationReadable) {
             result.copy(
                 warningMessage = result.warningMessage
                     ?: appStrings().restoreLocationUnavailableWarning,

@@ -359,3 +359,20 @@
 现象：点「选择照片」进入内置选择器后**立刻返回**，之后再进相册，网格永远是上一次的快照（新拍的照片刷不出来），只能重启应用恢复。
 原因：预取是宿主持有的 `Deferred`，约定由选图页在 `LaunchedEffect` 里 `await()` 后回调 `onPrefetchConsumed()` 置空。但用户在 `await()` 期间返回会让 effect 被取消、`CancellationException` 直接抛出，跳过了置空；宿主仍持有旧 `Deferred`，而发起侧又用 `if (galleryPrefetch != null) return` 拦截，于是再也不会重新查询。
 做法：① **消费侧**在 `await()` **之前**就调 `onPrefetchConsumed()`（先接管引用，之后无论取消还是失败都不会泄漏）；② **发起侧**不用 `!= null` 提前返回，改成 `galleryPrefetch?.cancel()` 后再重新 `async`。任何"宿主预取 → 页面消费一次"的缓存都适用这两条；只做 ① 仍会留下"预取发起但页面没进"的残留。
+
+## I. iOS 与 Kotlin/Native
+
+**I1. Foundation 成员多为扩展属性，缺 import 只报 "Unresolved reference"**
+现象：`iosMain` 里 `nsDict.allKeys`、`NSTimeZone.localTimeZone`、`date.timeIntervalSince1970`、`alloc<IntVar>().value` 全部报未解析，像是 SDK 版本不匹配。
+原因：这些是 ObjC 类别/CF 指针的**扩展属性**，要显式 `import platform.Foundation.allKeys` / `platform.Foundation.localTimeZone` / `platform.Foundation.timeIntervalSince1970` / `kotlinx.cinterop.value`；编译器不会自动带入。同文件里通常已经有类似 import（如 `dateWithTimeIntervalSince1970`），缺哪个补哪个。
+重要事实：**Windows/Linux 上可以跑 `:composeApp:compileKotlinIosArm64` 做 klib 级编译验证**（用预编译 platform klib，不需要 Xcode）。2026-12-06 首次跑通就发现 `iosMain` 一直有四处在报错——此前"本机不能编译 iOS"只对**链接/运行**成立，对**编译**不成立。改 `iosMain` 后必须跑这一条。
+
+**I2. iOS 原地改定位只写 `PHAsset.location`，文件 EXIF GPS 不会跟着更新**
+现象：用户在相册里改过位置，ExifBox 改完再撤销，位置回到拍照时的坐标（或反过来，明明清空了却冒出来）。
+原因：`readMetadata` 以前优先取文件 GPS，把它存进 `structured.latitudeWgs84`；而 `restoreSnapshot` 又把同一组值写回 PhotoKit 的 `PHAsset.location`——快照来源与写回目标不是同一个东西。
+做法：`StructuredMetadata` 增加 `assetLocationLatitude/Longitude` 与 `assetLocationReadable`，读取时单独存一份相册位置（`readable` 用于区分"相册里没有位置"与"读不到"）；撤销定位优先用这份相册快照（`null` 表示当初就是空的，应清空），只有拿不到 `PHAsset` 的旧数据才退回文件 GPS。
+
+**I3. 分享导入队列的"去重上限"不能决定文件生死**
+现象：一次从分享扩展送进 100 张以上照片，最早那批在首次交付前就消失。
+原因：`rememberHandled` 把「去重名单超过 100 条」和「删除最旧临时文件」绑在一起，而调用方又是**先标记、后 emit event**：批量超过上限时，最早那批 pending 文件在标记的同一刻被删掉，随后 `emitEvent` 因文件不存在把它们过滤掉。
+做法：把顺序反过来（先 emit、后标记）；去重名单只负责去重，文件改由 `pruneDeliveredFiles` 按「已在名单里 + 修改时间超过 7 天」单独清理——未交付的文件永远不删，工作台还在用的副本也不会被淘汰。

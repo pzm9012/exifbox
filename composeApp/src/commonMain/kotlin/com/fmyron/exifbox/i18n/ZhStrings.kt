@@ -224,6 +224,7 @@ object ZhStrings : AppStrings {
     override val privacyConfirmButton = "标记清理"
     override val saveModeSheetTitle = "选择保存方式"
     override fun saveModeOriginalUnavailable(reason: String) = "修改原图暂不可用：$reason"
+    override val saveModeRequestAlbumAccess = "授权相册读写后重新选图"
     override val saveModeRememberChoice = "记住选择"
     override val locationDialogTitle = "修改地理坐标（WGS-84）"
     override val locationDialogSummary = "EXIF GPS 标准使用 WGS-84 坐标系，纬度范围 -90~90，经度范围 -180~180。"

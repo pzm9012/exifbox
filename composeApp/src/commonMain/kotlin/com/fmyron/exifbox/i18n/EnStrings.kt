@@ -226,6 +226,7 @@ object EnStrings : AppStrings {
     override val privacyConfirmButton = "Mark Cleanup"
     override val saveModeSheetTitle = "Choose Save Mode"
     override fun saveModeOriginalUnavailable(reason: String) = "Modify original unavailable: $reason"
+    override val saveModeRequestAlbumAccess = "Grant photo access and pick again"
     override val saveModeRememberChoice = "Remember my choice"
     override val locationDialogTitle = "Edit GPS Coordinates (WGS-84)"
     override val locationDialogSummary = "EXIF GPS uses WGS-84 coordinates. Latitude: -90 to 90, Longitude: -180 to 180."

@@ -547,6 +547,26 @@ fun ExifEditorApp(
                         controller.dismissSaveSheet()
                     }
                 },
+                // 只有需要相册读写权限的平台（iOS）才显示：先授权，再从相册重选一次，
+                // 否则用户拿到的是只读副本，永远看不到「修改原图」可用。
+                onRequestAlbumAccess = if (repository.supportsInPlaceExifEdit || isCloneSaveSheet) {
+                    null
+                } else {
+                    {
+                        controller.requestAlbumAccessAndRepick {
+                            controller.openPhotoPicker(
+                                append = false,
+                                photoPicker = photoPicker,
+                                hasGallerySource = gallerySource != null,
+                                onOpenGallery = {
+                                    prefetchGallery()
+                                    pushUnique(EditorRoute.GalleryPicker)
+                                },
+                                onLoaded = ::showPhotoEditor,
+                            )
+                        }
+                    }
+                },
             )
 
             DiscardChangesDialog(

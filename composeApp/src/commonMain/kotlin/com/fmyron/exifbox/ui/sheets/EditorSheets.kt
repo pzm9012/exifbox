@@ -633,6 +633,8 @@ fun SaveModeBottomSheet(
     disabledReason: String?,
     onConfirmSave: (mode: SaveMode, rememberChoice: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    /** iOS 只读副本：提供「授权后重新选图」入口；其余平台传 null 不显示。 */
+    onRequestAlbumAccess: (() -> Unit)? = null,
 ) {
     var rememberChoice by remember(show) { mutableStateOf(false) }
 
@@ -652,6 +654,19 @@ fun SaveModeBottomSheet(
                 checked = rememberChoice,
                 onCheckedChange = { rememberChoice = it },
             )
+
+            // 只读副本（拿不到 PHAsset）时，「授权」并不能把当前副本变成可写，
+            // 真正的出路是授权后重新从相册选一次，因此这里直接给出该入口。
+            if (!canModifyOriginal && onRequestAlbumAccess != null) {
+                AppTextButton(
+                    text = strings().saveModeRequestAlbumAccess,
+                    onClick = {
+                        onRequestAlbumAccess()
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
