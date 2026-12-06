@@ -11,6 +11,7 @@ import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PrivacyCleanOption
+import com.fmyron.exifbox.domain.SaveErrorCodes
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveModePreference
 import com.fmyron.exifbox.domain.SaveResult
@@ -20,6 +21,7 @@ import com.fmyron.exifbox.domain.usecase.BatchTimePlanResult
 import com.fmyron.exifbox.domain.usecase.ExifClonePlanner
 import com.fmyron.exifbox.domain.usecase.SavePlanner
 import com.fmyron.exifbox.ui.workbench.DEFAULT_PRIVACY_OPTIONS
+import com.fmyron.exifbox.ui.workbench.HistoryBatchFactory
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import com.fmyron.exifbox.ui.workbench.WorkbenchUiState
@@ -70,6 +72,8 @@ class ExifEditorController(
     private var galleryPickForClone: Boolean = false
     private var pendingClonePatch: MetadataPatch? = null
     private var batchIdCounter: Long = 0L
+    private var loadGeneration: Long = 0L
+    private var lastSharedImportEventId: Long? = null
     private var pendingSharedImport: PendingSharedImport? = null
 
     private fun clearCloneState() {
@@ -126,26 +130,48 @@ class ExifEditorController(
         onLoaded: () -> Unit,
     ) {
         if (assets.isEmpty() || state.isProcessing) return
+        startLoading(assets, append, onLoaded)
+    }
+
+    /** 实际启动加载；[dispatchPicker] 的挂起选图窗口已持有 isProcessing 时由其直接调用。 */
+    private fun startLoading(
+        assets: List<PhotoAssetRef>,
+        append: Boolean,
+        onLoaded: () -> Unit,
+    ) {
+        val token = ++loadGeneration
         state = state.copy(
             isProcessing = true,
+            cloudDownloadProgress = null,
             statusMessage = appStrings().loadingPhotosStatus(assets.size),
         )
         scope.launch {
             var failedCount = 0
             var firstError: String? = null
-            val loaded = assets.mapNotNull { asset ->
-                try {
-                    repository.readMetadata(asset) { progress ->
-                        state = state.copy(cloudDownloadProgress = progress)
+            val loaded = try {
+                assets.mapNotNull { asset ->
+                    try {
+                        repository.readMetadata(asset) { progress ->
+                            // iOS 的 iCloud 下载进度回调跑在 PhotoKit 自有队列：
+                            // 切回 controller scope 更新，并用加载令牌拦截结束/取消后的晚到回调
+                            scope.launch {
+                                if (token == loadGeneration) {
+                                    state = state.copy(cloudDownloadProgress = progress)
+                                }
+                            }
+                        }
+                    } catch (ce: CancellationException) {
+                        state = state.copy(isProcessing = false, cloudDownloadProgress = null)
+                        throw ce
+                    } catch (throwable: Throwable) {
+                        failedCount += 1
+                        if (firstError == null) firstError = throwable.message
+                        null
                     }
-                } catch (ce: CancellationException) {
-                    state = state.copy(isProcessing = false, cloudDownloadProgress = null)
-                    throw ce
-                } catch (throwable: Throwable) {
-                    failedCount += 1
-                    if (firstError == null) firstError = throwable.message
-                    null
                 }
+            } finally {
+                // 结束或取消后使本次令牌失效，防止结果回调之后晚到的进度回调把 cloudDownloadProgress 写回非空
+                if (loadGeneration == token) loadGeneration += 1
             }
 
             if (loaded.isEmpty()) {
@@ -199,25 +225,19 @@ class ExifEditorController(
     ) {
         if (state.isProcessing) return
         appendNextSelection = append
-        when {
-            pickerMode == PhotoPickerMode.DOCUMENTS && photoPicker != null -> {
-                scope.launch {
-                    loadAssets(photoPicker.pickDocuments(), append = append, onLoaded = onLoaded)
+        dispatchPicker(
+            photoPicker = photoPicker,
+            hasGallerySource = hasGallerySource,
+            onOpenGallery = onOpenGallery,
+            onPicked = { picked ->
+                if (picked.isEmpty()) {
+                    // 用户取消选图：只复位挂起窗口的守卫，不动现有选区与编辑栈
+                    state = state.copy(isProcessing = false)
+                } else {
+                    startLoading(picked, append, onLoaded)
                 }
-            }
-            pickerMode == PhotoPickerMode.APPLICATION && hasGallerySource -> onOpenGallery()
-            pickerMode == PhotoPickerMode.SYSTEM && photoPicker != null -> {
-                scope.launch {
-                    loadAssets(photoPicker.pickPhotos(), append = append, onLoaded = onLoaded)
-                }
-            }
-            hasGallerySource -> onOpenGallery()
-            photoPicker != null -> {
-                scope.launch {
-                    loadAssets(photoPicker.pickPhotos(), append = append, onLoaded = onLoaded)
-                }
-            }
-        }
+            },
+        )
     }
 
     fun consumeGallerySelection(
@@ -285,37 +305,71 @@ class ExifEditorController(
         onOpenGallery: () -> Unit,
     ) {
         if (state.isProcessing) return
-        when {
-            pickerMode == PhotoPickerMode.DOCUMENTS && photoPicker != null -> {
-                scope.launch {
-                    applyCloneTargetSelection(photoPicker.pickDocuments())
-                }
-            }
-            pickerMode == PhotoPickerMode.APPLICATION && hasGallerySource -> {
+        dispatchPicker(
+            photoPicker = photoPicker,
+            hasGallerySource = hasGallerySource,
+            onOpenGallery = {
                 galleryPickForClone = true
                 onOpenGallery()
+            },
+            onPicked = { picked ->
+                applyCloneTargetSelection(picked)
+                state = state.copy(isProcessing = false)
+            },
+        )
+    }
+
+    /**
+     * 选图入口的统一分派（此前在 [openPhotoPicker] / [openCloneTargetPicker] 各写一遍 5 分支）。
+     *
+     * 文件选择器 / 系统照片选择器是挂起调用：窗口挂起期间先行置位 isProcessing，
+     * 防止再次点出第二个选择器或并发编辑（此前 isProcessing 要等选择器返回后才置位，
+     * 挂起窗口内完全不设防）。[onPicked] 在选图返回后执行，负责消费结果并复位 isProcessing。
+     */
+    private fun dispatchPicker(
+        photoPicker: PlatformPhotoPicker?,
+        hasGallerySource: Boolean,
+        onOpenGallery: () -> Unit,
+        onPicked: (List<PhotoAssetRef>) -> Unit,
+    ) {
+        val suspendPick: (suspend () -> List<PhotoAssetRef>)? = when {
+            pickerMode == PhotoPickerMode.DOCUMENTS && photoPicker != null -> photoPicker::pickDocuments
+            pickerMode == PhotoPickerMode.APPLICATION && hasGallerySource -> null
+            pickerMode == PhotoPickerMode.SYSTEM && photoPicker != null -> photoPicker::pickPhotos
+            hasGallerySource -> null
+            photoPicker != null -> photoPicker::pickPhotos
+            else -> null
+        }
+        if (suspendPick == null) {
+            // 应用内置相册：导航进相册页选图（相册页自身持有交互守卫）
+            if (hasGallerySource) onOpenGallery()
+            return
+        }
+        state = state.copy(isProcessing = true)
+        scope.launch {
+            val picked = try {
+                suspendPick()
+            } catch (ce: CancellationException) {
+                state = state.copy(isProcessing = false)
+                throw ce
+            } catch (throwable: Throwable) {
+                // 选择器宿主异常也要可解释并复位守卫，不能卡死或闪退
+                state = state.copy(isProcessing = false)
+                onShowToast(appStrings().photoPickerFailedToast(throwable.message))
+                drainPendingSharedImport()
+                return@launch
             }
-            pickerMode == PhotoPickerMode.SYSTEM && photoPicker != null -> {
-                scope.launch {
-                    applyCloneTargetSelection(photoPicker.pickPhotos())
-                }
-            }
-            hasGallerySource -> {
-                galleryPickForClone = true
-                onOpenGallery()
-            }
-            photoPicker != null -> {
-                scope.launch {
-                    applyCloneTargetSelection(photoPicker.pickPhotos())
-                }
-            }
+            onPicked(picked)
+            // 选图取消：onPicked 已复位守卫，此刻必须放行排队中的分享导入，
+            // 否则会一直搁置到下一次保存/加载（授权后重选又取消是最容易踩到的路径）
+            if (picked.isEmpty()) drainPendingSharedImport()
         }
     }
 
     fun canModifyCloneTargets(patch: MetadataPatch? = pendingClonePatch): Boolean {
-        if (cloneTargetAssets.isEmpty() || !cloneTargetAssets.all { it.canModifyOriginal }) return false
-        if (repository.supportsInPlaceExifEdit) return true
-        return patch != null && patch.isTimeOrLocationOnly()
+        if (cloneTargetAssets.isEmpty()) return false
+        // 与 cloneInPlaceDisableReason 同源，避免「iOS 只许时间/定位」的判断出现两份漂移
+        return cloneInPlaceDisableReason(patch) == null
     }
 
     fun cloneInPlaceDisableReason(patch: MetadataPatch? = pendingClonePatch): String? {
@@ -369,19 +423,25 @@ class ExifEditorController(
         state = state.copy(isProcessing = true, statusMessage = appStrings().cloningExifStatus)
         scope.launch {
             try {
-                if (mode == SaveMode.MODIFY_ORIGINAL) {
-                    val granted = repository.requestWritePermission(targets, mode)
-                    if (!granted) {
-                        pendingClonePatch = null
-                        state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
-                        onShowToast(appStrings().clonePermissionDeniedToast)
-                        drainPendingSharedImport()
-                        return@launch
-                    }
+                // 铁律 6：另存新图同样要申请写权限 —— Android 8/9 向 MediaStore 插入新图
+                // 仍需 WRITE_EXTERNAL_STORAGE（此前只在修改原图时申请，另存首写会直接失败）
+                val granted = repository.requestWritePermission(targets, mode)
+                if (!granted) {
+                    pendingClonePatch = null
+                    state = state.copy(isProcessing = false, statusMessage = appStrings().userCancelledWritePermissionStatus)
+                    onShowToast(
+                        if (mode == SaveMode.SAVE_AS_NEW) {
+                            appStrings().saveAsNewPermissionDeniedToast
+                        } else {
+                            appStrings().clonePermissionDeniedToast
+                        },
+                    )
+                    drainPendingSharedImport()
+                    return@launch
                 }
 
                 // 修改原图前先读取目标照片快照；快照读取失败的目标跳过写入，避免改写原图后无法撤销
-                val beforeSnapshots = mutableMapOf<String, com.fmyron.exifbox.domain.PhotoMetadataBundle>()
+                val beforeSnapshots = mutableMapOf<String, PhotoMetadataBundle>()
                 val snapshotFailures = mutableMapOf<String, String>()
                 if (mode == SaveMode.MODIFY_ORIGINAL) {
                     targets.forEach { asset ->
@@ -396,27 +456,23 @@ class ExifEditorController(
                     }
                 }
 
-                // 逐张写入并即时记录结果：中途取消时，已写入的照片也要先进历史，不能只留个「失败」
-                val results = mutableListOf<SaveResult>()
-                var cancelled: CancellationException? = null
-                targets.forEach { asset ->
-                    if (cancelled != null) return@forEach
-                    val snapErr = snapshotFailures[asset.id]
-                    if (snapErr != null) {
-                        results += SaveResult(
-                            assetId = asset.id,
-                            success = false,
-                            errorCode = "SNAPSHOT_READ_FAILED",
-                            errorMessage = snapErr,
-                        )
-                    } else {
-                        try {
-                            results += repository.applyMetadataPatch(asset, patch, mode)
-                        } catch (ce: CancellationException) {
-                            cancelled = ce
-                        }
-                    }
+                // 逐张写入并即时记录结果：取消与未预期异常都落成记录，
+                // 已写入的照片才走得进历史（此前只捕获取消，未预期异常会整批丢账）
+                val failureByAsset = snapshotFailures.mapValues { (assetId, reason) ->
+                    SaveResult(
+                        assetId = assetId,
+                        success = false,
+                        errorCode = SaveErrorCodes.SNAPSHOT_READ_FAILED,
+                        errorMessage = reason,
+                    )
                 }
+                val writableTargets = targets.filterNot { it.id in snapshotFailures }
+                val (writeAttempts, cancelled) = writeAssets(writableTargets.map { it to patch }, mode)
+                val writeResultByAsset = writeAttempts.mapNotNull { it.result }.associateBy { it.assetId }
+                val results = targets.mapNotNull { asset ->
+                    failureByAsset[asset.id] ?: writeResultByAsset[asset.id]
+                }
+
                 val successCount = results.count { it.success }
                 val failCount = results.size - successCount
                 val firstError = results.firstOrNull { !it.success }?.errorMessage
@@ -428,7 +484,9 @@ class ExifEditorController(
                 }
                 val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && succeededSnapshots.isNotEmpty()) {
                     batchIdCounter += 1L
-                    val cloneBatch = HistoryBatchSummary(
+                    // 与保存路径同源：撤销只回写本批次真正写过的标签，
+                    // 否则克隆批次的撤销会按快照全量回写，覆盖后续批次改过的作者/软件等字段
+                    val cloneBatch = HistoryBatchFactory.build(
                         batchId = "batch_$batchIdCounter",
                         title = if (succeededSnapshots.size == 1) {
                             succeededSnapshots.first().asset.fileName
@@ -436,13 +494,10 @@ class ExifEditorController(
                             appStrings().cloneBatchHistoryTitle(succeededSnapshots.size)
                         },
                         timestampLabel = appStrings().justNow,
-                        photoCount = succeededSnapshots.size,
-                        reverted = false,
-                        snapshots = succeededSnapshots,
+                        succeededBundles = succeededSnapshots,
+                        patchByAssetId = succeededSnapshots.associate { it.asset.id to patch },
+                        resultByAssetId = writeResultByAsset,
                         badgeLabel = appStrings().cloneBadgeLabel,
-                        restoreScopes = succeededSnapshots.associate {
-                            it.asset.id to patch.touchedRestoreScopes()
-                        },
                     )
                     listOf(cloneBatch) + state.historyBatches
                 } else {
@@ -453,59 +508,58 @@ class ExifEditorController(
                     // 已完成的写入先入历史，取消后不丢账
                     state = state.copy(
                         isProcessing = false,
-                        lastSaveResults = results,
                         historyBatches = updatedHistory,
                     )
                     throw cancelled
                 }
 
-                // 若目标照片恰好也在当前编辑选区中，同步刷新其元数据避免展示旧值
+                // 若目标照片恰好也在当前编辑选区中，重读刷新避免展示旧值；
+                // 重读失败计入警告（不能静默），取消先记账、历史提交后再透传
+                var refreshCancelled: CancellationException? = null
+                var refreshFailures = 0
                 val refreshedSelection = if (mode == SaveMode.MODIFY_ORIGINAL && succeededIds.isNotEmpty()) {
-                    state.selectedBundles.map { bundle ->
-                        if (bundle.asset.id !in succeededIds) {
-                            bundle
-                        } else {
-                            try {
-                                repository.readMetadata(bundle.asset)
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (_: Throwable) {
-                                bundle
-                            }
-                        }
-                    }
+                    val outcome = refreshBundles(
+                        bundles = state.selectedBundles,
+                        shouldRefresh = { it.asset.id in succeededIds },
+                        read = { asset -> repository.readMetadata(asset) },
+                    )
+                    refreshCancelled = outcome.cancelled
+                    refreshFailures = outcome.failureCount
+                    outcome.bundles
                 } else {
                     state.selectedBundles
                 }
 
-                val resultMsg = appStrings().cloneCompletedStatus(successCount, failCount, firstError, warnings)
+                val allWarnings = warnings + listOfNotNull(
+                    appStrings().refreshFailedWarning(refreshFailures).takeIf { refreshFailures > 0 },
+                )
+                val resultMsg = appStrings().cloneCompletedStatus(successCount, failCount, firstError, allWarnings)
 
                 pendingClonePatch = null
                 state = state.copy(
                     selectedBundles = refreshedSelection,
                     isProcessing = false,
-                    lastSaveResults = results,
                     historyBatches = updatedHistory,
                     statusMessage = resultMsg,
                 )
-                when {
-                    failCount == 0 && successCount > 0 -> {
-                        val toastText = when {
-                            warnings.isNotEmpty() -> warnings.first()
-                            else -> appStrings().cloneSuccessToast(successCount)
-                        }
-                        onShowToast(toastText)
-                        onComplete()
-                    }
-                    failCount > 0 -> {
-                        val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                        onShowToast(appStrings().cloneFailedToast(reason))
-                    }
+                toastOutcome(
+                    successCount = successCount,
+                    failCount = failCount,
+                    warnings = allWarnings,
+                    firstError = firstError,
+                    successToast = { count -> appStrings().cloneSuccessToast(count) },
+                    failedToast = { reason -> appStrings().cloneFailedToast(reason) },
+                )
+                if (failCount == 0 && successCount > 0) {
+                    onComplete()
                 }
                 drainPendingSharedImport()
+                // 历史与选区已提交，这里才把收尾阶段的取消透传出去
+                refreshCancelled?.let { throw it }
             } catch (ce: CancellationException) {
                 pendingClonePatch = null
-                state = state.copy(isProcessing = false)
+                // 取消要把「正在克隆…」清掉：否则界面停在处理中样式的文案上
+                state = state.copy(isProcessing = false, statusMessage = null)
                 throw ce
             } catch (throwable: Throwable) {
                 pendingClonePatch = null
@@ -521,7 +575,14 @@ class ExifEditorController(
         assets: List<PhotoAssetRef>,
         onResetToRoot: () -> Unit,
         onLoaded: () -> Unit,
+        eventId: Long? = null,
     ) {
+        if (eventId != null) {
+            // 事件源（Android 的 mutableState / iOS 的 StateFlow）消费后不会清空：切主题会重建
+            // 主题内容子树，同一个事件会重放一次，这里按 eventId 去重，避免静默重置当前编辑会话。
+            if (eventId == lastSharedImportEventId) return
+            lastSharedImportEventId = eventId
+        }
         if (assets.isEmpty()) return
         if (state.isProcessing) {
             pendingSharedImport = PendingSharedImport(
@@ -651,184 +712,141 @@ class ExifEditorController(
         }
         state = state.copy(isProcessing = true)
         scope.launch {
-            val granted = try {
-                repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
+            var granted = false
+            var failureReason: String? = null
+            try {
+                granted = repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
             } catch (ce: CancellationException) {
                 state = state.copy(isProcessing = false)
                 throw ce
-            } catch (_: Throwable) {
-                false
+            } catch (t: Throwable) {
+                // 铁律 6：授权宿主异常要和「用户拒绝」区分开，不能一律按拒绝提示
+                failureReason = t.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
             }
             state = state.copy(isProcessing = false)
-            if (granted) {
-                onGranted()
-            } else {
-                onShowToast(appStrings().savePermissionDeniedToast)
+            when {
+                // 授权成功：交给调用方重选。分享队列的放行由选图返回负责（取消走
+                // dispatchPicker 的空结果分支，成功走 startLoading 末尾），这里不能 drain：
+                // 重选会先同步置位 isProcessing，紧跟的 drain 必然空转。
+                granted -> onGranted()
+                failureReason != null -> {
+                    onShowToast(appStrings().saveFailedToast(failureReason))
+                    // 授权失败不会再有重选窗口，排队的分享导入必须现在放行
+                    drainPendingSharedImport()
+                }
+                else -> {
+                    onShowToast(appStrings().savePermissionDeniedToast)
+                    drainPendingSharedImport()
+                }
             }
         }
     }
 
+    /** 统一的 pendingPatch 编辑入口：一律走 applyEdit 记撤销栈；[extra] 供批量时间等要连带改其它字段的编辑。 */
+    private fun editPendingPatch(
+        extra: WorkbenchUiState.() -> WorkbenchUiState = { this },
+        transform: (MetadataPatch) -> MetadataPatch,
+    ) {
+        state = state.applyEdit(state.copy(pendingPatch = transform(state.pendingPatch)).extra())
+    }
+
     fun toggleSyncAllTimes(checked: Boolean) {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(syncAllTimeFields = checked),
-            ),
-        )
+        editPendingPatch { it.copy(syncAllTimeFields = checked) }
     }
 
     fun toggleRenameToShootingTime(checked: Boolean) {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(renameToShootingTime = checked),
-            ),
-        )
+        editPendingPatch { it.copy(renameToShootingTime = checked) }
     }
 
     fun applySingleTime(dateTime: String) {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                batchTimePlan = null,
-                batchTimeRetryTargets = emptyMap(),
-                statusMessage = appStrings().setUniformTimeStatus(dateTime),
-                pendingPatch = state.pendingPatch.copy(
-                    newDateTimeOriginal = dateTime.ifBlank { null },
-                ),
-            ),
+        editPendingPatch(
+            transform = { it.copy(newDateTimeOriginal = dateTime.ifBlank { null }) },
+            extra = {
+                copy(
+                    batchTimePlan = null,
+                    batchTimeRetryTargets = emptyMap(),
+                    statusMessage = appStrings().setUniformTimeStatus(dateTime),
+                )
+            },
         )
     }
 
     fun applyBatchTimePlan(plan: BatchTimePlan) {
         if (state.isProcessing) return
         val preview = BatchTimePlanner.compute(plan, state.selectedBundles)
-        state = state.applyEdit(
-            state.copy(
-                batchTimePlan = plan,
-                batchTimeRetryTargets = emptyMap(),
-                statusMessage = appStrings().appliedBatchPlanStatus(plan.previewLabel(), preview.skippedCount),
-                pendingPatch = state.pendingPatch.copy(
-                    newDateTimeOriginal = null,
-                ),
-            ),
+        editPendingPatch(
+            transform = { it.copy(newDateTimeOriginal = null) },
+            extra = {
+                copy(
+                    batchTimePlan = plan,
+                    batchTimeRetryTargets = emptyMap(),
+                    statusMessage = appStrings().appliedBatchPlanStatus(plan.previewLabel(), preview.skippedCount),
+                )
+            },
         )
     }
 
     fun applyLocation(lat: Double, lon: Double) {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    clearLocation = false,
-                    newLatitudeWgs84 = lat,
-                    newLongitudeWgs84 = lon,
-                ),
-            ),
-        )
+        editPendingPatch { it.copy(clearLocation = false, newLatitudeWgs84 = lat, newLongitudeWgs84 = lon) }
     }
 
     fun clearLocation() {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    clearLocation = true,
-                    newLatitudeWgs84 = null,
-                    newLongitudeWgs84 = null,
-                ),
-            ),
-        )
+        editPendingPatch { it.copy(clearLocation = true, newLatitudeWgs84 = null, newLongitudeWgs84 = null) }
     }
 
     fun applyArtist(artist: String) {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    clearArtist = false,
-                    newArtist = artist,
-                ),
-            ),
-        )
+        editPendingPatch { it.copy(clearArtist = false, newArtist = artist) }
     }
 
     fun clearArtist() {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    clearArtist = true,
-                    newArtist = null,
-                ),
-            ),
-        )
+        editPendingPatch { it.copy(clearArtist = true, newArtist = null) }
     }
 
     fun applySoftware(software: String) {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    clearSoftware = false,
-                    newSoftware = software,
-                ),
-            ),
-        )
+        editPendingPatch { it.copy(clearSoftware = false, newSoftware = software) }
     }
 
     fun clearSoftware() {
         if (state.isProcessing) return
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    clearSoftware = true,
-                    newSoftware = null,
-                ),
-            ),
-        )
+        editPendingPatch { it.copy(clearSoftware = true, newSoftware = null) }
     }
 
     fun setRawTagOverride(key: String, newValue: String) {
         if (state.isProcessing) return
-        val updatedOverrides = state.pendingPatch.rawTagOverrides + (key to newValue)
-        val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    rawTagOverrides = updatedOverrides,
-                    rawTagRemovals = updatedRemovals,
-                ),
-            ),
-        )
+        editPendingPatch { patch ->
+            patch.copy(
+                rawTagOverrides = patch.rawTagOverrides + (key to newValue),
+                rawTagRemovals = patch.rawTagRemovals.filterNot { it == key },
+            )
+        }
     }
 
     fun markRawTagRemoval(key: String) {
         if (state.isProcessing) return
-        val updatedOverrides = state.pendingPatch.rawTagOverrides - key
-        val updatedRemovals = (state.pendingPatch.rawTagRemovals + key).distinct()
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    rawTagOverrides = updatedOverrides,
-                    rawTagRemovals = updatedRemovals,
-                ),
-            ),
-        )
+        editPendingPatch { patch ->
+            patch.copy(
+                rawTagOverrides = patch.rawTagOverrides - key,
+                rawTagRemovals = (patch.rawTagRemovals + key).distinct(),
+            )
+        }
     }
 
     fun revertRawTag(key: String) {
         if (state.isProcessing) return
-        val updatedOverrides = state.pendingPatch.rawTagOverrides - key
-        val updatedRemovals = state.pendingPatch.rawTagRemovals.filterNot { it == key }
-        state = state.applyEdit(
-            state.copy(
-                pendingPatch = state.pendingPatch.copy(
-                    rawTagOverrides = updatedOverrides,
-                    rawTagRemovals = updatedRemovals,
-                ),
-            ),
-        )
+        editPendingPatch { patch ->
+            patch.copy(
+                rawTagOverrides = patch.rawTagOverrides - key,
+                rawTagRemovals = patch.rawTagRemovals.filterNot { it == key },
+            )
+        }
     }
 
     fun togglePrivacyOption(option: PrivacyCleanOption, checked: Boolean) {
@@ -942,25 +960,8 @@ class ExifEditorController(
         }
 
         // 逐张写入并即时保留结果：取消或未预期异常时，已写入的照片仍要进历史、留在失败重试之外
-        val results = mutableListOf<SaveResult>()
-        var cancelled: CancellationException? = null
-        for ((bundle, patch) in writes) {
-            if (cancelled != null) break
-            try {
-                results += repository.applyMetadataPatch(bundle.asset, patch, mode)
-            } catch (ce: CancellationException) {
-                cancelled = ce
-            } catch (t: Throwable) {
-                // 未预期异常也要落成一条失败结果：否则前面已写入的照片走不到历史提交，
-                // 用户会看到「写了一半却什么都没记下」。
-                results += SaveResult(
-                    assetId = bundle.asset.id,
-                    success = false,
-                    errorCode = "UNEXPECTED_WRITE_ERROR",
-                    errorMessage = t.message ?: appStrings().writeFailedDefault,
-                )
-            }
-        }
+        val (writeAttempts, cancelled) = writeAssets(writes.map { it.first.asset to it.second }, mode)
+        val results = writeAttempts.mapNotNull { it.result }
         val processedWrites = writes.take(results.size)
         val attempts = processedWrites.zip(results)
         val succeededBundles = attempts.filter { it.second.success }.map { it.first.first }
@@ -972,10 +973,22 @@ class ExifEditorController(
         val firstError = results.firstOrNull { !it.success }?.errorMessage
         val warnings = results.mapNotNull { it.warningMessage }
         val patchByAssetId = writes.associate { it.first.asset.id to it.second }
+        val resultByAssetId = results.associateBy { it.assetId }
 
+        // 只有原地写才可能「重命名换 URI」；存为新图返回的 newAssetId 指向副本，
+        // 拿它迁移历史会把老批次的撤销目标改到副本上（原图反而撤销不到）。
+        val renamedUriByOldId = if (mode == SaveMode.MODIFY_ORIGINAL) {
+            results.mapNotNull { res ->
+                val newUri = res.newAssetId?.takeIf { it.isNotBlank() && it != res.assetId }
+                if (res.success && newUri != null) res.assetId to newUri else null
+            }.toMap()
+        } else {
+            emptyMap()
+        }
+        val migratedHistory = HistoryBatchFactory.followRenames(state.historyBatches, renamedUriByOldId)
         val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
             batchIdCounter += 1L
-            val newBatch = HistoryBatchSummary(
+            val newBatch = HistoryBatchFactory.build(
                 batchId = "batch_$batchIdCounter",
                 title = if (selected.size == 1) {
                     selected.first().asset.fileName
@@ -983,28 +996,30 @@ class ExifEditorController(
                     appStrings().saveBatchHistoryTitle(successCount)
                 },
                 timestampLabel = appStrings().justNow,
-                photoCount = successCount,
-                reverted = false,
-                snapshots = succeededBundles,
-                restoreScopes = succeededBundles.associate {
-                    it.asset.id to (patchByAssetId[it.asset.id]?.touchedRestoreScopes() ?: emptySet())
-                },
-                // 只记录「真正写过的标签名」：撤销时据此收窄回写范围，避免旧值覆盖其它批次的新值
-                restoreTags = succeededBundles.associate {
-                    it.asset.id to patchByAssetId[it.asset.id]?.touchedRawTags()
-                },
+                succeededBundles = succeededBundles,
+                patchByAssetId = patchByAssetId,
+                resultByAssetId = resultByAssetId,
             )
-            listOf(newBatch) + state.historyBatches
+            listOf(newBatch) + migratedHistory
         } else {
-            state.historyBatches
+            migratedHistory
         }
 
         if (cancelled != null) {
-            // 先把已完成的部分落到状态里，再透传取消，避免「取消一次就丢账」
+            val remaining = failedBundles + unprocessedBundles
+            // 未写完的照片要冻结原本算出的目标时间：否则重试按缩小后的选区从基准重新编号，
+            // 第二张会拿到已写入照片的同一时间（SEQUENTIAL 撞时间）。
+            val frozenTargets = if (plan != null && planResult != null) {
+                retryTargets + BatchTimePlanner.retryTargetsFor(plan, planResult, remaining.map { it.asset.id })
+            } else {
+                retryTargets
+            }
+            // 先把已完成的部分落到状态里，再透传取消，避免「取消一次就丢账」；
+            // skipped（本来就没有可写变更）继续留在选区，不该因为一次取消就消失
             state = state.copy(
-                selectedBundles = failedBundles + unprocessedBundles,
+                selectedBundles = remaining + skipped,
                 isProcessing = false,
-                lastSaveResults = results,
+                batchTimeRetryTargets = frozenTargets,
                 historyBatches = updatedHistory,
                 statusMessage = appStrings().saveCancelledStatus(successCount),
             )
@@ -1013,27 +1028,18 @@ class ExifEditorController(
 
         // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
         // 无需整批 readMetadata（避免多余的磁盘 / iCloud I/O）。
-        val resultByAssetId = results.associateBy { it.assetId }
-        // 刷新属于可取消的收尾步骤：这里先记下取消、用未刷新的 bundle 兜底，
-        // 等「已完成的写入」提交进历史后再把取消透传出去，避免取消一次就丢账。
+        // 刷新属于可取消的收尾步骤：先记下取消与失败，等「已完成的写入」提交进历史后再透传；
+        // 重读失败保留旧值但要计入警告，不能静默（铁律 6）。
         var refreshCancelled: CancellationException? = null
+        var refreshFailures = 0
         val refreshed = if (failCount == 0 && mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
-            selected.map { bundle ->
-                val renamedId = resultByAssetId[bundle.asset.id]?.newAssetId
-                val targetAsset = if (!renamedId.isNullOrBlank() && renamedId != bundle.asset.uriOrPath) {
-                    bundle.asset.copy(id = renamedId, uriOrPath = renamedId)
-                } else {
-                    bundle.asset
-                }
-                try {
-                    repository.readMetadata(targetAsset)
-                } catch (ce: CancellationException) {
-                    if (refreshCancelled == null) refreshCancelled = ce
-                    bundle.copy(asset = targetAsset)
-                } catch (_: Throwable) {
-                    bundle.copy(asset = targetAsset)
-                }
+            val renamedTargets = selected.map { bundle ->
+                bundle.copy(asset = bundle.asset.withRenamedUri(resultByAssetId[bundle.asset.id]?.newAssetId))
             }
+            val outcome = refreshBundles(renamedTargets) { asset -> repository.readMetadata(asset) }
+            refreshCancelled = outcome.cancelled
+            refreshFailures = outcome.failureCount
+            outcome.bundles
         } else {
             selected
         }
@@ -1052,16 +1058,10 @@ class ExifEditorController(
             emptyMap()
         }
 
-        val skippedResults = skipped.map {
-            SaveResult(
-                assetId = it.asset.id,
-                success = false,
-                errorCode = "SKIPPED",
-                errorMessage = appStrings().skippedNoTimeError,
-            )
-        }
-
-        val resultMsg = appStrings().saveCompletedStatus(successCount, failCount, skipped.size, firstError, warnings)
+        val allWarnings = warnings + listOfNotNull(
+            appStrings().refreshFailedWarning(refreshFailures).takeIf { refreshFailures > 0 },
+        )
+        val resultMsg = appStrings().saveCompletedStatus(successCount, failCount, skipped.size, firstError, allWarnings)
 
         state = state.copy(
             selectedBundles = nextSelection,
@@ -1071,23 +1071,17 @@ class ExifEditorController(
             pendingPatch = if (failCount > 0) basePatch else MetadataPatch(),
             undoStack = emptyList(),
             redoStack = emptyList(),
-            lastSaveResults = results + skippedResults,
             historyBatches = updatedHistory,
             statusMessage = resultMsg,
         )
-        when {
-            failCount == 0 && successCount > 0 -> {
-                val toastText = when {
-                    warnings.isNotEmpty() -> warnings.first()
-                    else -> appStrings().saveSuccessToast(successCount)
-                }
-                onShowToast(toastText)
-            }
-            failCount > 0 -> {
-                val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                onShowToast(appStrings().saveFailedToast(reason))
-            }
-        }
+        toastOutcome(
+            successCount = successCount,
+            failCount = failCount,
+            warnings = allWarnings,
+            firstError = firstError,
+            successToast = { count -> appStrings().saveSuccessToast(count) },
+            failedToast = { reason -> appStrings().saveFailedToast(reason) },
+        )
         drainPendingSharedImport()
         // 历史与选区已提交，这里才把收尾阶段的取消透传出去
         refreshCancelled?.let { throw it }
@@ -1101,39 +1095,56 @@ class ExifEditorController(
                 val assets = batch.snapshots.map { it.asset }
                 val granted = repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
                 if (granted) {
-                    val restoreResults = batch.snapshots.map { snap ->
-                        // 只恢复这条补丁实际改过的字段与标签，避免撤销顺带改写相册日期/定位或其它批次写入的值
-                        repository.restoreSnapshot(
-                            asset = snap.asset,
-                            beforeBundle = snap,
-                            restoreScopes = batch.restoreScopes[snap.asset.id],
-                            touchedRawTags = batch.restoreTags[snap.asset.id],
-                        )
+                    // 逐张恢复并即时记录：中途取消或未预期异常都不丢已恢复的账（与写入路径一致），
+                    // 不能让单张异常中断整批后什么都不记
+                    val restoreResults = mutableListOf<SaveResult>()
+                    var restoreCancelled: CancellationException? = null
+                    for (snap in batch.snapshots) {
+                        if (restoreCancelled != null) break
+                        try {
+                            // 只恢复这条补丁实际改过的字段与标签，避免撤销顺带改写相册日期/定位或其它批次写入的值
+                            restoreResults += repository.restoreSnapshot(
+                                asset = snap.asset,
+                                beforeBundle = snap,
+                                restoreScopes = batch.restoreScopes[snap.asset.id],
+                                touchedRawTags = batch.restoreTags[snap.asset.id],
+                            )
+                        } catch (ce: CancellationException) {
+                            restoreCancelled = ce
+                        } catch (t: Throwable) {
+                            restoreResults += SaveResult(
+                                assetId = snap.asset.id,
+                                success = false,
+                                errorCode = SaveErrorCodes.UNEXPECTED_RESTORE_ERROR,
+                                errorMessage = t.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault,
+                            )
+                        }
                     }
                     val restoredCount = restoreResults.count { it.success }
                     val failedResults = restoreResults.filterNot { it.success }
-                    val allSucceeded = failedResults.isEmpty()
-                    val restoreWarnings = restoreResults.mapNotNull { it.warningMessage }
+                    // 取消中断时未处理的照片不在结果里，不能把批次标记为已撤销
+                    val allSucceeded = failedResults.isEmpty() && restoreCancelled == null
 
-                    // 撤销成功后重读仍留在选区里的照片，避免编辑页继续显示已恢复前的旧值
+                    // 撤销成功后重读仍留在选区里的照片，避免编辑页继续显示已恢复前的旧值；
+                    // 重读失败计入警告，取消先记账、状态提交后再透传
                     val restoredIds = restoreResults.filter { it.success }.map { it.assetId }.toSet()
+                    var refreshCancelled: CancellationException? = null
+                    var refreshFailures = 0
                     val refreshedSelection = if (restoredIds.isEmpty()) {
                         state.selectedBundles
                     } else {
-                        state.selectedBundles.map { bundle ->
-                            if (bundle.asset.id !in restoredIds) {
-                                bundle
-                            } else {
-                                try {
-                                    repository.readMetadata(bundle.asset)
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (_: Throwable) {
-                                    bundle
-                                }
-                            }
-                        }
+                        val outcome = refreshBundles(
+                            bundles = state.selectedBundles,
+                            shouldRefresh = { it.asset.id in restoredIds },
+                            read = { asset -> repository.readMetadata(asset) },
+                        )
+                        refreshCancelled = outcome.cancelled
+                        refreshFailures = outcome.failureCount
+                        outcome.bundles
                     }
+                    val restoreWarnings = restoreResults.mapNotNull { it.warningMessage } + listOfNotNull(
+                        appStrings().refreshFailedWarning(refreshFailures).takeIf { refreshFailures > 0 },
+                    )
 
                     state = state.copy(
                         selectedBundles = refreshedSelection,
@@ -1158,6 +1169,8 @@ class ExifEditorController(
                             state.historyBatches
                         },
                     )
+                    // 状态已提交，这里才把记录中的取消透传出去
+                    (restoreCancelled ?: refreshCancelled)?.let { throw it }
                 } else {
                     state = state.copy(isProcessing = false, statusMessage = appStrings().restorePermissionDeniedStatus)
                 }
@@ -1169,6 +1182,37 @@ class ExifEditorController(
                 val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
                 state = state.copy(isProcessing = false, statusMessage = appStrings().restoreFailedStatus(reason))
                 drainPendingSharedImport()
+            }
+        }
+    }
+
+    /** 逐张写入：取消与未预期异常都即时落成结果记录，保存与克隆两条路径共用。 */
+    private suspend fun writeAssets(
+        writes: List<Pair<PhotoAssetRef, MetadataPatch>>,
+        mode: SaveMode,
+    ): Pair<List<WriteAttempt>, CancellationException?> = runWriteBatch(
+        writes = writes,
+        mode = mode,
+        fallbackErrorMessage = appStrings().writeFailedDefault,
+        apply = { asset, patch, saveMode -> repository.applyMetadataPatch(asset, patch, saveMode) },
+    )
+
+    /** 克隆与保存共用的收尾 toast：有警告优先展示第一条，失败给出可解释原因。 */
+    private fun toastOutcome(
+        successCount: Int,
+        failCount: Int,
+        warnings: List<String>,
+        firstError: String?,
+        successToast: (Int) -> String,
+        failedToast: (String) -> String,
+    ) {
+        when {
+            failCount == 0 && successCount > 0 -> {
+                onShowToast(if (warnings.isNotEmpty()) warnings.first() else successToast(successCount))
+            }
+            failCount > 0 -> {
+                val reason = firstError?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                onShowToast(failedToast(reason))
             }
         }
     }

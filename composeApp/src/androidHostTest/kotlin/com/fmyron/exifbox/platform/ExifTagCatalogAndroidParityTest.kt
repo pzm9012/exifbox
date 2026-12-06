@@ -104,6 +104,7 @@ class ExifTagCatalogAndroidParityTest {
                 ExifInterface.TAG_ARTIST,
                 ExifInterface.TAG_COPYRIGHT,
                 ExifInterface.TAG_USER_COMMENT,
+                ExifInterface.TAG_IMAGE_UNIQUE_ID,
             ),
             ExifTagCatalog.DEVICE_TAG_NAMES,
         )

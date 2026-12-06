@@ -336,6 +336,8 @@
 原因：AGP 8.0 起 `android.enableR8.fullMode` 默认 true（本工程未关闭），完整模式不再沿用兼容模式对库的宽松假设：缺类当错误、反射目标一律不自动保留。我们刻意不引入 material-kolor（ABI 冲突，G8）也从不调用 `colorsFromSeed`，所以正解是 `-dontwarn com.materialkolor.scheme.**`，不是退回兼容模式。
 做法：`androidApp/proguard-rules.pro` 里保留 kotlinx.serialization 官方规则 + `$$serializer`、`-keep com.fmyron.exifbox.domain.**`、`-keep EditorRoute$*`；缺类先确认真的不会执行再 `-dontwarn`。体积基准：release APK 14.39 MB → 2.44 MB、dex 38.28 MB → 4.33 MB。完整模式下**必须真机回归**序列化路由、弹窗与写回链路，R8 裁错只在运行时暴露。
 
+**补充（2026-12-06，中文写入）**：androidx.exifinterface 的中文写入走反射读 `ExifAttribute` 的 `mAttributes` / `mXmpFromSeparateMarker`，这两个字段与 `ExifInterface$ExifAttribute` 类同样必须显式 keep。release mapping 里它们会被改名成 `zl0` / `f` / `t`，`Class.forName` 与 `getDeclaredField` 直接落空，中文被按 ASCII 写成 `?`（只警告、不崩溃）。验收方式：`androidApp/build/outputs/mapping/release/seeds.txt` 应能看到 `ExifInterface: java.util.HashMap[] mAttributes` 与 `ExifInterface$ExifAttribute`，且 `mapping.txt` 里该类保持原名。
+
 **G17. COUI 数字滚轮的点击音跟随系统"触摸提示音"，且滚轮本身自带触觉反馈**
 现象：release 包（R8）里 COUI 数字滚轮点击无声，第一反应是 R8 裁掉了资源或代码。
 原因：`coui-ui-android` 的 `PickerPlatform.android.kt` 只在 `Settings.System.SOUND_EFFECTS_ENABLED != 0` 且 `soundId != 0` 时才 `SoundPool.play`（走 `STREAM_SYSTEM`），系统触摸提示音关闭就是静默；而 `CouiNumberPicker` 另有**独立触觉反馈**（`rememberCouiScaledHaptic`，强度随滚轮速度 50–100%、25ms 节流），声音只是附加项。实测该现象与 R8 无关：旧 R8 包 dex 里仍含 `COUINumberPickerSound`、包内仍含 ogg（被资源混淆重命名为 `res/hC.ogg`）。
@@ -345,6 +347,11 @@
 现象：`AppNumberPicker` 为每种引擎写了「传 textStyle / 不传」两套参数完全相同的调用，共四份。
 原因：`CouiNumberPicker` 的签名是 `textStyle: TextStyle = COUITheme.textStyles.headlineM`，`MiuixNumberPicker` 是 `textStyle: TextStyle = MiuixTheme.textStyles.title1`——都是**非空带默认值的单一重载**，所以 `textStyle = textStyle ?: 引擎默认值` 与「不传」完全等价。
 做法：每个引擎只调用一次并显式补默认值，避免四份参数表各自漂移；改这类合并前先核对库的默认值，别凭"看起来一样"就合并。
+
+**G19. 主题切换会重建 `content` 子树，主题内的 `LaunchedEffect` 会重跑**
+现象：切 Miuix / Material / COUI 后，上一次系统分享导入的照片被重新导入一遍，当前编辑会话被重置且没有「放弃修改」确认。
+原因：`ExifBoxTheme` 是三个互斥分支，`content()` 的调用点在切换时从一棵子树搬到另一棵，整棵子树被销毁重建；`LaunchedEffect(sharedImportEvent.eventId)` 虽然 key 未变，但作为新组合重新启动。而事件源（Android 的 `mutableStateOf` / iOS 的 `StateFlow`）消费后不清空，事件常驻，于是重放。
+做法：事件消费侧按 `eventId` 幂等（本次实现），或把消费逻辑提到主题作用域之外；长期应让事件源在消费后清空（iOS 已改 `Channel`，天然只能取一次）。
 
 ## H. Compose 性能
 
@@ -376,3 +383,13 @@
 现象：一次从分享扩展送进 100 张以上照片，最早那批在首次交付前就消失。
 原因：`rememberHandled` 把「去重名单超过 100 条」和「删除最旧临时文件」绑在一起，而调用方又是**先标记、后 emit event**：批量超过上限时，最早那批 pending 文件在标记的同一刻被删掉，随后 `emitEvent` 因文件不存在把它们过滤掉。
 做法：把顺序反过来（先 emit、后标记）；去重名单只负责去重，文件改由 `pruneDeliveredFiles` 按「已在名单里 + 修改时间超过 7 天」单独清理——未交付的文件永远不删，工作台还在用的副本也不会被淘汰。
+
+**I4. `NSUserDefaults.setObject` 不接受 Kotlin `List`：必须显式转 NSArray**
+现象：分享导入去重名单写入后读不回（或运行时抛 `NSInvalidArgumentException`），导致每次回前台都重投同一批照片。
+原因：`setObject(value: Any?, forKey:)` 的形参是 ObjC `id`，Kotlin `List` 没有对应的 property-list 表示；K/N 只在明确的集合类型边界做转换，`id` 不保证。
+做法：写入前用 `NSMutableArray` 逐个 `addObject`（或 `list as NSArray`）再 `setObject`；读取继续用 `stringArrayForKey`。此类改动 klib 编译通过不代表运行时正确，必须真机/模拟器跑一次。
+
+**I5. 分享导入事件用 `Channel` 而不是 `StateFlow`**
+现象：冷启动时「URL 直达的新分享 B」与「前台补收的遗留 A」先后发事件，A 到了、B 消失，且 B 已被标记已投递，永远补不回来。
+原因：`StateFlow` 只保留最新值，且在收集器挂载前的多次赋值会被合并；事件一旦被标记 handled，`scanPendingImports` 不会再投。
+做法：改用 `Channel(UNLIMITED)` + `receiveAsFlow()`，收集器挂载前的事件会缓存；`collectAsState(initial = null)` 承接。消费侧仍建议按 `eventId` 幂等。

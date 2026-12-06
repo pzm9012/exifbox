@@ -110,7 +110,6 @@ class BatchTimePlannerTest {
         assertEquals("2023:05:01 14:30:22", result.dateTimes["std"])
         assertEquals("2023:05:01 14:30:22", result.dateTimes["wechat"])
         assertEquals(listOf("none"), result.skippedAssetIds)
-        assertEquals(2, result.appliedCount)
     }
 
     @Test

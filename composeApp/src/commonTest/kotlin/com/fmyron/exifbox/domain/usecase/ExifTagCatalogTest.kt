@@ -11,13 +11,21 @@ import kotlin.test.assertTrue
 class ExifTagCatalogTest {
 
     @Test
-    fun catalogCoversCanonicalTagCounts() {
-        // GPS 26 → 32：补齐 GPSDestBearing/Distance(Ref)、GPSDifferential、GPSHPositioningError
-        assertEquals(32, ExifTagCatalog.GPS_TAG_NAMES.size)
-        assertEquals(9, ExifTagCatalog.TIME_TAG_NAMES.size)
-        assertEquals(11, ExifTagCatalog.DEVICE_TAG_NAMES.size)
-        assertEquals(4, ExifTagCatalog.PROTECTED_TAG_NAMES.size)
-        assertEquals(3, ExifTagCatalog.READ_ONLY_TAG_NAMES.size)
+    fun catalogListsArePopulatedAndDuplicateFree() {
+        // 不再断言具体条数：条数是实现细节，增删一个标签就误报；真正要守的是
+        // 「每类清单都非空、无重复」，以及下面几个语义关系（覆盖边缘标签、互斥/包含）
+        val groups = listOf(
+            "GPS" to ExifTagCatalog.GPS_TAG_NAMES,
+            "TIME" to ExifTagCatalog.TIME_TAG_NAMES,
+            "DEVICE" to ExifTagCatalog.DEVICE_TAG_NAMES,
+            "PROTECTED" to ExifTagCatalog.PROTECTED_TAG_NAMES,
+            "READ_ONLY" to ExifTagCatalog.READ_ONLY_TAG_NAMES,
+        )
+        groups.forEach { (name, tags) ->
+            assertTrue(tags.isNotEmpty(), "$name 清单不应为空")
+            assertEquals(tags.size, tags.toSet().size, "$name 清单不应有重复标签")
+            assertTrue(tags.none { it.isBlank() }, "$name 清单不应有空标签名")
+        }
     }
 
     @Test

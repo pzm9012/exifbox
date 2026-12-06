@@ -208,10 +208,17 @@ fun ExifEditorApp(
                 assets = event.assets,
                 onResetToRoot = ::popToRoot,
                 onLoaded = ::showPhotoEditor,
+                eventId = event.eventId,
             )
         }
 
         val state = controller.state
+
+        // 所有选图入口共用的「先预取再进相册页」跳转，避免四处重复同一份 lambda
+        val openGalleryRoute: () -> Unit = {
+            prefetchGallery()
+            pushUnique(EditorRoute.GalleryPicker)
+        }
 
         val appStrings = remember(com.fmyron.exifbox.i18n.AppStringsProvider.languageOverride) { com.fmyron.exifbox.i18n.appStrings() }
         CompositionLocalProvider(
@@ -234,10 +241,7 @@ fun ExifEditorApp(
                                 append = false,
                                 photoPicker = photoPicker,
                                 hasGallerySource = gallerySource != null,
-                                onOpenGallery = {
-                                    prefetchGallery()
-                                    pushUnique(EditorRoute.GalleryPicker)
-                                },
+                                onOpenGallery = openGalleryRoute,
                                 onLoaded = ::showPhotoEditor,
                             )
                         },
@@ -263,10 +267,7 @@ fun ExifEditorApp(
                                     append = true,
                                     photoPicker = photoPicker,
                                     hasGallerySource = gallerySource != null,
-                                    onOpenGallery = {
-                                        prefetchGallery()
-                                        pushUnique(EditorRoute.GalleryPicker)
-                                    },
+                                    onOpenGallery = openGalleryRoute,
                                     onLoaded = ::showPhotoEditor,
                                 )
                             },
@@ -364,10 +365,7 @@ fun ExifEditorApp(
                                 controller.openCloneTargetPicker(
                                     photoPicker = photoPicker,
                                     hasGallerySource = gallerySource != null,
-                                    onOpenGallery = {
-                                        prefetchGallery()
-                                        pushUnique(EditorRoute.GalleryPicker)
-                                    },
+                                    onOpenGallery = openGalleryRoute,
                                 )
                             },
                             onApplyClone = { patch ->
@@ -558,10 +556,7 @@ fun ExifEditorApp(
                                 append = false,
                                 photoPicker = photoPicker,
                                 hasGallerySource = gallerySource != null,
-                                onOpenGallery = {
-                                    prefetchGallery()
-                                    pushUnique(EditorRoute.GalleryPicker)
-                                },
+                                onOpenGallery = openGalleryRoute,
                                 onLoaded = ::showPhotoEditor,
                             )
                         }

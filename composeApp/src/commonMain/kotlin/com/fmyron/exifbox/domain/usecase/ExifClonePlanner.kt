@@ -6,8 +6,6 @@ import com.fmyron.exifbox.i18n.appStrings
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** 单条可克隆的 EXIF 项。 */
 data class CloneExifItem(
@@ -33,6 +31,8 @@ object ExifClonePlanner {
     private val EXCLUDED_CLONE_KEYS: Set<String> =
         ExifTagCatalog.PROTECTED_TAG_NAMES + ExifTagCatalog.READ_ONLY_TAG_NAMES + setOf(
             "Xmp",
+            // 唯一影像 ID 属于「身份」而不是可复用参数：克隆过去等于伪造来源
+            "ImageUniqueID",
             "PixelXDimension",
             "PixelYDimension",
         )
@@ -43,14 +43,10 @@ object ExifClonePlanner {
 
         // 1. 位置信息合并为单条可读勾选框
         if (s.latitudeWgs84 != null && s.longitudeWgs84 != null) {
-            val latDir = if (s.latitudeWgs84 >= 0.0) "N" else "S"
-            val lonDir = if (s.longitudeWgs84 >= 0.0) "E" else "W"
-            val latStr = ((abs(s.latitudeWgs84) * 1_000_000.0).roundToInt() / 1_000_000.0).toString()
-            val lonStr = ((abs(s.longitudeWgs84) * 1_000_000.0).roundToInt() / 1_000_000.0).toString()
             items += CloneExifItem(
                 id = LOCATION_ITEM_ID,
                 label = strings.cloneLocationLabel,
-                displayValue = "$latStr° $latDir, $lonStr° $lonDir",
+                displayValue = LatLonFormat.format(s.latitudeWgs84, s.longitudeWgs84),
                 isLocation = true,
             )
         }

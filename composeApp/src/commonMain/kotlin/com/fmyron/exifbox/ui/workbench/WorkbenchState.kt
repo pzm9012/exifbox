@@ -6,12 +6,11 @@ import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PrivacyCleanOption
 import com.fmyron.exifbox.domain.RestoreScope
-import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
+import com.fmyron.exifbox.domain.usecase.LatLonFormat
 import com.fmyron.exifbox.domain.usecase.currentUtcOffsetMinutes
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class HistoryBatchSummary(
@@ -61,7 +60,6 @@ data class WorkbenchUiState(
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,
     val statusMessage: String? = null,
-    val lastSaveResults: List<SaveResult> = emptyList(),
     val historyBatches: List<HistoryBatchSummary> = emptyList(),
 ) {
     val isBatchMode: Boolean get() = selectedBundles.size > 1
@@ -118,18 +116,6 @@ data class WorkbenchUiState(
         )
     }
 
-    fun privacyCleanLabel(): String? {
-        val opts = pendingPatch.effectivePrivacyOptions()
-        if (opts.isEmpty()) return null
-        val s = appStrings()
-        if (PrivacyCleanOption.ALL_METADATA in opts) return s.privacyLabelAll
-        return buildList {
-            if (PrivacyCleanOption.LOCATION in opts) add(s.privacyLabelLocation)
-            if (PrivacyCleanOption.TIME in opts) add(s.privacyLabelTime)
-            if (PrivacyCleanOption.DEVICE in opts) add(s.privacyLabelDevice)
-        }.joinToString(s.privacyLabelSeparator)
-    }
-
     /**
      * 「修改原图」被禁用的原因；返回 null 表示允许。
      * 这里覆盖平台能力、来源/格式限制，以及 Android 动态照片全量清理这类写入前就会被拒绝的组合。
@@ -172,17 +158,19 @@ data class WorkbenchUiState(
         val effectiveTime = when {
             batchTimePlan != null -> {
                 val preview = BatchTimePlanner.compute(batchTimePlan, selectedBundles)
-                preview.dateTimes[primary.asset.id]
-                    ?: primary.structured.dateTimeOriginal
-                    ?: primary.structured.createDate
-                    ?: primary.structured.modifyDate
+                ExifDateTimeUtils.pickCaptureTime(
+                    explicit = preview.dateTimes[primary.asset.id],
+                    dateTimeOriginal = primary.structured.dateTimeOriginal,
+                    digitized = primary.structured.createDate,
+                    modify = primary.structured.modifyDate,
+                )
             }
-            else -> {
-                pendingPatch.newDateTimeOriginal
-                    ?: primary.structured.dateTimeOriginal
-                    ?: primary.structured.createDate
-                    ?: primary.structured.modifyDate
-            }
+            else -> ExifDateTimeUtils.pickCaptureTime(
+                explicit = pendingPatch.newDateTimeOriginal,
+                dateTimeOriginal = primary.structured.dateTimeOriginal,
+                digitized = primary.structured.createDate,
+                modify = primary.structured.modifyDate,
+            )
         }
         return ExifDateTimeUtils.buildShootingTimeFileName(
             exifDateTime = effectiveTime,
@@ -231,12 +219,14 @@ data class WorkbenchUiState(
         val s = appStrings()
         if (pendingPatch.clearLocation) return s.locationMarkedClear
         if (pendingPatch.newLatitudeWgs84 != null && pendingPatch.newLongitudeWgs84 != null) {
-            return s.modifiedSuffix(formatLatLon(pendingPatch.newLatitudeWgs84, pendingPatch.newLongitudeWgs84))
+            return s.modifiedSuffix(
+                LatLonFormat.format(pendingPatch.newLatitudeWgs84, pendingPatch.newLongitudeWgs84),
+            )
         }
         val coords = selectedBundles.mapNotNull { b ->
             val lat = b.structured.latitudeWgs84
             val lon = b.structured.longitudeWgs84
-            if (lat != null && lon != null) formatLatLon(lat, lon) else null
+            if (lat != null && lon != null) LatLonFormat.format(lat, lon) else null
         }.distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
@@ -349,17 +339,6 @@ data class WorkbenchUiState(
             val rounded = (v * 10.0).roundToInt() / 10.0
             if (rounded % 1.0 == 0.0) "${rounded.toInt()}s" else "${rounded}s"
         }
-    }
-
-    private fun formatLatLon(lat: Double, lon: Double): String {
-        val latDir = if (lat >= 0.0) "N" else "S"
-        val lonDir = if (lon >= 0.0) "E" else "W"
-        return "${formatCoord(abs(lat))}° $latDir, ${formatCoord(abs(lon))}° $lonDir"
-    }
-
-    private fun formatCoord(value: Double): String {
-        val scaled = (value * 1_000_000.0).roundToInt() / 1_000_000.0
-        return scaled.toString()
     }
 
     private fun formatFileSize(bytes: Long): String {

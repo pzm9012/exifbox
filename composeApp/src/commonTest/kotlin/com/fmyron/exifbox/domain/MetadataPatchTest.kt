@@ -16,13 +16,22 @@ import kotlin.test.assertTrue
 class MetadataPatchTest {
 
     @Test
-    fun timeOnlyPatchTouchesOnlyTimeTags() {
+    fun timeOnlyPatchTouchesOnlyWrittenTimeTags() {
+        // 默认同步全部时间字段：写 DateTimeOriginal + DateTimeDigitized + DateTime
         val patch = MetadataPatch(newDateTimeOriginal = "2026:05:01 10:00:00")
         val tags = patch.touchedRawTags()
-        assertEquals(ExifTagCatalog.TIME_TAG_NAMES, tags)
+        assertEquals(setOf("DateTimeOriginal", "DateTimeDigitized", "DateTime"), tags)
         assertFalse("Artist" in tags!!)
         assertFalse("Software" in tags)
         assertFalse("GPSLatitude" in tags)
+    }
+
+    @Test
+    fun timeOnlyPatchWithoutSyncTouchesOnlyDateTimeOriginal() {
+        // 克隆固定传 syncAllTimeFields=false：撤销面不能扩张到另外两个时间字段，
+        // 否则撤销克隆会把用户后来改过的 DateTime/DateTimeDigitized 覆盖回旧值
+        val patch = MetadataPatch(newDateTimeOriginal = "2026:05:01 10:00:00", syncAllTimeFields = false)
+        assertEquals(setOf("DateTimeOriginal"), patch.touchedRawTags())
     }
 
     @Test
@@ -58,16 +67,31 @@ class MetadataPatchTest {
             newLongitudeWgs84 = 116.4,
         )
         val tags = patch.touchedRawTags()!!
-        assertTrue(ExifTagCatalog.TIME_TAG_NAMES.all { it in tags })
+        assertTrue(setOf("DateTimeOriginal", "DateTimeDigitized", "DateTime").all { it in tags })
         assertTrue(ExifTagCatalog.GPS_TAG_NAMES.all { it in tags })
         assertTrue("Artist" in tags)
     }
 
     @Test
-    fun privacyCleanupReturnsNullToMeanRestoreAll() {
-        // 清理类补丁成组抹标签，逐个列举易漏，约定 null = 按快照全部可写标签恢复
+    fun allMetadataPrivacyCleanupReturnsNullToMeanRestoreAll() {
+        // 仅全量清理返回 null（按快照全部可写标签恢复）
         val patch = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.ALL_METADATA))
         assertNull(patch.touchedRawTags())
+    }
+
+    @Test
+    fun partialPrivacyCleanupTouchesOnlySelectedGroups() {
+        // 仅清理定位不能返回 null，否则撤销时会把后续批次改过的作者/软件/时间一并覆盖回去
+        val locationOnly = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.LOCATION))
+        assertEquals(ExifTagCatalog.GPS_TAG_NAMES, locationOnly.touchedRawTags())
+        assertFalse("Artist" in locationOnly.touchedRawTags()!!)
+        assertFalse("DateTimeOriginal" in locationOnly.touchedRawTags()!!)
+
+        val timeOnly = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.TIME))
+        assertEquals(ExifTagCatalog.TIME_TAG_NAMES, timeOnly.touchedRawTags())
+
+        val deviceOnly = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.DEVICE))
+        assertEquals(ExifTagCatalog.DEVICE_TAG_NAMES, deviceOnly.touchedRawTags())
     }
 
     @Test

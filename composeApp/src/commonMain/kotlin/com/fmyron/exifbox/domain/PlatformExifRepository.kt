@@ -27,14 +27,22 @@ data class PhotoAssetRef(
     val mimeType: String,
     val canModifyOriginal: Boolean,
     val isLiveOrMotionPhoto: Boolean = false,
-    val isCloudAsset: Boolean = false,
     /** 相册文件夹显示名（Android `BUCKET_DISPLAY_NAME`）。 */
     val bucketName: String? = null,
     /** 相册文件夹 ID（Android `BUCKET_ID`）；同名文件夹靠它区分。 */
     val bucketId: String? = null,
     /** 可读文件路径（Android 物理路径或相对路径，用于克隆页等界面展示）。 */
     val displayPath: String? = null,
-)
+) {
+    /**
+     * 跟随写入后可能变化的新地址（SAF `renameDocument` 会换 URI）。
+     * 无变化或拿不到新地址时返回自身，调用方不必判空。
+     */
+    fun withRenamedUri(newAssetId: String?): PhotoAssetRef {
+        val renamed = newAssetId?.takeIf { it.isNotBlank() && it != uriOrPath } ?: return this
+        return copy(id = renamed, uriOrPath = renamed)
+    }
+}
 
 @Serializable
 data class StructuredMetadata(
@@ -122,32 +130,28 @@ data class MetadataPatch(
     val rawTagOverrides: Map<String, String> = emptyMap(),
     val rawTagRemovals: List<String> = emptyList(),
 ) {
-    /** 统一的清理项集合；UI 一律走多选 [PrivacyCleanOption]，不再维护单选预设。 */
-    fun effectivePrivacyOptions(): Set<PrivacyCleanOption> = privacyOptions
+    /** UI 一律走多选 [PrivacyCleanOption]；以下谓词是各清理组合的唯一判断来源。 */
+    fun hasPrivacyCleanup(): Boolean = privacyOptions.isNotEmpty()
 
-    fun hasPrivacyCleanup(): Boolean = effectivePrivacyOptions().isNotEmpty()
+    fun clearsAllMetadata(): Boolean = PrivacyCleanOption.ALL_METADATA in privacyOptions
 
-    fun clearsAllMetadata(): Boolean = PrivacyCleanOption.ALL_METADATA in effectivePrivacyOptions()
+    fun clearsLocationMetadata(): Boolean =
+        PrivacyCleanOption.ALL_METADATA in privacyOptions || PrivacyCleanOption.LOCATION in privacyOptions
 
-    fun clearsLocationMetadata(): Boolean {
-        val opts = effectivePrivacyOptions()
-        return PrivacyCleanOption.ALL_METADATA in opts || PrivacyCleanOption.LOCATION in opts
-    }
+    fun clearsTimeMetadata(): Boolean =
+        PrivacyCleanOption.ALL_METADATA in privacyOptions || PrivacyCleanOption.TIME in privacyOptions
 
-    fun clearsTimeMetadata(): Boolean {
-        val opts = effectivePrivacyOptions()
-        return PrivacyCleanOption.ALL_METADATA in opts || PrivacyCleanOption.TIME in opts
-    }
-
-    fun clearsDeviceMetadata(): Boolean {
-        val opts = effectivePrivacyOptions()
-        return PrivacyCleanOption.ALL_METADATA in opts || PrivacyCleanOption.DEVICE in opts
-    }
+    fun clearsDeviceMetadata(): Boolean =
+        PrivacyCleanOption.ALL_METADATA in privacyOptions || PrivacyCleanOption.DEVICE in privacyOptions
 
     /**
      * 判断本次补丁是否仅涉及拍摄时间与定位修改。
      * iOS 端可借此走 PHAssetChangeRequest 零重编码快速路径，完整保留 Live Photo 与 iCloud 状态。
      */
+    /** 是否在「清除定位」或「写入定位」；四个谓词共用，避免写法漂移。 */
+    private fun touchesLocation(): Boolean =
+        clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null)
+
     fun isTimeOrLocationOnly(): Boolean {
         return !hasPrivacyCleanup() &&
             !renameToShootingTime &&
@@ -157,14 +161,13 @@ data class MetadataPatch(
             !clearSoftware &&
             rawTagOverrides.isEmpty() &&
             rawTagRemovals.isEmpty() &&
-            (newDateTimeOriginal != null || clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null))
+            (newDateTimeOriginal != null || touchesLocation())
     }
 
     /** 是否包含需要写回图片 EXIF/元数据本体的变更（不含纯文件重命名）。 */
     fun hasMetadataEdits(): Boolean {
         return newDateTimeOriginal != null ||
-            clearLocation ||
-            (newLatitudeWgs84 != null && newLongitudeWgs84 != null) ||
+            touchesLocation() ||
             newArtist != null ||
             clearArtist ||
             newSoftware != null ||
@@ -186,7 +189,7 @@ data class MetadataPatch(
      */
     fun touchedRestoreScopes(): Set<RestoreScope> = buildSet {
         if (newDateTimeOriginal != null || clearsTimeMetadata()) add(RestoreScope.TIME)
-        if (clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null) || clearsLocationMetadata()) {
+        if (touchesLocation() || clearsLocationMetadata()) {
             add(RestoreScope.LOCATION)
         }
         if (newArtist != null || clearArtist || newSoftware != null || clearSoftware ||
@@ -199,21 +202,27 @@ data class MetadataPatch(
     /**
      * 本补丁实际可能写到的**具体原始标签**，用于把撤销时的「快照里全部可写标签」收窄到真正的改动面。
      *
-     * 返回 `null` 表示无法精确列举（隐私清理类补丁会成组抹掉大量标签），此时撤销按「快照里全部可写标签」恢复。
-     * 非空集合只包含：时间组（写拍摄时间）、定位组（写定位）、Artist / Software（结构化字段）、
-     * 以及 `rawTagOverrides` / `rawTagRemovals` 里显式点名的标签。
+     * 仅 [PrivacyCleanOption.ALL_METADATA] 返回 `null`（全量清理按快照全部可写标签恢复）；
+     * 单项隐私清理（定位 / 时间 / 设备）精确展开对应 [ExifTagCatalog] 分组，避免只清理定位后撤销时
+     * 把后续批次改过的作者、软件或时间字段一并覆盖回去。
      *
-     * 只按分组（[RestoreScope]）过滤是不够的：一次只改时间的撤销若把所有可写标签都写回去，
-     * 会把用户在同一张照片后续批次里改的作者/软件等字段覆盖掉。
+     * 显式写拍摄时间只落 `DateTimeOriginal`（`syncAllTimeFields` 时才连带 `DateTimeDigitized` /
+     * `DateTime`），不能按整个 TIME 分组扩张：否则撤销克隆批次会把用户后来改过的另两个时间字段
+     * 用旧值覆盖掉——这正是 restoreTags 收窄要消灭的缺陷，不能让它残留在 TIME 组内部。
      */
     fun touchedRawTags(): Set<String>? {
-        // 隐私清理成组删标签，逐个列举既易漏又无收益：交由调用方按「全部可写」恢复
-        if (hasPrivacyCleanup()) return null
+        if (clearsAllMetadata()) return null
         return buildSet {
-            if (newDateTimeOriginal != null) addAll(ExifTagCatalog.TIME_TAG_NAMES)
-            if (clearLocation || (newLatitudeWgs84 != null && newLongitudeWgs84 != null)) {
-                addAll(ExifTagCatalog.GPS_TAG_NAMES)
+            if (newDateTimeOriginal != null) {
+                add("DateTimeOriginal")
+                if (syncAllTimeFields) {
+                    add("DateTimeDigitized")
+                    add("DateTime")
+                }
             }
+            if (clearsTimeMetadata()) addAll(ExifTagCatalog.TIME_TAG_NAMES)
+            if (touchesLocation() || clearsLocationMetadata()) addAll(ExifTagCatalog.GPS_TAG_NAMES)
+            if (clearsDeviceMetadata()) addAll(ExifTagCatalog.DEVICE_TAG_NAMES)
             if (newArtist != null || clearArtist) add("Artist")
             if (newSoftware != null || clearSoftware) add("Software")
             addAll(rawTagOverrides.keys)
@@ -316,7 +325,9 @@ interface PlatformExifRepository {
     suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
-        restoreScopes: Set<RestoreScope>? = null,
-        touchedRawTags: Set<String>? = null,
+        // 两者都没有默认值：省略即「全量恢复」是最危险的缺省，调用方必须显式决定
+        // （隐私清理这类无法逐条列举的补丁才允许显式传 null）
+        restoreScopes: Set<RestoreScope>?,
+        touchedRawTags: Set<String>?,
     ): SaveResult
 }

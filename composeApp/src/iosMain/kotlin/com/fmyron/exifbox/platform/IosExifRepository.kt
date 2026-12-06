@@ -8,9 +8,11 @@ import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.RawMetadataTag
 import com.fmyron.exifbox.domain.RestoreScope
+import com.fmyron.exifbox.domain.SaveErrorCodes
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveResult
 import com.fmyron.exifbox.domain.StructuredMetadata
+import com.fmyron.exifbox.domain.usecase.CameraParamFormat
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
@@ -21,6 +23,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.useContents
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -113,7 +116,6 @@ import platform.Photos.PHImageRequestOptionsVersionOriginal
 import platform.Photos.PHPhotoLibrary
 import kotlin.coroutines.resume
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 class IosExifRepository : PlatformExifRepository {
 
@@ -147,41 +149,26 @@ class IosExifRepository : PlatformExifRepository {
         val isLivePhoto = phAsset != null &&
             (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
 
-        val isRaw = isRawFormat(asset.mimeType, asset.fileName)
+        val isRaw = ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName)
 
         val isoList = exifDict?.objectForKey(kCGImagePropertyExifISOSpeedRatings.toKotlinString()) as? List<*>
         val isoValue = (isoList?.firstOrNull() as? NSNumber)?.intValue
 
         val focalLengthStr = (exifDict?.objectForKey(kCGImagePropertyExifFocalLength.toKotlinString()) as? NSNumber)
             ?.doubleValue
-            ?.takeIf { it > 0.0 }
-            ?.let { mm -> "${(mm * 10.0).roundToInt() / 10.0}mm" }
+            ?.let(CameraParamFormat::focalLength)
 
         val flashStr = (exifDict?.objectForKey(kCGImagePropertyExifFlash.toKotlinString()) as? NSNumber)
             ?.intValue
-            ?.let { bits -> if ((bits and 0x1) != 0) appStrings().flashFired else appStrings().flashDidNotFire }
+            ?.let(CameraParamFormat::flash)
 
         val exposureBiasStr = (exifDict?.objectForKey("ExposureBiasValue") as? NSNumber)
             ?.doubleValue
-            ?.let { ev ->
-                val rounded = (ev * 10.0).roundToInt() / 10.0
-                val numStr = if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
-                when {
-                    rounded > 0.0 -> "+$numStr EV"
-                    rounded < 0.0 -> "$numStr EV"
-                    else -> "0 EV"
-                }
-            }
+            ?.let(CameraParamFormat::exposureBias)
 
         val whiteBalanceStr = (exifDict?.objectForKey("WhiteBalance") as? NSNumber)
             ?.intValue
-            ?.let { wb ->
-                when (wb) {
-                    0 -> appStrings().whiteBalanceAuto
-                    1 -> appStrings().whiteBalanceManual
-                    else -> null
-                }
-            }
+            ?.let(CameraParamFormat::whiteBalance)
 
         val creationEpochMs = phAsset?.creationDate?.timeIntervalSince1970?.times(1000.0)?.toLong()
         val modifiedEpochMs = phAsset?.modificationDate?.timeIntervalSince1970?.times(1000.0)?.toLong()
@@ -253,11 +240,11 @@ class IosExifRepository : PlatformExifRepository {
         patch: MetadataPatch,
         mode: SaveMode,
     ): SaveResult = withContext(Dispatchers.IO) {
-        if (isRawFormat(asset.mimeType, asset.fileName)) {
+        if (ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName)) {
             return@withContext SaveResult(
                 assetId = asset.id,
                 success = false,
-                errorCode = "RAW_READ_ONLY",
+                errorCode = SaveErrorCodes.RAW_READ_ONLY,
                 errorMessage = appStrings().rawReadOnlyError(asset.fileName),
             )
         }
@@ -271,7 +258,7 @@ class IosExifRepository : PlatformExifRepository {
                 return@withContext SaveResult(
                     assetId = asset.id,
                     success = false,
-                    errorCode = "READ_ONLY_SHARE_SOURCE",
+                    errorCode = SaveErrorCodes.READ_ONLY_SHARE_SOURCE,
                     errorMessage = appStrings().iosSharedNoAssetError,
                 )
             }
@@ -283,7 +270,7 @@ class IosExifRepository : PlatformExifRepository {
                 SaveResult(
                     assetId = asset.id,
                     success = false,
-                    errorCode = "IOS_WRITE_ERROR",
+                    errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
                     errorMessage = throwable.message ?: appStrings().iosInPlaceWriteFailedError,
                 )
             }
@@ -294,7 +281,7 @@ class IosExifRepository : PlatformExifRepository {
             return@withContext SaveResult(
                 assetId = asset.id,
                 success = false,
-                errorCode = "IOS_EXIF_INPLACE_UNSUPPORTED",
+                errorCode = SaveErrorCodes.IOS_EXIF_INPLACE_UNSUPPORTED,
                 errorMessage = appStrings().inPlaceIosLimitedReason,
             )
         }
@@ -337,7 +324,7 @@ class IosExifRepository : PlatformExifRepository {
             SaveResult(
                 assetId = asset.id,
                 success = false,
-                errorCode = "IOS_WRITE_ERROR",
+                errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
                 errorMessage = throwable.message ?: appStrings().iosSaveNewFailedError,
             )
         }
@@ -354,7 +341,7 @@ class IosExifRepository : PlatformExifRepository {
             ?: return SaveResult(
                 assetId = asset.id,
                 success = false,
-                errorCode = "ASSET_MISSING",
+                errorCode = SaveErrorCodes.ASSET_MISSING,
                 errorMessage = appStrings().iosAssetNotFoundError,
             )
 
@@ -433,18 +420,18 @@ class IosExifRepository : PlatformExifRepository {
                     )
                 }
             },
-            completionHandler = { success, error ->
-                if (cont.isActive) {
-                    cont.resume(
-                        SaveResult(
-                            assetId = assetId,
-                            success = success,
-                            errorCode = if (success) null else "PHOTOKIT_CHANGE_FAILED",
-                            errorMessage = error?.localizedDescription,
-                        ),
-                    )
-                }
-            },
+                    completionHandler = { success, error ->
+                        if (cont.isActive) {
+                            cont.resume(
+                                SaveResult(
+                                    assetId = assetId,
+                                    success = success,
+                                    errorCode = if (success) null else SaveErrorCodes.PHOTOKIT_CHANGE_FAILED,
+                                    errorMessage = error?.localizedDescription,
+                                ),
+                            )
+                        }
+                    },
         )
     }
 
@@ -595,6 +582,9 @@ class IosExifRepository : PlatformExifRepository {
                                 errorPtr.ptr,
                             )
                             if (!copied) {
+                                // ImageIO 失败时会把 CFError 塞进 errorPtr；不释放会泄漏
+                                // （CFBridgingRetain 与 CFRelease 必须配对，见 CONVENTIONS §4）
+                                errorPtr.value?.let { CFRelease(it) }
                                 error(appStrings().iosLosslessWriteFailedError)
                             }
                         } finally {
@@ -747,48 +737,27 @@ class IosExifRepository : PlatformExifRepository {
         appendDict("TIFF", "tiff", tiffDict)
         appendDict("GPS", "exif", gpsDict) { k -> if (k.startsWith("GPS")) "exif:$k" else "exif:GPS$k" }
 
-        list += RawMetadataTag(
-            group = "File/Asset",
-            key = "File:Name",
-            displayValue = asset.fileName,
-            rawValue = asset.fileName,
-            isWritable = false,
-        )
-        list += RawMetadataTag(
-            group = "File/Asset",
-            key = "File:MimeType",
-            displayValue = asset.mimeType,
-            rawValue = asset.mimeType,
-            isWritable = false,
-        )
+        list += fileAssetTag("File:Name", asset.fileName)
+        list += fileAssetTag("File:MimeType", asset.mimeType)
         structured.fileSizeBytes?.let { size ->
-            list += RawMetadataTag(
-                group = "File/Asset",
-                key = "File:SizeBytes",
-                displayValue = size.toString(),
-                rawValue = size.toString(),
-                isWritable = false,
-            )
+            list += fileAssetTag("File:SizeBytes", size.toString())
         }
         structured.assetCreationEpochMs?.let { epoch ->
-            list += RawMetadataTag(
-                group = "File/Asset",
-                key = "Asset:CreationEpochMs",
-                displayValue = epoch.toString(),
-                rawValue = epoch.toString(),
-                isWritable = false,
-            )
+            list += fileAssetTag("Asset:CreationEpochMs", epoch.toString())
         }
-        list += RawMetadataTag(
-            group = "File/Asset",
-            key = "Asset:LivePhoto",
-            displayValue = asset.isLiveOrMotionPhoto.toString(),
-            rawValue = asset.isLiveOrMotionPhoto.toString(),
-            isWritable = false,
-        )
+        list += fileAssetTag("Asset:LivePhoto", asset.isLiveOrMotionPhoto.toString())
 
         return list
     }
+
+    /** File/Asset 维度的只读展示项：不可写、仅随读取结果展示（与 Android 端同构的样板收敛）。 */
+    private fun fileAssetTag(key: String, value: String) = RawMetadataTag(
+        group = "File/Asset",
+        key = key,
+        displayValue = value,
+        rawValue = value,
+        isWritable = false,
+    )
 
     private fun setMetadataString(
         metadata: CGMutableImageMetadataRef,
@@ -849,7 +818,7 @@ class IosExifRepository : PlatformExifRepository {
 
     private fun deviceMetadataPath(name: String): String = when (name) {
         "Make", "Model", "Software", "Artist", "Copyright" -> "tiff:$name"
-        "UserComment" -> "exif:$name"
+        "UserComment", "ImageUniqueID" -> "exif:$name"
         else -> "exifEX:$name"
     }
 
@@ -909,8 +878,5 @@ class IosExifRepository : PlatformExifRepository {
             "xmp:CreatorTool",
             "exif:ImageUniqueID",
         )
-
-        fun isRawFormat(mimeType: String, fileName: String): Boolean =
-            ImageFormatCatalog.isRawFormat(mimeType, fileName)
     }
 }

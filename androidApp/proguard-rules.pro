@@ -42,6 +42,15 @@
 -keep class com.fmyron.exifbox.app.EditorRoute$* { *; }
 
 # --- 第三方 ----------------------------------------------------------------
+# androidx.exifinterface：AndroidExifRepository 用反射按 UTF-8 字节写中文（作者/软件/XMP）。
+# R8 默认会把 ExifAttribute 与两个字段改名（mapping.txt 里是 zl0 / f / t），反射找不到目标后
+# 中文会被 androidx 按 ASCII 写成 `?`（只报警告、不崩溃），因此必须显式保留。
+-keep class androidx.exifinterface.media.ExifInterface$ExifAttribute { *; }
+-keepclassmembers class androidx.exifinterface.media.ExifInterface {
+    *** mAttributes;
+    *** mXmpFromSeparateMarker;
+}
+
 # Compose / Coil / androidx 自带 consumer rules；material-color-utilities 是纯 Java 无反射。
 -dontwarn kotlinx.serialization.**
 -dontnote kotlinx.serialization.**

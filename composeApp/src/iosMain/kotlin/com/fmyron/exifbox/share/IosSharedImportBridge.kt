@@ -6,12 +6,13 @@ import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileModificationDate
+import platform.Foundation.NSMutableArray
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLComponents
 import platform.Foundation.NSURLQueryItem
@@ -26,9 +27,9 @@ import platform.Foundation.timeIntervalSince1970
  * 2. 拉起失败、或用户事后手动打开 App 时，主 App 启动/回前台扫描队列补收（[scanPendingImports]）。
  *
  * 目录里的文件不能立刻删（编辑器还要读它做另存），所以用 NSUserDefaults 记录「已接收」名单。
- * 名单只用于去重（有长度上限），**不再决定文件生死**：早期实现是「先标记已接收、超过上限就删最旧文件」，
- * 批量分享超过上限时最早那批文件会在交付前就被删掉，event 里因此缺图。现在文件由
- * [pruneDeliveredFiles] 按「已交付 + 足够旧」单独清理。
+ * 名单不再按固定条数截断（截断会让 7 天内超过上限的老副本被挤出名单、下次前台扫描复活重投），
+ * 而是由 [pruneDeliveredFiles] 在文件已不存在或超过 TTL 且成功删除后同步从名单移除，
+ * 使名单规模天然与目录里仍在有效期内的副本数一致。
  */
 object IosSharedImportBridge {
 
@@ -36,15 +37,14 @@ object IosSharedImportBridge {
     private const val SHARED_IMPORTS_DIR = "SharedImports"
     private const val HANDLED_FILES_KEY = "shared_import_handled_files"
 
-    /** 去重名单上限：只影响「同一个文件不重复投递」，与文件生命周期无关。 */
-    private const val MAX_DEDUPE_FILES = 100
-
     /** 已交付副本的保留时长（7 天）：给编辑器留足读取/另存时间。 */
     private const val DELIVERED_FILE_TTL_SECONDS = 7.0 * 24 * 60 * 60
 
     private var eventCounter = 0L
-    private val _sharedImportEvents = MutableStateFlow<SharedImportEvent?>(null)
-    val sharedImportEvents: StateFlow<SharedImportEvent?> = _sharedImportEvents.asStateFlow()
+    // 用 Channel 而不是 StateFlow：冷启动时「URL 直达 B」与「前台补收 A」可能先后发事件，
+    // StateFlow 只保留最新值、旧事件会连同「已投递」标记一起丢失；Channel 会在收集器挂载前缓存。
+    private val sharedImportChannel = Channel<SharedImportEvent>(Channel.UNLIMITED)
+    val sharedImportEvents: Flow<SharedImportEvent> = sharedImportChannel.receiveAsFlow()
 
     fun handleIncomingUrl(urlString: String) {
         val components = NSURLComponents.componentsWithString(urlString) ?: return
@@ -108,7 +108,7 @@ object IosSharedImportBridge {
         }
         if (assets.isEmpty()) return
         eventCounter += 1L
-        _sharedImportEvents.value = SharedImportEvent(eventId = eventCounter, assets = assets)
+        sharedImportChannel.trySend(SharedImportEvent(eventId = eventCounter, assets = assets))
     }
 
     private fun importsDirectory(): NSURL? {
@@ -118,38 +118,62 @@ object IosSharedImportBridge {
         return containerUrl.URLByAppendingPathComponent(SHARED_IMPORTS_DIR, isDirectory = true)
     }
 
+    /**
+     * NSUserDefaults 只接受 property-list 对象：Kotlin `List` 不能直接塞进 `setObject(id)`，
+     * 必须先转成 NSArray（否则运行时是未知对象，名单要么崩溃要么读不回，去重直接失效）。
+     */
+    private fun writeHandledFileNames(names: List<String>) {
+        val array = NSMutableArray()
+        names.forEach { array.addObject(it) }
+        NSUserDefaults.standardUserDefaults.setObject(array, forKey = HANDLED_FILES_KEY)
+    }
+
     private fun handledFileNames(): List<String> =
         NSUserDefaults.standardUserDefaults.stringArrayForKey(HANDLED_FILES_KEY)
             ?.filterIsInstance<String>()
             ?: emptyList()
 
     private fun rememberHandled(fileNames: List<String>) {
-        // 只维护去重名单，绝不在淘汰时删文件：淘汰不等于「可以丢」，工作台可能还在读旧副本
+        // 不按固定条数截断：仍在目录里且未过 TTL 的副本必须留在名单里，
+        // 否则被挤出名单后下次 scanPendingImports 会把老照片重新投递一遍。
         val merged = (handledFileNames() + fileNames).distinct()
-        NSUserDefaults.standardUserDefaults.setObject(merged.takeLast(MAX_DEDUPE_FILES), forKey = HANDLED_FILES_KEY)
+        writeHandledFileNames(merged)
     }
 
     /**
-     * 清理已交付且足够旧的副本：只按「在已接收名单里 + 修改时间超过 TTL」判断，
-     * 未交付的文件（不在名单里）永远不动。名单上限与文件生命周期彻底解耦。
+     * 清理已交付且足够旧的副本，并同步压缩去重名单：
+     * - 未交付的文件（不在名单里）永远不动；
+     * - 磁盘上已不存在或已过期并成功删除的条目从名单移除；
+     * - 删除失败的条目保留在名单里，防止下次前台扫描重复投递。
      */
     private fun pruneDeliveredFiles() {
         val importsDir = importsDirectory() ?: return
         val handled = handledFileNames()
         if (handled.isEmpty()) return
+        val fileManager = NSFileManager.defaultManager
         val now = NSDate().timeIntervalSince1970
+        val remaining = mutableListOf<String>()
         handled.forEach { fileName ->
-            val path = importsDir.URLByAppendingPathComponent(fileName)?.path ?: return@forEach
-            val attributes = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
-                ?: return@forEach
-            val modified = attributes[NSFileModificationDate] as? NSDate ?: return@forEach
-            if (now - modified.timeIntervalSince1970 > DELIVERED_FILE_TTL_SECONDS) {
-                try {
-                    NSFileManager.defaultManager.removeItemAtPath(path, null)
+            val path = importsDir.URLByAppendingPathComponent(fileName)?.path
+            if (path == null || !fileManager.fileExistsAtPath(path)) {
+                return@forEach
+            }
+            val attributes = fileManager.attributesOfItemAtPath(path, error = null)
+            val modified = attributes?.get(NSFileModificationDate) as? NSDate
+            if (modified != null && now - modified.timeIntervalSince1970 > DELIVERED_FILE_TTL_SECONDS) {
+                val removed = try {
+                    fileManager.removeItemAtPath(path, null)
                 } catch (_: Throwable) {
-                    // 删不掉就留着，下次进前台再试；宁可不删，也不能误删还要用的副本
+                    false
+                }
+                if (removed || !fileManager.fileExistsAtPath(path)) {
+                    return@forEach
                 }
             }
+            remaining += fileName
+        }
+        if (remaining.size != handled.size) {
+            writeHandledFileNames(remaining)
         }
     }
 

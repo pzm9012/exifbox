@@ -25,6 +25,17 @@ object ExifDateTimeUtils {
 
     private val OFFSET_REGEX = Regex("""^([+-])(\d{2}):(\d{2})$""")
 
+    /**
+     * 拍摄时间回退链：显式输入 → DateTimeOriginal → Digitized → DateTime。
+     * 展示（重命名预览）与写回（另存改名、MediaStore 时间戳）共用，避免三处各写一份顺序漂移。
+     */
+    fun pickCaptureTime(
+        explicit: String?,
+        dateTimeOriginal: String?,
+        digitized: String?,
+        modify: String?,
+    ): String? = explicit ?: dateTimeOriginal ?: digitized ?: modify
+
     fun parse(exifString: String?): ExifDateTimeParts? {
         val raw = exifString?.trim() ?: return null
         val match = EXIF_DATE_TIME_REGEX.matchEntire(raw) ?: return null

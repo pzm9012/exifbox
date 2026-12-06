@@ -59,8 +59,6 @@ data class BatchTimePlanResult(
     val dateTimes: Map<String, String>,
     val skippedAssetIds: List<String>,
 ) {
-    val appliedCount: Int get() = dateTimes.size
-
     val skippedCount: Int get() = skippedAssetIds.size
 }
 

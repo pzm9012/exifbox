@@ -41,6 +41,7 @@ class ExifClonePlannerTest {
             RawMetadataTag("EXIF", "OffsetTimeOriginal", "+08:00", "+08:00", true),
             RawMetadataTag("EXIF", "OffsetTimeDigitized", "+08:00", "+08:00", true),
             RawMetadataTag("EXIF", "OffsetTime", "+08:00", "+08:00", true),
+            RawMetadataTag("EXIF", "ImageUniqueID", "0123456789abcdef", "0123456789abcdef", true),
             RawMetadataTag("GPS", "GPSLatitude", "39/1,54/1,1512/100", "39/1,54/1,1512/100", true),
             RawMetadataTag("XMP", "Xmp", "<xmp/>", "<xmp/>", true),
             RawMetadataTag("File/Asset", "FileName", "IMG_001.jpg", "IMG_001.jpg", false),
@@ -71,6 +72,8 @@ class ExifClonePlannerTest {
         assertFalse("OffsetTimeOriginal" in ids)
         assertFalse("OffsetTimeDigitized" in ids)
         assertFalse("OffsetTime" in ids)
+        // 唯一影像 ID 是「身份」不是可复用参数：克隆过去等于伪造来源
+        assertFalse("ImageUniqueID" in ids)
         assertFalse("GPSLatitude" in ids)
         assertFalse("Xmp" in ids)
         assertFalse("FileName" in ids)

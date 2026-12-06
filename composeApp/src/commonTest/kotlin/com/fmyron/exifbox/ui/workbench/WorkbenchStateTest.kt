@@ -293,7 +293,6 @@ class WorkbenchStateTest {
                 privacyOptions = setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.DEVICE),
             ),
         )
-        assertEquals("位置、设备与软件", multiPrivacy.privacyCleanLabel())
         assertTrue(multiPrivacy.hasPrivacyPending)
         assertTrue(multiPrivacy.pendingPatch.clearsLocationMetadata())
         assertTrue(multiPrivacy.pendingPatch.clearsDeviceMetadata())

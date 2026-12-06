@@ -13,7 +13,6 @@ object ZhStrings : AppStrings {
     override val restore = "还原"
     override val settings = "设置"
     override val about = "关于"
-    override val unknownError = "未知错误"
     override val justNow = "刚刚"
     override val unset = "未设置"
     override val multipleValues = "多个值"
@@ -240,11 +239,6 @@ object ZhStrings : AppStrings {
     override val softwareDialogSummary = "对应 EXIF / TIFF 的处理软件（Software）字段，留空或点击清除可移除。"
     override val softwareDialogLabel = "软件名称"
 
-    override val privacyLabelAll = "全部元数据"
-    override val privacyLabelLocation = "位置"
-    override val privacyLabelTime = "时间"
-    override val privacyLabelDevice = "设备与软件"
-    override val privacyLabelSeparator = "、"
     override val inPlaceNoPhotosReason = "请先选择照片"
     override val inPlaceReadOnlyReason = "当前含只读分享来源或不支持原地写的格式，已禁用"
     override val inPlaceMotionPhotoAllClearReason = "动态照片清理全部元数据可能影响尾部视频流，请改用存为新图或分项清理"
@@ -281,6 +275,10 @@ object ZhStrings : AppStrings {
         append("读取照片失败")
         if (failedCount > 0) append("（$failedCount 张）")
         firstError?.let { append("：$it") }
+    }
+    override fun photoPickerFailedToast(detail: String?): String = buildString {
+        append("打开选图失败")
+        detail?.takeIf { it.isNotBlank() }?.let { append("：$it") }
     }
     override fun loadedPhotosStatus(append: Boolean, loadedCount: Int, failedCount: Int, firstError: String?): String =
         buildString {
@@ -329,6 +327,9 @@ object ZhStrings : AppStrings {
     override val skippedNoTimeError = "未匹配到时间且无其他待写入修改"
     override fun saveCancelledStatus(successCount: Int) = "已取消保存，此前已完成 $successCount 张"
     override val restoreLocationUnavailableWarning = "定位未能恢复：读取原图时未授予媒体位置权限，无法读取原坐标"
+    override fun refreshFailedWarning(count: Int) = "有 $count 张照片刷新最新状态失败，页面显示的可能不是最新值"
+    override val mediaStoreTimestampSyncWarning = "写入成功，但相册拍摄时间同步失败，相册排序可能暂时不变"
+    override val nonAsciiFallbackWarning = "写入成功，但部分非 ASCII 文本（如中文）可能被写成 ?"
     override fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,

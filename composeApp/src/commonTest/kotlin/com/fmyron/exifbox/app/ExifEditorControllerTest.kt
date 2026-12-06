@@ -3,6 +3,7 @@ package com.fmyron.exifbox.app
 import com.fmyron.exifbox.domain.MetadataPatch
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
+import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.RestoreScope
 import com.fmyron.exifbox.domain.SaveMode
@@ -27,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ExifEditorControllerTest {
@@ -53,18 +55,24 @@ class ExifEditorControllerTest {
         var pendingReadGate: CompletableDeferred<Unit>? = null
         var nextReadAction: ((PhotoAssetRef) -> Unit)? = null
         var pendingApplyGate: CompletableDeferred<Unit>? = null
+        var pendingPermissionGate: CompletableDeferred<Unit>? = null
+        var permissionError: Throwable? = null
         var grantWritePermission: Boolean = true
         var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
+        var nextRestoreAction: ((PhotoAssetRef) -> Unit)? = null
         val lastAppliedModes = mutableListOf<SaveMode>()
         val requestedPermissionModes = mutableListOf<SaveMode>()
         val lastRestoreScopes = mutableMapOf<String, Set<RestoreScope>?>()
     val lastRestoreTags = mutableMapOf<String, Set<String>?>()
+
+        var lastCloudProgressCallback: ((Float) -> Unit)? = null
 
         override suspend fun readMetadata(
             asset: PhotoAssetRef,
             onCloudDownloadProgress: ((Float) -> Unit)?,
         ): PhotoMetadataBundle {
             readCalls += 1
+            lastCloudProgressCallback = onCloudDownloadProgress
             nextReadAction?.invoke(asset)
             pendingReadGate?.await()
             return PhotoMetadataBundle(
@@ -77,6 +85,8 @@ class ExifEditorControllerTest {
         override suspend fun requestWritePermission(assets: List<PhotoAssetRef>, mode: SaveMode): Boolean {
             writePermissionCalls += 1
             requestedPermissionModes += mode
+            pendingPermissionGate?.await()
+            permissionError?.let { throw it }
             return grantWritePermission
         }
 
@@ -101,6 +111,7 @@ class ExifEditorControllerTest {
             restoreCalls += 1
             lastRestoreScopes[asset.id] = restoreScopes
             lastRestoreTags[asset.id] = touchedRawTags
+            nextRestoreAction?.invoke(asset)
             return SaveResult(assetId = asset.id, success = true)
         }
     }
@@ -113,10 +124,19 @@ class ExifEditorControllerTest {
         canModifyOriginal = true,
     )
 
-    private fun newController(repo: FakeExifRepository): ExifEditorController {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        return ExifEditorController(repository = repo, scope = scope)
-    }
+    /** 测试控制器统一入口：Unconfined 让挂起调用同步跑完，避免每个用例各写一遍 scope。 */
+    private fun newController(
+        repository: FakeExifRepository,
+        initialPickerMode: PhotoPickerMode = PhotoPickerMode.APPLICATION,
+        initialSaveModePreference: SaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+        onShowToast: (String) -> Unit = {},
+    ): ExifEditorController = ExifEditorController(
+        repository = repository,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        initialPickerMode = initialPickerMode,
+        initialSaveModePreference = initialSaveModePreference,
+        onShowToast = onShowToast,
+    )
 
     @Test
     fun ignoresRepeatedPhotoPickerWhileLoading() {
@@ -246,10 +266,8 @@ class ExifEditorControllerTest {
     fun rememberedSaveModeSkipsSheetAndEmitsToast() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
             onShowToast = { toasts += it },
         )
@@ -282,10 +300,8 @@ class ExifEditorControllerTest {
     fun toastReportsBatchFailurePermissionDeniedAndSafRenameUriRefresh() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             onShowToast = { toasts += it },
         )
 
@@ -334,10 +350,8 @@ class ExifEditorControllerTest {
     fun surfacesRenameWarningInsteadOfSilentSuccess() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             onShowToast = { toasts += it },
         )
 
@@ -390,7 +404,7 @@ class ExifEditorControllerTest {
     }
 
     @Test
-    fun loadAssetsPropagatesCancellationExceptionWithoutSwallowing() {
+    fun loadAssetsCancellationStopsBatchResetsGuardAndSkipsNavigation() {
         val repo = FakeExifRepository()
         repo.nextReadAction = { a ->
             if (a.id == "1") throw CancellationException("cancelled")
@@ -399,9 +413,10 @@ class ExifEditorControllerTest {
         var loadedCalled = false
 
         controller.loadAssets(listOf(asset("1"), asset("2")), onLoaded = { loadedCalled = true })
-        // 取消后不应继续读取第 2 张，也不应触发 onLoaded 导航副作用
+        // 取消后不应继续读取第 2 张，也不应触发 onLoaded 导航副作用；isProcessing 必须复位
         assertEquals(1, repo.readCalls)
         assertFalse(loadedCalled)
+        assertFalse(controller.state.isProcessing)
     }
 
     @Test
@@ -439,10 +454,8 @@ class ExifEditorControllerTest {
     fun cloneExifSelectsTargetFromGalleryAndAppliesPatchWithSaveSheet() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
             initialSaveModePreference = SaveModePreference.ASK_EVERY_TIME,
             onShowToast = { toasts += it },
@@ -494,10 +507,8 @@ class ExifEditorControllerTest {
     fun cloneExifRespectsSaveAsNewPreferenceWithoutPrompt() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             initialSaveModePreference = SaveModePreference.SAVE_AS_NEW,
             onShowToast = { toasts += it },
         )
@@ -515,7 +526,9 @@ class ExifEditorControllerTest {
         )
         assertFalse(controller.showCloneSaveSheet)
         assertTrue(completed)
-        assertEquals(0, repo.writePermissionCalls)
+        // 另存新图同样要申请写权限：Android 8/9 向 MediaStore 插入新图需要 WRITE_EXTERNAL_STORAGE
+        assertEquals(1, repo.writePermissionCalls)
+        assertEquals(listOf(SaveMode.SAVE_AS_NEW), repo.requestedPermissionModes)
         assertEquals(listOf(SaveMode.SAVE_AS_NEW), repo.lastAppliedModes)
         assertEquals(listOf("克隆成功"), toasts)
     }
@@ -524,10 +537,8 @@ class ExifEditorControllerTest {
     fun cloneExifRejectsOrFiltersTargetSameAsSourcePhoto() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
             onShowToast = { toasts += it },
         )
@@ -559,10 +570,8 @@ class ExifEditorControllerTest {
     fun cloneExifRecoversProcessingFlagOnUnexpectedExceptionAndClearsOnSharedImport() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
             initialSaveModePreference = SaveModePreference.ASK_EVERY_TIME,
             onShowToast = { toasts += it },
@@ -591,10 +600,8 @@ class ExifEditorControllerTest {
     @Test
     fun cloneExifAllowsIosInPlaceOnlyForTimeOrLocationAndPreservesSelectedItemIds() {
         val iosRepo = FakeExifRepository(supportsInPlaceExifEdit = false)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = iosRepo,
-            scope = scope,
             initialPickerMode = com.fmyron.exifbox.domain.PhotoPickerMode.APPLICATION,
             initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
         )
@@ -629,10 +636,8 @@ class ExifEditorControllerTest {
     fun saveRecoversProcessingFlagOnUnexpectedException() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             onShowToast = { toasts += it },
         )
         controller.loadAssets(listOf(asset("1")), onLoaded = {})
@@ -652,22 +657,10 @@ class ExifEditorControllerTest {
     }
 
     @Test
-    fun loadAssetsResetsProcessingFlagOnCancellation() {
-        val repo = FakeExifRepository()
-        repo.nextReadAction = { throw CancellationException("cancelled") }
-        val controller = newController(repo)
-
-        controller.loadAssets(listOf(asset("1")), onLoaded = {})
-        assertFalse(controller.state.isProcessing)
-    }
-
-    @Test
     fun cloneExifSkipsTargetWhenPreWriteSnapshotReadFails() {
         val repo = FakeExifRepository()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = ExifEditorController(
+        val controller = newController(
             repository = repo,
-            scope = scope,
             initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
         )
         controller.loadAssets(listOf(asset("src")), onLoaded = {})
@@ -760,7 +753,8 @@ class ExifEditorControllerTest {
 
         val tags = repo.lastRestoreTags["1"]
         assertNotNull(tags)
-        assertEquals(ExifTagCatalog.TIME_TAG_NAMES, tags)
+        // 写时间只会落这三个字段（OffsetTime*/SubSec* 从未写回，不该进入撤销面）
+        assertEquals(setOf("DateTimeOriginal", "DateTimeDigitized", "DateTime"), tags)
         assertFalse("Artist" in tags)
         assertFalse("Software" in tags)
     }
@@ -792,5 +786,444 @@ class ExifEditorControllerTest {
         // 撤销成功后必须重读选区里的照片，否则编辑页继续显示撤销前的旧值
         assertEquals(readsBeforeRestore + 1, repo.readCalls)
         assertTrue(controller.state.historyBatches.first().reverted)
+    }
+
+    @Test
+    fun suspendedSystemPickerBlocksReentry() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        val pickGate = CompletableDeferred<Unit>()
+        var pickerCalls = 0
+        val picker = object : PlatformPhotoPicker {
+            override suspend fun pickPhotos(): List<PhotoAssetRef> {
+                pickerCalls += 1
+                pickGate.await()
+                return listOf(asset("1"))
+            }
+        }
+
+        controller.openPhotoPicker(
+            append = false,
+            photoPicker = picker,
+            hasGallerySource = false,
+            onOpenGallery = {},
+            onLoaded = {},
+        )
+        // 挂起窗口内 isProcessing 必须已置位：再次选图应被守卫拦下（此前该窗口完全不设防）
+        assertTrue(controller.state.isProcessing)
+        controller.openPhotoPicker(
+            append = false,
+            photoPicker = picker,
+            hasGallerySource = false,
+            onOpenGallery = {},
+            onLoaded = {},
+        )
+        assertEquals(1, pickerCalls)
+
+        pickGate.complete(Unit)
+        assertFalse(controller.state.isProcessing)
+        assertEquals(listOf("1"), controller.state.selectedBundles.map { it.asset.id })
+    }
+
+    @Test
+    fun cloneBatchRecordsRestoreTagsToNarrowUndo() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(assets = listOf(asset("dst")), onPopGallery = {}, onLoaded = {})
+
+        controller.requestApplyClone(MetadataPatch(newArtist = "张三"), onComplete = {})
+        assertTrue(controller.showCloneSaveSheet)
+        controller.confirmCloneSave(SaveMode.MODIFY_ORIGINAL, onComplete = {})
+
+        // 克隆批次必须与保存路径同源地记录 restoreTags：
+        // 否则撤销时按「快照全部可写标签」回写，覆盖后续批次改过的字段
+        val batch = controller.state.historyBatches.first()
+        assertEquals(setOf("Artist"), batch.restoreTags["dst"])
+        assertEquals(setOf(RestoreScope.TAGS), batch.restoreScopes["dst"])
+
+        controller.restoreBatch(batch)
+        assertEquals(setOf("Artist"), repo.lastRestoreTags["dst"])
+    }
+
+    @Test
+    fun cloneUnexpectedExceptionKeepsWrittenPhotosInHistory() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = newController(
+            repository = repo,
+            initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL,
+            onShowToast = { toasts += it },
+        )
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(
+            assets = listOf(asset("dst1"), asset("dst2")),
+            onPopGallery = {},
+            onLoaded = {},
+        )
+
+        repo.nextApplyResult = { a, _, _ ->
+            if (a.id == "dst1") SaveResult(assetId = a.id, success = true) else error("disk full")
+        }
+        // MODIFY_ORIGINAL 偏好直接进入写入：dst1 成功、dst2 抛未预期异常
+        controller.requestApplyClone(MetadataPatch(newArtist = "李四"), onComplete = {})
+
+        // 未预期异常也要落成失败结果：已写入的 dst1 必须进历史，不能整批丢账
+        assertFalse(controller.state.isProcessing)
+        assertEquals(2, repo.applyPatchCalls)
+        assertEquals(1, controller.state.historyBatches.size)
+        assertEquals(listOf("dst1"), controller.state.historyBatches.first().snapshots.map { it.asset.id })
+        assertTrue(toasts.last().contains("克隆失败"))
+    }
+
+    @Test
+    fun cancelledRepickDrainsQueuedSharedImport() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+
+        val permissionGate = CompletableDeferred<Unit>()
+        repo.pendingPermissionGate = permissionGate
+        var pickerCalls = 0
+        val picker = object : PlatformPhotoPicker {
+            override suspend fun pickPhotos(): List<PhotoAssetRef> {
+                pickerCalls += 1
+                return emptyList() // 用户在重选窗口里直接取消
+            }
+        }
+        // 生产路径：授权成功后立刻拉起重选（iOS 的只读副本只能靠重选拿到可写 PHAsset）
+        controller.requestAlbumAccessAndRepick(
+            onGranted = {
+                controller.openPhotoPicker(
+                    append = false,
+                    photoPicker = picker,
+                    hasGallerySource = false,
+                    onOpenGallery = {},
+                    onLoaded = {},
+                )
+            },
+        )
+        assertTrue(controller.state.isProcessing)
+
+        // 授权挂起期间到达的分享导入先排队
+        controller.handleSharedImport(assets = listOf(asset("shared")), onResetToRoot = {}, onLoaded = {})
+        // 队列里的分享不能提前生效，当前选区保持不动
+        assertEquals(listOf("1"), controller.state.selectedBundles.map { it.asset.id })
+
+        permissionGate.complete(Unit)
+        // 授权成功 → 重选窗口真的打开了（守卫没把它拦下）→ 取消后队列必须立刻放行，
+        // 而不是搁置到下一次保存/加载
+        assertEquals(1, pickerCalls)
+        assertEquals(listOf("shared"), controller.state.selectedBundles.map { it.asset.id })
+        assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun deniedAlbumAccessStillDrainsQueuedSharedImport() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+
+        val permissionGate = CompletableDeferred<Unit>()
+        repo.pendingPermissionGate = permissionGate
+        repo.grantWritePermission = false
+        var granted = false
+        controller.requestAlbumAccessAndRepick(onGranted = { granted = true })
+
+        controller.handleSharedImport(assets = listOf(asset("shared")), onResetToRoot = {}, onLoaded = {})
+        permissionGate.complete(Unit)
+
+        // 用户拒绝授权：不会再有重选窗口，排队的分享导入也要放行
+        assertFalse(granted)
+        assertEquals(listOf("shared"), controller.state.selectedBundles.map { it.asset.id })
+        assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun albumAccessRepickReportsFailureInsteadOfDenied() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = newController(
+            repository = repo,
+            onShowToast = { toasts += it },
+        )
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+
+        // 授权宿主异常要按「失败原因」提示，不能一律当成用户拒绝
+        repo.permissionError = RuntimeException("host crashed")
+        controller.requestAlbumAccessAndRepick(onGranted = {})
+
+        assertEquals("保存失败，host crashed", toasts.last())
+    }
+
+    @Test
+    fun renamedSnapshotFollowsNewUriForUndo() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+        val renamedUri = "content://com.android.externalstorage.documents/document/renamed_1.jpg"
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(assetId = a.id, success = true, newAssetId = renamedUri)
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        // SAF 重命名换了 URI：历史快照必须跟随新 URI，否则撤销回写打到已失效的地址
+        val batch = controller.state.historyBatches.first()
+        assertEquals(renamedUri, batch.snapshots.first().asset.uriOrPath)
+        assertEquals(renamedUri, batch.snapshots.first().asset.id)
+
+        controller.restoreBatch(batch)
+        // 撤销的 scopes/tags 映射按快照（新 URI）键查找，也要能对上
+        assertEquals(renamedUri, repo.lastRestoreScopes.keys.first())
+        assertEquals(setOf("Artist"), repo.lastRestoreTags[renamedUri])
+    }
+
+    @Test
+    fun saveRefreshFailureSurfacesWarningInsteadOfSilence() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = newController(
+            repository = repo,
+            onShowToast = { toasts += it },
+        )
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+
+        // 保存全部成功，但收尾重读失败：必须以警告呈现，不能静默显示旧值
+        repo.nextReadAction = { a -> if (a.id == "1") error("refresh boom") }
+        repo.nextApplyResult = { a, _, _ -> SaveResult(assetId = a.id, success = true) }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        assertTrue(controller.state.statusMessage.orEmpty().contains("刷新"))
+        assertTrue(toasts.last().contains("刷新"))
+    }
+
+    @Test
+    fun restorePermissionDeniedLeavesBatchPending() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val batch = controller.state.historyBatches.first()
+
+        repo.grantWritePermission = false
+        controller.restoreBatch(batch)
+
+        // 拒权时一张都没恢复：批次不能标记为已撤销，否则用户再也点不了重试
+        assertEquals(0, repo.restoreCalls)
+        assertFalse(controller.state.historyBatches.first().reverted)
+        assertFalse(controller.state.isProcessing)
+        assertTrue(controller.state.statusMessage.orEmpty().contains("未获得写入权限"))
+    }
+
+    @Test
+    fun restoreContinuesAfterUnexpectedExceptionAndMarksPartial() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1"), asset("2")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val batch = controller.state.historyBatches.first()
+
+        // 第一张抛未预期异常：不能中断整批，第二张仍要恢复，且批次不能被标成「已撤销」
+        repo.nextRestoreAction = { a -> if (a.id == "1") error("restore boom") }
+        controller.restoreBatch(batch)
+
+        assertEquals(2, repo.restoreCalls)
+        assertFalse(controller.state.historyBatches.first().reverted)
+        assertFalse(controller.state.isProcessing)
+        assertTrue(controller.state.statusMessage.orEmpty().contains("撤销部分失败"))
+    }
+
+    @Test
+    fun renameInLaterBatchMigratesEarlierBatchUriForUndo() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+
+        // Batch 1：修改作者（此时还是旧 URI）
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        // Batch 2：保存并触发 SAF 重命名换了新 URI
+        val renamedUri = "content://com.android.externalstorage.documents/document/renamed_1.jpg"
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(assetId = a.id, success = true, newAssetId = renamedUri)
+        }
+        controller.applySoftware("ExifBox")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        // 撤销更早的 Batch 1 时，快照和 restoreScopes/restoreTags 都必须已迁移到新 URI
+        val earlierBatch = controller.state.historyBatches.last()
+        assertEquals(renamedUri, earlierBatch.snapshots.single().asset.uriOrPath)
+        assertEquals(renamedUri, earlierBatch.snapshots.single().asset.id)
+        controller.restoreBatch(earlierBatch)
+
+        assertEquals(renamedUri, repo.lastRestoreScopes.keys.first())
+        assertEquals(setOf("Artist"), repo.lastRestoreTags[renamedUri])
+    }
+
+    @Test
+    fun saveAsNewDoesNotRetargetEarlierHistory() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+
+        // Batch 1：修改原图作者
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val originalSnapshot = controller.state.historyBatches.first().snapshots.single().asset
+        val originalUri = originalSnapshot.uriOrPath
+        val originalId = originalSnapshot.id
+
+        // 另存为新图：仓库返回副本 URI（Android 与 iOS 都这样返回 newAssetId）
+        repo.nextApplyResult = { a, _, _ ->
+            SaveResult(assetId = a.id, success = true, newAssetId = "content://media/external/images/media/999")
+        }
+        controller.applySoftware("ExifBox")
+        controller.confirmSave(SaveMode.SAVE_AS_NEW)
+
+        // 另存不改原图：历史批次的撤销目标必须仍是原图，不能被迁到副本上
+        val batch = controller.state.historyBatches.first()
+        assertEquals(originalUri, batch.snapshots.single().asset.uriOrPath)
+        assertEquals(originalId, batch.snapshots.single().asset.id)
+    }
+
+    @Test
+    fun lateCloudDownloadProgressAfterCompletionOrCancelIsIgnored() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+
+        // 1. 加载完成后晚到的进度回调不能把 cloudDownloadProgress 写回非空
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        assertEquals(null, controller.state.cloudDownloadProgress)
+        repo.lastCloudProgressCallback?.invoke(0.95f)
+        assertEquals(null, controller.state.cloudDownloadProgress)
+
+        // 2. 加载取消后晚到的进度回调同样必须被旧令牌拦截
+        repo.nextReadAction = { throw CancellationException("cancelled") }
+        controller.loadAssets(listOf(asset("2")), onLoaded = {})
+        assertEquals(null, controller.state.cloudDownloadProgress)
+        repo.lastCloudProgressCallback?.invoke(0.5f)
+        assertEquals(null, controller.state.cloudDownloadProgress)
+    }
+
+    @Test
+    fun cancelledBatchPlanFreezesRemainingTimesForRetry() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1"), asset("2"), asset("3")), onLoaded = {})
+        controller.applyBatchTimePlan(
+            BatchTimePlan(mode = BatchTimeMode.SEQUENTIAL, baseDateTime = "2026:01:01 12:00:00", stepSeconds = 10),
+        )
+
+        val applied = mutableMapOf<String, String?>()
+        repo.nextApplyResult = { a, patch, _ ->
+            applied[a.id] = patch.newDateTimeOriginal
+            if (a.id == "2") throw CancellationException("cancelled")
+            SaveResult(assetId = a.id, success = true)
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        // 第 1 张已写入；取消后选区保留 2、3
+        assertEquals(listOf("2", "3"), controller.state.selectedBundles.map { it.asset.id })
+
+        repo.nextApplyResult = { a, patch, _ ->
+            applied[a.id] = patch.newDateTimeOriginal
+            SaveResult(assetId = a.id, success = true)
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        // 重试必须继续用原来的序号：2 → 12:00:10、3 → 12:00:20，不能从基准重新编号和已写入的第 1 张撞时间
+        assertEquals("2026:01:01 12:00:00", applied["1"])
+        assertEquals("2026:01:01 12:00:10", applied["2"])
+        assertEquals("2026:01:01 12:00:20", applied["3"])
+    }
+
+    @Test
+    fun cloneCancellationKeepsWrittenPhotosAndClearsStaleStatus() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo, initialSaveModePreference = SaveModePreference.MODIFY_ORIGINAL)
+        controller.loadAssets(listOf(asset("src")), onLoaded = {})
+        controller.openCloneExif()
+        controller.openCloneTargetPicker(photoPicker = null, hasGallerySource = true, onOpenGallery = {})
+        controller.consumeGallerySelection(
+            assets = listOf(asset("dst1"), asset("dst2")),
+            onPopGallery = {},
+            onLoaded = {},
+        )
+
+        repo.nextApplyResult = { a, _, _ ->
+            if (a.id == "dst2") throw CancellationException("cancelled")
+            SaveResult(assetId = a.id, success = true)
+        }
+        controller.requestApplyClone(MetadataPatch(newArtist = "李四"), onComplete = {})
+
+        // 取消后已写入的 dst1 要留在历史里，且不能停在「正在克隆…」的文案上
+        assertEquals(1, controller.state.historyBatches.size)
+        assertEquals(listOf("dst1"), controller.state.historyBatches.first().snapshots.map { it.asset.id })
+        assertNull(controller.state.statusMessage)
+        assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun sharedImportEventIsHandledOnlyOncePerEventId() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+
+        controller.handleSharedImport(listOf(asset("a")), onResetToRoot = {}, onLoaded = {}, eventId = 7L)
+        assertEquals(listOf("a"), controller.state.selectedBundles.map { it.asset.id })
+
+        // 用户在会话里继续编辑
+        controller.applyArtist("Alice")
+
+        // 切主题等重组会重放同一事件：不能静默重置当前编辑会话
+        controller.handleSharedImport(listOf(asset("a")), onResetToRoot = {}, onLoaded = {}, eventId = 7L)
+        assertEquals("Alice", controller.state.pendingPatch.newArtist)
+        assertEquals(listOf("a"), controller.state.selectedBundles.map { it.asset.id })
+
+        // 新事件仍然照常接管
+        controller.handleSharedImport(listOf(asset("b")), onResetToRoot = {}, onLoaded = {}, eventId = 8L)
+        assertEquals(listOf("b"), controller.state.selectedBundles.map { it.asset.id })
+    }
+
+    @Test
+    fun saveAsNewPermissionDenialKeepsSelectionAndClearsProcessing() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = newController(repo, onShowToast = { toasts += it })
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+
+        repo.grantWritePermission = false
+        controller.confirmSave(SaveMode.SAVE_AS_NEW)
+
+        assertEquals(listOf(SaveMode.SAVE_AS_NEW), repo.requestedPermissionModes)
+        assertEquals(0, repo.applyPatchCalls)
+        assertFalse(controller.state.isProcessing)
+        assertEquals("保存失败，未获得写入相册的权限", toasts.last())
+    }
+
+    @Test
+    fun restoreCancellationKeepsBatchPendingAndResetsProcessing() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1"), asset("2")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val batch = controller.state.historyBatches.first()
+
+        // 第一张撤销时被取消：不能把整批标记成「已撤销」，守卫也要复位
+        repo.nextRestoreAction = { a -> if (a.id == "1") throw CancellationException("cancelled") }
+        controller.restoreBatch(batch)
+
+        assertEquals(1, repo.restoreCalls)
+        assertFalse(controller.state.historyBatches.first().reverted)
+        assertFalse(controller.state.isProcessing)
     }
 }

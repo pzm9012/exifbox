@@ -149,7 +149,7 @@ exifbox/
 
 | 类型 | 作用 |
 | --- | --- |
-| `PhotoAssetRef` | 照片引用：`id` / `uriOrPath` / `fileName` / `mimeType` / `canModifyOriginal` / `isLiveOrMotionPhoto` / `isCloudAsset` / `bucketName` / `bucketId` |
+| `PhotoAssetRef` | 照片引用：`id` / `uriOrPath` / `fileName` / `mimeType` / `canModifyOriginal` / `isLiveOrMotionPhoto` / `bucketName` / `bucketId` |
 | `StructuredMetadata` | 结构化摘要（时间、时区、WGS-84 经纬度、相机/镜头/曝光/尺寸/体积/方向） |
 | `RawMetadataTag` | 原始 Tag（`group` / `key` / `displayValue` / `rawValue` / `isWritable`） |
 | `PhotoMetadataBundle` | 上述两者的组合，界面与撤销快照的基本单位 |

@@ -21,7 +21,6 @@ interface AppStrings {
     val restore: String
     val settings: String
     val about: String
-    val unknownError: String
     val justNow: String
     val unset: String
     val multipleValues: String
@@ -230,11 +229,6 @@ interface AppStrings {
     val softwareDialogLabel: String
 
     // --- WorkbenchState 展示与校验 ---
-    val privacyLabelAll: String
-    val privacyLabelLocation: String
-    val privacyLabelTime: String
-    val privacyLabelDevice: String
-    val privacyLabelSeparator: String
     val inPlaceNoPhotosReason: String
     val inPlaceReadOnlyReason: String
     val inPlaceMotionPhotoAllClearReason: String
@@ -269,6 +263,9 @@ interface AppStrings {
     // --- Controller 状态与 Toast ---
     fun loadingPhotosStatus(count: Int): String
     fun loadPhotosFailedStatus(failedCount: Int, firstError: String?): String
+
+    /** 选择器宿主本身抛异常（不是「没读到照片」）：带上原因，避免误报「1 张读取失败」。 */
+    fun photoPickerFailedToast(detail: String?): String
     fun loadedPhotosStatus(append: Boolean, loadedCount: Int, failedCount: Int, firstError: String?): String
     val cloneTargetSameAsSourceToast: String
     val cloneTargetAutoExcludedToast: String
@@ -291,6 +288,15 @@ interface AppStrings {
     val skippedNoTimeError: String
     fun saveCancelledStatus(successCount: Int): String
     val restoreLocationUnavailableWarning: String
+
+    /** 收尾重读失败（写入已完成但页面拿不到最新值）的警告；不能静默当成成功。 */
+    fun refreshFailedWarning(count: Int): String
+
+    /** EXIF 已写成功但 MediaStore 拍摄时间 / 文件 mtime 同步失败的警告。 */
+    val mediaStoreTimestampSyncWarning: String
+
+    /** UTF-8 反射写入不可用、非 ASCII 文本按 ASCII 降级写入的警告。 */
+    val nonAsciiFallbackWarning: String
     fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,

@@ -89,7 +89,7 @@ fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIV
         .objectForInfoDictionaryKey("CFBundleShortVersionString") as? String
         ?: "0.1.0"
     return ComposeUIViewController {
-        val incomingEvent by IosSharedImportBridge.sharedImportEvents.collectAsState()
+        val incomingEvent by IosSharedImportBridge.sharedImportEvents.collectAsState(initial = null)
         val userDefaults = remember { NSUserDefaults.standardUserDefaults }
         var showWelcome by remember {
             mutableStateOf(!userDefaults.boolForKey("welcome_dialog_shown"))

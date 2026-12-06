@@ -4,7 +4,6 @@ package com.fmyron.exifbox.picker
 
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
-import com.fmyron.exifbox.platform.IosExifRepository
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -94,7 +93,7 @@ class IosPhotoPicker : PlatformPhotoPicker {
                 val fileName = resource?.originalFilename ?: "photo_${assetId.take(8)}.jpg"
                 val mimeType = utiToMimeType(resource?.uniformTypeIdentifier, fileName)
                 val isLive = (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
-                val isRaw = IosExifRepository.isRawFormat(mimeType, fileName)
+                val isRaw = ImageFormatCatalog.isRawFormat(mimeType, fileName)
 
                 resolved += PhotoAssetRef(
                     id = assetId,

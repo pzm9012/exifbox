@@ -13,7 +13,6 @@ object EnStrings : AppStrings {
     override val restore = "Restore"
     override val settings = "Settings"
     override val about = "About"
-    override val unknownError = "Unknown error"
     override val justNow = "Just now"
     override val unset = "Not set"
     override val multipleValues = "Multiple values"
@@ -242,11 +241,6 @@ object EnStrings : AppStrings {
     override val softwareDialogSummary = "Maps to the EXIF / TIFF Software tag. Leave blank or tap Clear to remove."
     override val softwareDialogLabel = "Software name"
 
-    override val privacyLabelAll = "All Metadata"
-    override val privacyLabelLocation = "Location"
-    override val privacyLabelTime = "Date & Time"
-    override val privacyLabelDevice = "Device & Software"
-    override val privacyLabelSeparator = ", "
     override val inPlaceNoPhotosReason = "Select photos first"
     override val inPlaceReadOnlyReason = "Contains read-only shared items or formats that don't support in-place edits"
     override val inPlaceMotionPhotoAllClearReason = "Clearing all metadata in-place on Motion Photos may affect embedded video; use Save as New or selective cleanup"
@@ -283,6 +277,10 @@ object EnStrings : AppStrings {
         append("Failed to read photos")
         if (failedCount > 0) append(" ($failedCount)")
         firstError?.let { append(": $it") }
+    }
+    override fun photoPickerFailedToast(detail: String?): String = buildString {
+        append("Couldn't open the photo picker")
+        detail?.takeIf { it.isNotBlank() }?.let { append(": $it") }
     }
     override fun loadedPhotosStatus(append: Boolean, loadedCount: Int, failedCount: Int, firstError: String?): String =
         buildString {
@@ -332,6 +330,10 @@ object EnStrings : AppStrings {
     override fun saveCancelledStatus(successCount: Int) = "Save cancelled; $successCount photo(s) were already written"
     override val restoreLocationUnavailableWarning =
         "Location not restored: media location permission was unavailable when the original was read"
+    override fun refreshFailedWarning(count: Int) = "$count photo(s) failed to refresh; displayed values may be stale"
+    override val mediaStoreTimestampSyncWarning =
+        "Saved, but syncing the album capture time failed; gallery order may not update yet"
+    override val nonAsciiFallbackWarning = "Saved, but some non-ASCII text (e.g. Chinese) may have been written as ?"
     override fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,

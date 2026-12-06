@@ -87,5 +87,7 @@ object ExifTagCatalog {
         "Artist",
         "Copyright",
         "UserComment",
+        // 机身生成的唯一影像 ID：隐私清理按设备信息清除，克隆时必须排除（否则等于把源图身份复制给别的照片）
+        "ImageUniqueID",
     )
 }
