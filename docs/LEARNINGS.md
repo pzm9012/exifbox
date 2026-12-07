@@ -351,7 +351,7 @@
 **G19. 主题切换会重建 `content` 子树，主题内的 `LaunchedEffect` 会重跑**
 现象：切 Miuix / Material / COUI 后，上一次系统分享导入的照片被重新导入一遍，当前编辑会话被重置且没有「放弃修改」确认。
 原因：`ExifBoxTheme` 是三个互斥分支，`content()` 的调用点在切换时从一棵子树搬到另一棵，整棵子树被销毁重建；`LaunchedEffect(sharedImportEvent.eventId)` 虽然 key 未变，但作为新组合重新启动。而事件源（Android 的 `mutableStateOf` / iOS 的 `StateFlow`）消费后不清空，事件常驻，于是重放。
-做法：事件消费侧按 `eventId` 幂等（本次实现），或把消费逻辑提到主题作用域之外；长期应让事件源在消费后清空（iOS 已改 `Channel`，天然只能取一次）。
+做法（2026-12-07 改为结构修复，幂等只作兜底）：把分享事件消费与导航动作一起放在 `ExifBoxTheme` 之外——主题切换只重建 UI，不再重跑消费；事件源消费后清空（Android 回调 `onSharedImportConsumed`，iOS 的 `Channel` 天然只能取一次）；Android 另给启动 Intent 打「已消费」标记，配置变更重建 Activity 时不会用同一个 Intent 再导入一次（进程被杀后系统重建的 Intent 不带标记，冷启动恢复导入不受影响）。
 
 ## H. Compose 性能
 

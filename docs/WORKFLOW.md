@@ -115,6 +115,8 @@ open ExifBox.xcodeproj
 ### 5.5 分享入口
 
 - Android：相册/文件管理器/微信分别用单张与多张分享，确认 `ACTION_SEND` 与 `ACTION_SEND_MULTIPLE` 都能进入工作台。
+- Android 分享后切主题 **不能重开编辑页**：分享进入编辑页 → 保存并返回首页（或直接返回）→ 设置里依次切 Miuix / Material / COUI 与明暗 → 应停在设置页；杀进程重开 App 也不应自动再导入同一批照片。
+- Android 配置变更：分享后旋转屏幕（Activity 不重建，会话应保留）；改系统字体大小（Activity 会重建）→ 不应再自动导入同一批照片，恢复出来的编辑类路由应退回首页而不是空白编辑页。
 - iOS：扩展最多接收 50 张（`NSExtensionActivationSupportsImageWithMaxCount`），多张时主 App 能收到全部文件名。
 - iOS 补收：分享后立刻杀掉主 App（模拟拉起失败），再手动从桌面打开 → 应先补进工作台且不重复；连续补收超过 100 次后旧文件应被清理（App Group `SharedImports/` 不无限增长）。
 - iOS 冷启动双事件：先分享 A（不点开）、再分享 B 拉起 App → A、B 两批都要进工作台（事件走 Channel，不再被 StateFlow 合并丢掉）。

@@ -149,6 +149,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 photoPicker = this@MainActivity,
                 gallerySource = gallerySource,
                 sharedImportEvent = sharedImportState.value,
+                onSharedImportConsumed = { sharedImportState.value = null },
                 photoPickerOptions = PhotoPickerOptions(
                     mode = pickerModeState.value,
                     onModeChange = { mode ->
@@ -495,6 +496,10 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
 
     private fun handleShareIntent(intent: Intent?) {
         if (intent == null) return
+        // 同一次分享只消费一次：配置变更重建 Activity 时系统会复用同一个 Intent 实例，
+        // 打上标记后不再重复导入（否则退出编辑、切主题后会被重新拉回编辑页）。
+        // 进程被杀后系统从 ActivityRecord 重建 Intent 不带此标记，冷启动恢复导入不受影响。
+        if (intent.getBooleanExtra(KEY_SHARE_INTENT_CONSUMED, false)) return
         val uris: List<Uri> = when (intent.action) {
             Intent.ACTION_SEND -> {
                 val streamUri = getParcelableUri(intent, Intent.EXTRA_STREAM)
@@ -519,6 +524,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             else -> emptyList()
         }
         if (uris.isNotEmpty()) {
+            intent.putExtra(KEY_SHARE_INTENT_CONSUMED, true)
             val eventId = ++shareEventCounter
             activityScope.launch {
                 val assets = withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
@@ -692,5 +698,6 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         const val KEY_ENABLE_BLUR = "enable_blur"
         const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
         const val KEY_WELCOME_SHOWN = "welcome_dialog_shown"
+        const val KEY_SHARE_INTENT_CONSUMED = "share_intent_consumed"
     }
 }

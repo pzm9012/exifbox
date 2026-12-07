@@ -86,6 +86,8 @@ fun ExifEditorApp(
     photoPicker: PlatformPhotoPicker? = null,
     gallerySource: PlatformGallerySource? = null,
     sharedImportEvent: SharedImportEvent? = null,
+    /** 分享事件消费完成后的回调：让事件源清空，避免重建组合时把同一次分享再导入一遍。 */
+    onSharedImportConsumed: () -> Unit = {},
     photoPickerOptions: PhotoPickerOptions? = null,
     mediaManagementOptions: MediaManagementOptions? = null,
     saveModePreferenceOptions: SaveModePreferenceOptions? = null,
@@ -144,6 +146,23 @@ fun ExifEditorApp(
         }
     }
 
+    // 进程被杀 / 配置变更重建时，rememberSaveable 会恢复导航栈，但控制器与选区不可恢复：
+    // 恢复出来的编辑类路由没有照片会变成空白页，这里直接退回首页（分享导入随后会自己再进编辑页）
+    LaunchedEffect(Unit) {
+        val sessionRoutes = setOf(
+            EditorRoute.PhotoEditor,
+            EditorRoute.RawTags,
+            EditorRoute.CloneExif,
+            EditorRoute.GalleryPicker,
+            EditorRoute.PhotoViewer,
+        )
+        if (controller.state.selectedBundles.isEmpty()) {
+            while (backStack.size > 1 && backStack.last() in sessionRoutes) {
+                backStack.removeLastOrNull()
+            }
+        }
+    }
+
     LaunchedEffect(photoPickerOptions?.mode) {
         controller.syncPickerMode(photoPickerOptions?.mode)
     }
@@ -152,66 +171,72 @@ fun ExifEditorApp(
         controller.syncSaveModePreference(saveModePreferenceOptions?.preference)
     }
 
+    // 导航动作与分享事件消费都必须留在主题分派之外：ExifBoxTheme 是三个互斥分支，切换引擎/明暗会把
+    // content() 整棵子树搬到另一棵上，主题内的 LaunchedEffect 会跟着重跑（LEARNINGS G19）。
+    // 放在这里之后，切主题只是重建 UI，不会再触发一次「导入 → 打开编辑页」。
+    fun popToRoot() {
+        while (backStack.size > 1) {
+            backStack.removeLastOrNull()
+        }
+    }
+
+    fun popOne() {
+        if (backStack.size > 1) {
+            backStack.removeLastOrNull()
+        }
+    }
+
+    fun pushUnique(route: EditorRoute) {
+        if (backStack.lastOrNull() != route) {
+            backStack.add(route)
+        }
+    }
+
+    fun showPhotoEditor() {
+        if (backStack.lastOrNull() == EditorRoute.PhotoEditor) return
+        controller.dismissDiscardDialog()
+        popToRoot()
+        backStack.add(EditorRoute.PhotoEditor)
+    }
+
+    fun popCloneExifIfTop() {
+        if (backStack.lastOrNull() == EditorRoute.CloneExif) {
+            popOne()
+        }
+    }
+
+    fun handleBack() {
+        when {
+            backStack.lastOrNull() == EditorRoute.PhotoEditor -> {
+                controller.requestExitEditor(onNavigateHome = ::popToRoot)
+            }
+            backStack.lastOrNull() == EditorRoute.CloneExif && controller.state.isProcessing -> {
+                // 克隆写入期间禁止系统返回，避免中途退场导致回调误弹编辑页
+            }
+            backStack.lastOrNull() == EditorRoute.GalleryPicker -> {
+                if (!controller.state.isProcessing) {
+                    controller.cancelGallerySelection()
+                    popOne()
+                }
+            }
+            else -> popOne()
+        }
+    }
+
+    // 分享事件只消费一次：Android 的事件源是常驻的 mutableState，消费后清空（见 MainActivity），
+    // iOS 用 Channel 天然只能取一次。再叠 controller 内部的 eventId 去重兜底。
+    LaunchedEffect(sharedImportEvent?.eventId) {
+        val event = sharedImportEvent ?: return@LaunchedEffect
+        controller.handleSharedImport(
+            assets = event.assets,
+            onResetToRoot = ::popToRoot,
+            onLoaded = ::showPhotoEditor,
+            eventId = event.eventId,
+        )
+        onSharedImportConsumed()
+    }
+
     ExifBoxTheme(appearance = appearance) {
-        fun popToRoot() {
-            while (backStack.size > 1) {
-                backStack.removeLastOrNull()
-            }
-        }
-
-        fun popOne() {
-            if (backStack.size > 1) {
-                backStack.removeLastOrNull()
-            }
-        }
-
-        fun pushUnique(route: EditorRoute) {
-            if (backStack.lastOrNull() != route) {
-                backStack.add(route)
-            }
-        }
-
-        fun showPhotoEditor() {
-            if (backStack.lastOrNull() == EditorRoute.PhotoEditor) return
-            controller.dismissDiscardDialog()
-            popToRoot()
-            backStack.add(EditorRoute.PhotoEditor)
-        }
-
-        fun popCloneExifIfTop() {
-            if (backStack.lastOrNull() == EditorRoute.CloneExif) {
-                popOne()
-            }
-        }
-
-        fun handleBack() {
-            when {
-                backStack.lastOrNull() == EditorRoute.PhotoEditor -> {
-                    controller.requestExitEditor(onNavigateHome = ::popToRoot)
-                }
-                backStack.lastOrNull() == EditorRoute.CloneExif && controller.state.isProcessing -> {
-                    // 克隆写入期间禁止系统返回，避免中途退场导致回调误弹编辑页
-                }
-                backStack.lastOrNull() == EditorRoute.GalleryPicker -> {
-                    if (!controller.state.isProcessing) {
-                        controller.cancelGallerySelection()
-                        popOne()
-                    }
-                }
-                else -> popOne()
-            }
-        }
-
-        LaunchedEffect(sharedImportEvent?.eventId) {
-            val event = sharedImportEvent ?: return@LaunchedEffect
-            controller.handleSharedImport(
-                assets = event.assets,
-                onResetToRoot = ::popToRoot,
-                onLoaded = ::showPhotoEditor,
-                eventId = event.eventId,
-            )
-        }
-
         val state = controller.state
 
         // 所有选图入口共用的「先预取再进相册页」跳转，避免四处重复同一份 lambda

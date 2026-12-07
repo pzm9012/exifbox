@@ -1211,6 +1211,36 @@ class ExifEditorControllerTest {
     }
 
     @Test
+    fun replayedSharedImportAfterLeavingEditorDoesNotReopenIt() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        var openedCount = 0
+
+        controller.handleSharedImport(
+            listOf(asset("a")),
+            onResetToRoot = {},
+            onLoaded = { openedCount += 1 },
+            eventId = 3L,
+        )
+        assertEquals(1, openedCount)
+        assertEquals(listOf("a"), controller.state.selectedBundles.map { it.asset.id })
+
+        // 保存后退出编辑：用户已经回到首页
+        controller.discardEditorAndHome(onNavigateHome = {})
+        assertTrue(controller.state.selectedBundles.isEmpty())
+
+        // 切主题会重建主题内容子树并重放同一个事件：不能再把用户拉回编辑页
+        controller.handleSharedImport(
+            listOf(asset("a")),
+            onResetToRoot = {},
+            onLoaded = { openedCount += 1 },
+            eventId = 3L,
+        )
+        assertEquals(1, openedCount)
+        assertTrue(controller.state.selectedBundles.isEmpty())
+    }
+
+    @Test
     fun saveAsNewPermissionDenialKeepsSelectionAndClearsProcessing() {
         val repo = FakeExifRepository()
         val toasts = mutableListOf<String>()
