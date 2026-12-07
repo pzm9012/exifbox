@@ -16,6 +16,7 @@ import com.fmyron.exifbox.domain.usecase.CameraParamFormat
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
+import com.fmyron.exifbox.domain.usecase.currentUtcOffsetMinutes
 import com.fmyron.exifbox.i18n.appStrings
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -137,14 +138,21 @@ class IosExifRepository : PlatformExifRepository {
         val tiffDict = properties[kCGImagePropertyTIFFDictionary.toKotlinString()] as? NSDictionary
         val gpsDict = properties[kCGImagePropertyGPSDictionary.toKotlinString()] as? NSDictionary
 
-        val (lat, lon) = parseGps(gpsDict) ?: phAsset?.location?.let {
-            it.coordinate.useContents { latitude to longitude }
-        } ?: (null to null)
-
         // 相册位置单独留一份：撤销定位要回到「相册里的位置」，而不是文件里可能过期的 GPS
         val albumLocation = phAsset?.location?.let {
             it.coordinate.useContents { latitude to longitude }
         }
+        val fileLocation = parseGps(gpsDict)
+        // PhotoKit 资产在 iOS 原地编辑只改 PHAsset.location 而不改文件 EXIF，
+        // 主坐标优先取相册位置（含被清空为 null 的状态），无 PHAsset 时才退回文件 GPS 字典。
+        val (lat, lon) = if (phAsset != null) {
+            albumLocation ?: (null to null)
+        } else {
+            fileLocation ?: (null to null)
+        }
+        // 只要拿得到 PHAsset，`PHAsset.location` 就一定可读（nil 表示相册确实无位置），
+        // 所以 iOS 不需要 locationReadable=false：撤销按相册快照回写就是完整复原。
+        // 「相册无位置、文件仍有 GPS」只是两套事实不一致，体现在展示与「存为新图」上，不构成撤销缺陷。
 
         val isLivePhoto = phAsset != null &&
             (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
@@ -170,14 +178,23 @@ class IosExifRepository : PlatformExifRepository {
             ?.intValue
             ?.let(CameraParamFormat::whiteBalance)
 
+        val fileDateTimeOriginal = exifDict?.objectForKey(kCGImagePropertyExifDateTimeOriginal.toKotlinString()) as? String
+        val offsetTimeOriginal = exifDict?.objectForKey(kCGImagePropertyExifOffsetTimeOriginal.toKotlinString()) as? String
         val creationEpochMs = phAsset?.creationDate?.timeIntervalSince1970?.times(1000.0)?.toLong()
         val modifiedEpochMs = phAsset?.modificationDate?.timeIntervalSince1970?.times(1000.0)?.toLong()
+        val displayDateTimeOriginal = resolveDisplayDateTimeOriginal(
+            fileDateTimeOriginal = fileDateTimeOriginal,
+            offsetTimeOriginal = offsetTimeOriginal,
+            creationEpochMs = creationEpochMs,
+            hasPhAsset = phAsset != null,
+        )
 
         val structured = StructuredMetadata(
-            dateTimeOriginal = exifDict?.objectForKey(kCGImagePropertyExifDateTimeOriginal.toKotlinString()) as? String,
+            dateTimeOriginal = fileDateTimeOriginal,
+            displayDateTimeOriginal = displayDateTimeOriginal,
             createDate = exifDict?.objectForKey(kCGImagePropertyExifDateTimeDigitized.toKotlinString()) as? String,
             modifyDate = tiffDict?.objectForKey(kCGImagePropertyTIFFDateTime.toKotlinString()) as? String,
-            offsetTimeOriginal = exifDict?.objectForKey(kCGImagePropertyExifOffsetTimeOriginal.toKotlinString()) as? String,
+            offsetTimeOriginal = offsetTimeOriginal,
             assetCreationEpochMs = creationEpochMs,
             fileModifiedEpochMs = modifiedEpochMs,
             latitudeWgs84 = lat,
@@ -317,6 +334,7 @@ class IosExifRepository : PlatformExifRepository {
                 assetId = asset.id,
                 success = true,
                 newAssetId = newLocalId,
+                warningMessage = if (asset.isLiveOrMotionPhoto) appStrings().iosLivePhotoSaveAsNewWarning else null,
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -365,12 +383,13 @@ class IosExifRepository : PlatformExifRepository {
         } else {
             beforeBundle.structured.longitudeWgs84
         }
-        val locationReadable = albumLocationReadable || beforeBundle.locationReadable
-
+        // iOS 的定位撤销以相册快照为准，相册位置总能读到，因此没有「定位无法复原」的分支
+        //（partialRestore 是 Android 独有能力：Android 未授予媒体位置权限时 GPS 会被系统剥掉）
         val restorePatch = MetadataPatch(
             // 相册日期以读取时的 PHAsset.creationDate 为准，不用文件 EXIF 时间覆盖用户可能调整过的日期
             newDateTimeOriginal = null,
-            clearLocation = restoreLocation && knownLat == null && locationReadable,
+            // 相册就是定位的事实源：快照里没有相册位置，就说明原本没有定位，撤销时清空即可
+            clearLocation = restoreLocation && knownLat == null,
             newLatitudeWgs84 = if (restoreLocation) knownLat else null,
             newLongitudeWgs84 = if (restoreLocation) knownLon else null,
         )
@@ -381,20 +400,12 @@ class IosExifRepository : PlatformExifRepository {
         } else {
             null
         }
-        val result = updateAssetTimeAndLocationInPlace(
+        return updateAssetTimeAndLocationInPlace(
             assetId = asset.id,
             phAsset = phAsset,
             patch = restorePatch,
             overrideCreationDate = originalCreationDate,
         )
-        return if (restoreLocation && !locationReadable) {
-            result.copy(
-                warningMessage = result.warningMessage
-                    ?: appStrings().restoreLocationUnavailableWarning,
-            )
-        } else {
-            result
-        }
     }
 
     private suspend fun updateAssetTimeAndLocationInPlace(
@@ -820,6 +831,39 @@ class IosExifRepository : PlatformExifRepository {
         "Make", "Model", "Software", "Artist", "Copyright" -> "tiff:$name"
         "UserComment", "ImageUniqueID" -> "exif:$name"
         else -> "exifEX:$name"
+    }
+
+    /**
+     * 展示用拍摄时间：iOS 原地改时间只写 `PHAsset.creationDate`，文件 EXIF 不会跟着改。
+     *
+     * 文件里没有 `DateTimeOriginal`（截屏、或此前只在相册里改过时间）以及文件时间与相册日期不一致时，
+     * 都用相册日期派生展示值；`StructuredMetadata.dateTimeOriginal` 仍保留文件原值，
+     * 避免撤销把派生时间当成「原值」写回 EXIF。
+     */
+    private fun resolveDisplayDateTimeOriginal(
+        fileDateTimeOriginal: String?,
+        offsetTimeOriginal: String?,
+        creationEpochMs: Long?,
+        hasPhAsset: Boolean,
+    ): String? {
+        if (!hasPhAsset || creationEpochMs == null) {
+            return fileDateTimeOriginal
+        }
+        val offsetMinutes = ExifDateTimeUtils.parseOffsetMinutes(offsetTimeOriginal)
+            ?: currentUtcOffsetMinutes()
+        val albumTime = ExifDateTimeUtils.formatEpochMillisToExif(creationEpochMs, offsetMinutes)
+        if (fileDateTimeOriginal == null) {
+            return albumTime
+        }
+        val fileEpochMs = parseExifDateToNsDate(fileDateTimeOriginal, offsetTimeOriginal)
+            ?.timeIntervalSince1970
+            ?.times(1000.0)
+            ?.toLong()
+        return if (fileEpochMs != null && abs(creationEpochMs - fileEpochMs) < 1000L) {
+            fileDateTimeOriginal
+        } else {
+            albumTime
+        }
     }
 
     private fun parseExifDateToNsDate(exifDate: String?, offsetTime: String?): NSDate? {

@@ -30,4 +30,39 @@ object RestoreTagSelector {
             }
         }
     }
+
+    /**
+     * 撤销时决定「哪些本批次可能新增的标签要删掉」：
+     * - 仅保留快照原有可写映射中不存在、且不属于受保护/不可往返清单的标签；
+     * - 若快照读不到定位（`locationReadable == false`），绝不删除任何 GPS 标签；
+     * - 有精确 [touchedRawTags] 时直接以它为准，不再叠一层 [restoreScopes] 分组过滤——否则
+     *   克隆或原始 Tag 编辑器新增的 `DateTimeDigitized` / `DateTime`（scope 只记为 `TAGS`）会残留。
+     */
+    fun selectRemovals(
+        inspectedTags: Iterable<String>,
+        existingWritableKeys: Set<String>,
+        protectedTags: Set<String>,
+        nonRoundtripTags: Set<String>,
+        restoreScopes: Set<RestoreScope>,
+        touchedRawTags: Set<String>?,
+        locationReadable: Boolean,
+    ): List<String> {
+        return inspectedTags.filter { tag ->
+            if (tag in protectedTags || tag in nonRoundtripTags || tag in existingWritableKeys) {
+                return@filter false
+            }
+            if (tag in ExifTagCatalog.GPS_TAG_NAMES && !locationReadable) {
+                return@filter false
+            }
+            if (touchedRawTags != null) {
+                tag in touchedRawTags
+            } else {
+                when {
+                    tag in ExifTagCatalog.GPS_TAG_NAMES -> RestoreScope.LOCATION in restoreScopes
+                    tag in ExifTagCatalog.TIME_TAG_NAMES -> RestoreScope.TIME in restoreScopes
+                    else -> RestoreScope.TAGS in restoreScopes
+                }
+            }
+        }
+    }
 }

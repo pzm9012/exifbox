@@ -59,7 +59,9 @@ class ExifEditorControllerTest {
         var permissionError: Throwable? = null
         var grantWritePermission: Boolean = true
         var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
+        var nextReadBundle: ((PhotoAssetRef) -> PhotoMetadataBundle)? = null
         var nextRestoreAction: ((PhotoAssetRef) -> Unit)? = null
+        var nextRestoreResult: ((PhotoAssetRef) -> SaveResult)? = null
         val lastAppliedModes = mutableListOf<SaveMode>()
         val requestedPermissionModes = mutableListOf<SaveMode>()
         val lastRestoreScopes = mutableMapOf<String, Set<RestoreScope>?>()
@@ -75,7 +77,7 @@ class ExifEditorControllerTest {
             lastCloudProgressCallback = onCloudDownloadProgress
             nextReadAction?.invoke(asset)
             pendingReadGate?.await()
-            return PhotoMetadataBundle(
+            return nextReadBundle?.invoke(asset) ?: PhotoMetadataBundle(
                 asset = asset,
                 structured = StructuredMetadata(dateTimeOriginal = "2026:01:01 12:00:00"),
                 rawTags = emptyList(),
@@ -112,7 +114,7 @@ class ExifEditorControllerTest {
             lastRestoreScopes[asset.id] = restoreScopes
             lastRestoreTags[asset.id] = touchedRawTags
             nextRestoreAction?.invoke(asset)
-            return SaveResult(assetId = asset.id, success = true)
+            return nextRestoreResult?.invoke(asset) ?: SaveResult(assetId = asset.id, success = true)
         }
     }
 
@@ -420,7 +422,7 @@ class ExifEditorControllerTest {
     }
 
     @Test
-    fun partialFailureFreezesRetryTargetsAndAppendClearsThemToAvoidCollision() {
+    fun partialFailureFreezesRetryTargetsAndAppendPreservesThemWithoutCollision() {
         val repo = FakeExifRepository()
         val controller = newController(repo)
         controller.loadAssets(listOf(asset("1"), asset("2"), asset("3")), onLoaded = {})
@@ -443,11 +445,27 @@ class ExifEditorControllerTest {
         assertEquals("2026:01:01 12:00:20", controller.state.batchTimeRetryTargets["3"])
         assertFalse(controller.state.canUndo)
 
-        // 追加新照片 4 时，应清空冻结表与顺序计划防止撞时间
+        // 追加新照片 4 时：清空顺序计划防新图撞时间，但保留旧失败项 2、3 的冻结目标时间
         controller.loadAssets(listOf(asset("4")), append = true, onLoaded = {})
         assertEquals(listOf("2", "3", "4"), controller.state.selectedBundles.map { it.asset.id })
-        assertTrue(controller.state.batchTimeRetryTargets.isEmpty())
+        assertEquals("2026:01:01 12:00:10", controller.state.batchTimeRetryTargets["2"])
+        assertEquals("2026:01:01 12:00:20", controller.state.batchTimeRetryTargets["3"])
         assertEquals(null, controller.state.batchTimePlan)
+        assertTrue(controller.state.hasPendingChanges)
+
+        // 继续保存：2、3 按冻结时间写入，4 没有未匹配之外的时间计划被跳过，不会与 1/2/3 撞时间
+        val appliedTimes = mutableMapOf<String, String?>()
+        repo.nextApplyResult = { a, patch, _ ->
+            appliedTimes[a.id] = patch.newDateTimeOriginal
+            SaveResult(assetId = a.id, success = true)
+        }
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        assertEquals(
+            mapOf<String, String?>("2" to "2026:01:01 12:00:10", "3" to "2026:01:01 12:00:20"),
+            appliedTimes,
+        )
+        assertTrue(controller.state.batchTimeRetryTargets.isEmpty())
     }
 
     @Test
@@ -736,8 +754,8 @@ class ExifEditorControllerTest {
 
         controller.restoreBatch(batch)
         assertEquals(setOf(RestoreScope.LOCATION), repo.lastRestoreScopes["1"])
-        // 原始标签只回写定位组，不能把快照里其它可写标签（如 Artist）一起写回去
-        assertEquals(ExifTagCatalog.GPS_TAG_NAMES, repo.lastRestoreTags["1"])
+        // 仅设置经纬度时只回写 4 个坐标标签，不扩张到整个 GPS 组
+        assertEquals(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES, repo.lastRestoreTags["1"])
     }
 
     @Test
@@ -1225,5 +1243,61 @@ class ExifEditorControllerTest {
         assertEquals(1, repo.restoreCalls)
         assertFalse(controller.state.historyBatches.first().reverted)
         assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun undoOlderConflictingBatchIsBlockedUntilNewerBatchReverted() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = newController(repo, onShowToast = { toasts += it })
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        controller.applyArtist("Bob")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        val newerBatch = controller.state.historyBatches[0]
+        val olderBatch = controller.state.historyBatches[1]
+
+        // 先撤销较旧的批次 1 应被拦截，避免把批次 2 的 Bob 静默覆盖
+        controller.restoreBatch(olderBatch)
+        assertEquals(0, repo.restoreCalls)
+        assertFalse(controller.state.historyBatches[1].reverted)
+        assertTrue(toasts.last().contains("较新"))
+
+        // 先撤销较新批次 2，再撤销批次 1 应放行
+        controller.restoreBatch(newerBatch)
+        assertEquals(1, repo.restoreCalls)
+        assertTrue(controller.state.historyBatches[0].reverted)
+
+        controller.restoreBatch(controller.state.historyBatches[1])
+        assertEquals(2, repo.restoreCalls)
+        assertTrue(controller.state.historyBatches[1].reverted)
+    }
+
+    @Test
+    fun restoreWithPartialRestoreWarningMarksPartiallyReverted() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = newController(repo, onShowToast = { toasts += it })
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.confirmPrivacyClean(setOf(com.fmyron.exifbox.domain.PrivacyCleanOption.ALL_METADATA))
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+
+        repo.nextRestoreResult = { a ->
+            SaveResult(
+                assetId = a.id,
+                success = true,
+                warningMessage = "部分原始标签为只读或二进制格式，无法恢复原值（UserComment）",
+                partialRestore = true,
+            )
+        }
+        controller.restoreBatch(controller.state.historyBatches.first())
+
+        val updated = controller.state.historyBatches.first()
+        assertTrue(updated.reverted)
+        assertTrue(updated.partiallyReverted)
+        assertTrue(toasts.last().contains("UserComment"))
     }
 }

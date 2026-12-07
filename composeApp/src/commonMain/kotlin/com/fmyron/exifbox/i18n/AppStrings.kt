@@ -92,9 +92,15 @@ interface AppStrings {
 
     // --- 修改历史页 ---
     val historyEmptyMessage: String
-    fun historyBatchSummary(timestampLabel: String, photoCount: Int, reverted: Boolean): String
+    fun historyBatchSummary(
+        timestampLabel: String,
+        photoCount: Int,
+        reverted: Boolean,
+        partiallyReverted: Boolean = false,
+    ): String
     val historyUndoButton: String
     val historyRevertedContentDescription: String
+    fun historyBatchBlockedHint(blockingTitle: String): String
     val cloneBadgeLabel: String
 
     // --- 内置相册选择器 ---
@@ -213,6 +219,7 @@ interface AppStrings {
     fun saveModeOriginalUnavailable(reason: String): String
     /** iOS：只读副本旁边提供的「授权相册读写后重新选图」入口。 */
     val saveModeRequestAlbumAccess: String
+    val saveModeIosLivePhotoWarning: String
     val saveModeRememberChoice: String
     val locationDialogTitle: String
     val locationDialogSummary: String
@@ -257,6 +264,7 @@ interface AppStrings {
     fun batchPlanUniformPreview(baseDateTime: String?): String
     fun batchPlanOffsetPreview(formattedOffset: String): String
     fun batchPlanSequentialPreview(baseDateTime: String?, stepSeconds: Int): String
+    fun batchTimeRetryCountPreview(count: Int): String
     val batchPlanFilenamePreview: String
     fun formatOffsetDays(sign: String, days: Long, clock: String): String
 
@@ -288,6 +296,8 @@ interface AppStrings {
     val skippedNoTimeError: String
     fun saveCancelledStatus(successCount: Int): String
     val restoreLocationUnavailableWarning: String
+    fun restoreNonRestorableTagsWarning(tagNames: List<String>): String
+    val iosLivePhotoSaveAsNewWarning: String
 
     /** 收尾重读失败（写入已完成但页面拿不到最新值）的警告；不能静默当成成功。 */
     fun refreshFailedWarning(count: Int): String
@@ -314,6 +324,7 @@ interface AppStrings {
     fun restoredBatchWithWarningStatus(title: String, warning: String): String
     fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?): String
     fun restoreFailedStatus(reason: String): String
+    fun restoreBlockedByNewerBatchStatus(blockingTitle: String): String
     val restorePermissionDeniedStatus: String
 
     // --- 平台仓库（Android / iOS）展示与错误文案 ---

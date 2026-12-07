@@ -116,9 +116,9 @@ class SavePlannerTest {
         assertEquals("2024:05:01 12:00:01", frozen["B"])
         assertEquals("2024:05:01 12:00:02", frozen["C"])
 
-        // 已有冻结目标时维持不变
+        // 已有冻结目标时维持仍失败项的冻结时间，并剔除本次已成功的 C
         assertEquals(
-            frozen,
+            mapOf("B" to "2024:05:01 12:00:01"),
             SavePlanner.nextRetryTargets(sequential, planResult, frozen, listOf("B")),
         )
 
@@ -166,5 +166,37 @@ class SavePlannerTest {
 
         assertTrue(savePlan.writes.isEmpty())
         assertEquals(listOf("1"), savePlan.skipped.map { it.asset.id })
+    }
+
+    @Test
+    fun frozenRetryTargetsStillApplyAfterBatchPlanClearedOnAppend() {
+        val failedOld = bundle("2")
+        val newlyAppended = bundle("4")
+        val savePlan = SavePlanner.buildPlan(
+            selectedBundles = listOf(failedOld, newlyAppended),
+            basePatch = MetadataPatch(newArtist = "Alice"),
+            batchTimePlan = null,
+            planResult = null,
+            retryTargets = mapOf("2" to "2026:01:01 12:00:10"),
+        )
+
+        val oldWrite = savePlan.writes.first { it.bundle.asset.id == "2" }
+        assertEquals("2026:01:01 12:00:10", oldWrite.patch.newDateTimeOriginal)
+        assertEquals("Alice", oldWrite.patch.newArtist)
+
+        val newWrite = savePlan.writes.first { it.bundle.asset.id == "4" }
+        assertEquals(null, newWrite.patch.newDateTimeOriginal)
+        assertEquals("Alice", newWrite.patch.newArtist)
+    }
+
+    @Test
+    fun nextRetryTargetsPreservesRemainingFrozenTargetsWhenPlanIsNull() {
+        val next = SavePlanner.nextRetryTargets(
+            batchTimePlan = null,
+            planResult = null,
+            retryTargets = mapOf("2" to "2026:01:01 12:00:10", "3" to "2026:01:01 12:00:20"),
+            failedAssetIds = listOf("3"),
+        )
+        assertEquals(mapOf("3" to "2026:01:01 12:00:20"), next)
     }
 }

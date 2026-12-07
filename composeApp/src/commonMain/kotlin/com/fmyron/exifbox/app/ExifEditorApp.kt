@@ -562,6 +562,16 @@ fun ExifEditorApp(
                         }
                     }
                 },
+                livePhotoSaveAsNewWarning = if (!repository.supportsInPlaceExifEdit &&
+                    (
+                        (!isCloneSaveSheet && state.selectedBundles.any { it.asset.isLiveOrMotionPhoto }) ||
+                            (isCloneSaveSheet && controller.cloneTargetAssets.any { it.isLiveOrMotionPhoto })
+                        )
+                ) {
+                    appStrings.saveModeIosLivePhotoWarning
+                } else {
+                    null
+                },
             )
 
             DiscardChangesDialog(

@@ -47,6 +47,15 @@ data class PhotoAssetRef(
 @Serializable
 data class StructuredMetadata(
     val dateTimeOriginal: String? = null,
+    /**
+     * 展示层拍摄时间，读取时由平台仓储算出，可能与 [dateTimeOriginal] 不同。
+     *
+     * iOS 原地改时间只写相册 `PHAsset.creationDate`、不改文件 EXIF：文件本来没有
+     * `DateTimeOriginal`、或文件时间与相册日期不一致时，用相册日期派生本字段，避免主界面
+     * 显示「无拍摄时间」或旧时间。[dateTimeOriginal] 仍是文件 EXIF 原值，写入与撤销一律以它为准；
+     * 为 null 表示回退到 [dateTimeOriginal]。
+     */
+    val displayDateTimeOriginal: String? = null,
     val createDate: String? = null,
     val modifyDate: String? = null,
     val offsetTimeOriginal: String? = null,
@@ -105,6 +114,12 @@ data class PhotoMetadataBundle(
      * 否则会把原图还在的定位当成「本次新增」删掉。
      */
     val locationReadable: Boolean = true,
+    /**
+     * 读取时原图实际存在、但因二进制格式风险或只读约束无法写回的标签名
+     *（如 `MakerNote`、`UserComment`、`GPSVersionID`、`GPSProcessingMethod`、`GPSAreaInformation`、`OffsetTime*`）。
+     * 用于在隐私清理/修改后撤销时提示「部分原值无法恢复」，避免误以为已完全复原。
+     */
+    val nonRestorableTags: Set<String> = emptySet(),
 )
 
 /** 撤销时需要恢复的字段分组；由本次实际提交的补丁推导，避免撤销改写没动过的字段。 */
@@ -221,7 +236,10 @@ data class MetadataPatch(
                 }
             }
             if (clearsTimeMetadata()) addAll(ExifTagCatalog.TIME_TAG_NAMES)
-            if (touchesLocation() || clearsLocationMetadata()) addAll(ExifTagCatalog.GPS_TAG_NAMES)
+            when {
+                clearLocation || clearsLocationMetadata() -> addAll(ExifTagCatalog.GPS_TAG_NAMES)
+                newLatitudeWgs84 != null && newLongitudeWgs84 != null -> addAll(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES)
+            }
             if (clearsDeviceMetadata()) addAll(ExifTagCatalog.DEVICE_TAG_NAMES)
             if (newArtist != null || clearArtist) add("Artist")
             if (newSoftware != null || clearSoftware) add("Software")
@@ -240,6 +258,8 @@ data class SaveResult(
     val errorMessage: String? = null,
     /** 写入成功但有部分操作被跳过（例如重命名失败）时的中文说明，UI 需展示，不能静默。 */
     val warningMessage: String? = null,
+    /** 撤销虽成功写回可恢复字段，但存在未能还原的原值（如不可往返标签或读不到定位）。 */
+    val partialRestore: Boolean = false,
 )
 
 data class SharedImportEvent(

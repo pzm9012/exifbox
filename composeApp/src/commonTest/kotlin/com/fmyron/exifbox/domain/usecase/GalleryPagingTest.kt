@@ -103,14 +103,60 @@ class GalleryPagingTest {
     }
 
     @Test
-    fun appendMarksEndReachedWhenPageContainsOnlyDuplicates() {
+    fun appendDoesNotStopOnSingleDuplicatePageAndAdvancesRawOffset() {
         val existing = listOf(photo("1"), photo("2"))
-        val res = GalleryPaging.append(
+        // 第一页全重复（如顶部刚新增了 2 张照片导致窗口顺移）：
+        // 不应立刻判定到底，且 nextOffset 按原始页大小推进
+        val firstDup = GalleryPaging.append(
             current = existing,
             page = listOf(photo("1"), photo("2")),
             pageSize = 2,
+            currentOffset = 2,
+            consecutiveDuplicatePages = 0,
         )
-        assertEquals(listOf("1", "2"), res.photos.map { it.id })
-        assertTrue(res.endReached)
+        assertEquals(listOf("1", "2"), firstDup.photos.map { it.id })
+        assertFalse(firstDup.endReached)
+        assertEquals(4, firstDup.nextOffset)
+        assertEquals(1, firstDup.consecutiveDuplicatePages)
+
+        // 之后若拉到新照片，重置连续重复计数
+        val recovered = GalleryPaging.append(
+            current = firstDup.photos,
+            page = listOf(photo("3"), photo("4")),
+            pageSize = 2,
+            currentOffset = firstDup.nextOffset,
+            consecutiveDuplicatePages = firstDup.consecutiveDuplicatePages,
+        )
+        assertEquals(listOf("1", "2", "3", "4"), recovered.photos.map { it.id })
+        assertFalse(recovered.endReached)
+        assertEquals(6, recovered.nextOffset)
+        assertEquals(0, recovered.consecutiveDuplicatePages)
+
+        // 连续达到上限（ROM 真正忽略 OFFSET 反复重吐首页）才判定到底，避免无限循环
+        val secondDup = GalleryPaging.append(
+            current = firstDup.photos,
+            page = listOf(photo("1"), photo("2")),
+            pageSize = 2,
+            currentOffset = firstDup.nextOffset,
+            consecutiveDuplicatePages = firstDup.consecutiveDuplicatePages,
+        )
+        assertTrue(secondDup.endReached)
+        assertEquals(GalleryPaging.MAX_CONSECUTIVE_DUPLICATE_PAGES, secondDup.consecutiveDuplicatePages)
+    }
+
+    @Test
+    fun partialDuplicateAdvancesNextOffsetByRawPageSizeNotDedupedSize() {
+        val current = listOf(photo("1"), photo("2"))
+        val res = GalleryPaging.append(
+            current = current,
+            page = listOf(photo("2"), photo("3")),
+            pageSize = 2,
+            currentOffset = 2,
+            consecutiveDuplicatePages = 0,
+        )
+        assertEquals(listOf("1", "2", "3"), res.photos.map { it.id })
+        assertEquals(4, res.nextOffset)
+        assertEquals(0, res.consecutiveDuplicatePages)
+        assertFalse(res.endReached)
     }
 }

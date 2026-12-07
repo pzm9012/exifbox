@@ -107,10 +107,19 @@ object ZhStrings : AppStrings {
     override val rawTagsInputLabel = "输入新的 Tag 值"
 
     override val historyEmptyMessage = "暂无原图修改记录。每次执行“修改原图”前会自动保存元数据快照。"
-    override fun historyBatchSummary(timestampLabel: String, photoCount: Int, reverted: Boolean): String =
-        "$timestampLabel · 共 $photoCount 张" + if (reverted) " · 已撤销" else ""
+    override fun historyBatchSummary(
+        timestampLabel: String,
+        photoCount: Int,
+        reverted: Boolean,
+        partiallyReverted: Boolean,
+    ): String = "$timestampLabel · 共 $photoCount 张" + when {
+        partiallyReverted -> " · 部分撤销"
+        reverted -> " · 已撤销"
+        else -> ""
+    }
     override val historyUndoButton = "撤销"
     override val historyRevertedContentDescription = "已撤销"
+    override fun historyBatchBlockedHint(blockingTitle: String) = "需先撤销较新修改（$blockingTitle）"
     override val cloneBadgeLabel = "克隆"
 
     override val galleryLoadFailed = "相册读取失败"
@@ -224,6 +233,7 @@ object ZhStrings : AppStrings {
     override val saveModeSheetTitle = "选择保存方式"
     override fun saveModeOriginalUnavailable(reason: String) = "修改原图暂不可用：$reason"
     override val saveModeRequestAlbumAccess = "授权相册读写后重新选图"
+    override val saveModeIosLivePhotoWarning = "实况照片「存为新图」仅导出静态帧，不包含配对视频"
     override val saveModeRememberChoice = "记住选择"
     override val locationDialogTitle = "修改地理坐标（WGS-84）"
     override val locationDialogSummary = "EXIF GPS 标准使用 WGS-84 坐标系，纬度范围 -90~90，经度范围 -180~180。"
@@ -267,6 +277,7 @@ object ZhStrings : AppStrings {
     override fun batchPlanOffsetPreview(formattedOffset: String) = "相对偏移：$formattedOffset"
     override fun batchPlanSequentialPreview(baseDateTime: String?, stepSeconds: Int) =
         "按序递增：基准 ${baseDateTime ?: unset}，每张 +${stepSeconds.coerceAtLeast(1)} 秒"
+    override fun batchTimeRetryCountPreview(count: Int) = "待重试时间（$count 张）"
     override val batchPlanFilenamePreview = "按文件名提取时间（逐张匹配）"
     override fun formatOffsetDays(sign: String, days: Long, clock: String) = "$sign${days}天 $clock"
 
@@ -327,6 +338,12 @@ object ZhStrings : AppStrings {
     override val skippedNoTimeError = "未匹配到时间且无其他待写入修改"
     override fun saveCancelledStatus(successCount: Int) = "已取消保存，此前已完成 $successCount 张"
     override val restoreLocationUnavailableWarning = "定位未能恢复：读取原图时未授予媒体位置权限，无法读取原坐标"
+    override fun restoreNonRestorableTagsWarning(tagNames: List<String>): String {
+        val preview = tagNames.take(3).joinToString("、")
+        val suffix = if (tagNames.size > 3) "等 ${tagNames.size} 项" else ""
+        return "部分原始标签为只读或二进制格式，无法恢复原值（$preview$suffix）"
+    }
+    override val iosLivePhotoSaveAsNewWarning = "实况照片另存为新图仅保留静态帧，不包含配对视频"
     override fun refreshFailedWarning(count: Int) = "有 $count 张照片刷新最新状态失败，页面显示的可能不是最新值"
     override val mediaStoreTimestampSyncWarning = "写入成功，但相册拍摄时间同步失败，相册排序可能暂时不变"
     override val nonAsciiFallbackWarning = "写入成功，但部分非 ASCII 文本（如中文）可能被写成 ?"
@@ -357,6 +374,7 @@ object ZhStrings : AppStrings {
     override fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?) =
         "撤销部分失败（成功 $restoredCount/$totalCount）：${errorMessage ?: writeFailedDefault}"
     override fun restoreFailedStatus(reason: String) = "撤销失败：$reason"
+    override fun restoreBlockedByNewerBatchStatus(blockingTitle: String) = "请先撤销较新的关联修改：$blockingTitle"
     override val restorePermissionDeniedStatus = "未获得写入权限，撤销已取消"
 
     override val flashFired = "已闪光"

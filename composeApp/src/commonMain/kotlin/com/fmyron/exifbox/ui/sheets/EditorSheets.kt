@@ -635,6 +635,8 @@ fun SaveModeBottomSheet(
     onDismiss: () -> Unit,
     /** iOS 只读副本：提供「授权后重新选图」入口；其余平台传 null 不显示。 */
     onRequestAlbumAccess: (() -> Unit)? = null,
+    /** iOS 实况照片「存为新图」会丢失配对视频：弹窗内提前提示。 */
+    livePhotoSaveAsNewWarning: String? = null,
 ) {
     var rememberChoice by remember(show) { mutableStateOf(false) }
 
@@ -649,6 +651,13 @@ fun SaveModeBottomSheet(
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!livePhotoSaveAsNewWarning.isNullOrBlank()) {
+                Text(
+                    text = livePhotoSaveAsNewWarning,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
             AppCheckboxPreference(
                 title = strings().saveModeRememberChoice,
                 checked = rememberChoice,

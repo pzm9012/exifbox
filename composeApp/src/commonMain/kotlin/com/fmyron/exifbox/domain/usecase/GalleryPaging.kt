@@ -8,6 +8,8 @@ import com.fmyron.exifbox.domain.PhotoAssetRef
 data class GalleryPageResult(
     val photos: List<PhotoAssetRef>,
     val endReached: Boolean,
+    val nextOffset: Int = photos.size,
+    val consecutiveDuplicatePages: Int = 0,
 )
 
 /** 相册文件夹筛选项；[id] 为 null 表示「全部照片」，[count] 为 0 表示张数未知。 */
@@ -24,18 +26,36 @@ data class GalleryFolder(
  */
 object GalleryPaging {
 
+    /** 连续多少页全重复后判定到底，防止异常 ROM 忽略 OFFSET 时无限循环，同时不把单次窗口偏移错判成末页。 */
+    const val MAX_CONSECUTIVE_DUPLICATE_PAGES: Int = 2
+
     val ALL_FOLDERS_NAME: String get() = appStrings().galleryAllFoldersName
 
-    /** 把新一页并入已有列表；重复项（ROM 不支持 OFFSET 时会重复返回）按 id 去重。 */
+    /**
+     * 把新一页并入已有列表；重复项按 id 去重，并用独立原始行偏移 [nextOffset] 推进游标，
+     * 避免去重后的 `photos.size` 让下一页向回重叠查询。
+     */
     fun append(
         current: List<PhotoAssetRef>,
         page: List<PhotoAssetRef>,
         pageSize: Int,
+        currentOffset: Int = current.size,
+        consecutiveDuplicatePages: Int = 0,
     ): GalleryPageResult {
         val merged = if (page.isEmpty()) current else (current + page).distinctBy { it.id }
+        val addedNew = merged.size > current.size
+        val nextDuplicates = when {
+            page.isEmpty() || page.size < pageSize -> 0
+            addedNew -> 0
+            else -> consecutiveDuplicatePages + 1
+        }
+        val nextOffset = currentOffset + page.size
+        val endReached = page.size < pageSize || nextDuplicates >= MAX_CONSECUTIVE_DUPLICATE_PAGES
         return GalleryPageResult(
             photos = merged,
-            endReached = page.size < pageSize || (page.isNotEmpty() && merged.size == current.size),
+            endReached = endReached,
+            nextOffset = nextOffset,
+            consecutiveDuplicatePages = nextDuplicates,
         )
     }
 

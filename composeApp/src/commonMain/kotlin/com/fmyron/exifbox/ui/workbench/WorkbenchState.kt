@@ -20,6 +20,8 @@ data class HistoryBatchSummary(
     val photoCount: Int,
     val reverted: Boolean,
     val snapshots: List<PhotoMetadataBundle>,
+    /** 存在不可往返/只读或无权限字段未能完全复原时置为 true。 */
+    val partiallyReverted: Boolean = false,
     /** 可选小字标签（例如「克隆」），用于历史页区分操作类型。 */
     val badgeLabel: String? = null,
     /**
@@ -71,7 +73,7 @@ data class WorkbenchUiState(
         get() = pendingPatch.hasPrivacyCleanup()
 
     val hasPendingChanges: Boolean
-        get() = pendingPatch.hasWritableChanges() || batchTimePlan != null
+        get() = pendingPatch.hasWritableChanges() || batchTimePlan != null || batchTimeRetryTargets.isNotEmpty()
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -132,7 +134,9 @@ data class WorkbenchUiState(
             return s.inPlaceMotionPhotoAllClearReason
         }
         if (!platformSupportsExifInPlace) {
-            val onlyTimeEdits = batchTimePlan != null || pendingPatch.isTimeOrLocationOnly()
+            val onlyTimeEdits = batchTimePlan != null ||
+                batchTimeRetryTargets.isNotEmpty() ||
+                pendingPatch.isTimeOrLocationOnly()
             // 「存在时间/定位之外的编辑」直接由契约原语推导，
             // 与 MetadataPatch.isTimeOrLocationOnly 保持单一事实源，不再逐字段重复枚举。
             val hasNonTimeEdits = pendingPatch.hasMetadataEdits() && !pendingPatch.isTimeOrLocationOnly()
@@ -183,7 +187,18 @@ data class WorkbenchUiState(
         pendingPatch.newDateTimeOriginal?.let { date ->
             return appStrings().modifiedSuffix(formatExifDateTimeReadable(date))
         }
-        val distinctDates = selectedBundles.mapNotNull { it.structured.dateTimeOriginal }.distinct()
+        if (batchTimeRetryTargets.isNotEmpty()) {
+            val activeFrozen = selectedBundles.mapNotNull { batchTimeRetryTargets[it.asset.id] }
+            if (selectedBundles.size == 1 && activeFrozen.size == 1) {
+                return appStrings().modifiedSuffix(formatExifDateTimeReadable(activeFrozen.first()))
+            }
+            if (activeFrozen.isNotEmpty()) {
+                return appStrings().batchTimeRetryCountPreview(activeFrozen.size)
+            }
+        }
+        val distinctDates = selectedBundles
+            .mapNotNull { it.structured.displayDateTimeOriginal ?: it.structured.dateTimeOriginal }
+            .distinct()
         return when {
             selectedBundles.isEmpty() -> "--"
             distinctDates.isEmpty() -> appStrings().noCaptureTime

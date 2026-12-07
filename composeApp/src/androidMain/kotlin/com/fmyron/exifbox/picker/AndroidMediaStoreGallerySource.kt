@@ -17,6 +17,7 @@ import com.fmyron.exifbox.domain.usecase.GalleryFolder
 import com.fmyron.exifbox.platform.AndroidExifRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 interface AndroidReadPermissionHost {
     suspend fun requestReadMediaPermissions(permissions: Array<String>): Boolean
@@ -26,6 +27,11 @@ class AndroidMediaStoreGallerySource(
     private val context: Context,
     private val permissionHost: AndroidReadPermissionHost,
 ) : PlatformGallerySource {
+
+    /** 记录每个相册首页首张 ID；若部分 ROM 忽略 QUERY_ARG_OFFSET 重吐第一页，切回游标切片翻页。 */
+    private val firstPageHeadIdByBucket = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var serverPaginationBroken = false
 
     override suspend fun hasReadPermission(): Boolean {
         val hasPrimaryRead = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -112,14 +118,35 @@ class AndroidMediaStoreGallerySource(
             // 注意：不能把 "LIMIT n OFFSET m" 拼进 sortOrder —— 部分 MediaProvider 会直接抛
             // SQLiteException("Invalid token LIMIT")。分页改为在游标上跳过 offset 行、只读 limit 行。
             // 不在此吞异常：查询失败向上抛，由选图页展示明确的错误与重试入口
-            queryPhotos(
+            val bucketKey = bucketId ?: "__ALL__"
+            val initialUseServer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !serverPaginationBroken
+            val results = queryPhotos(
                 projection = projection,
                 selection = selection,
                 selectionArgs = selectionArgs,
                 sortOrder = sortOrder,
                 offset = offset,
                 limit = limit,
+                useServerPagination = initialUseServer,
             )
+            if (offset == 0) {
+                results.firstOrNull()?.id?.let { firstPageHeadIdByBucket[bucketKey] = it }
+                return@withContext results
+            }
+            val headId = firstPageHeadIdByBucket[bucketKey]
+            if (initialUseServer && headId != null && results.firstOrNull()?.id == headId) {
+                serverPaginationBroken = true
+                return@withContext queryPhotos(
+                    projection = projection,
+                    selection = selection,
+                    selectionArgs = selectionArgs,
+                    sortOrder = sortOrder,
+                    offset = offset,
+                    limit = limit,
+                    useServerPagination = false,
+                )
+            }
+            results
         }
 
     override suspend fun loadGalleryFolders(): List<GalleryFolder> = withContext(Dispatchers.IO) {
@@ -163,12 +190,12 @@ class AndroidMediaStoreGallerySource(
         sortOrder: String,
         offset: Int,
         limit: Int,
+        useServerPagination: Boolean,
     ): List<PhotoAssetRef> {
         val results = ArrayList<PhotoAssetRef>(limit)
         // API 30+ 让 MediaProvider 在服务端做 LIMIT/OFFSET：翻到第 N 页不必再把前 N 页读出来。
         // 注意 queryArgs 里的 SQL 片段不能带 "LIMIT" 字样（见 LEARNINGS C7）。
-        val serverPagination = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        val cursor = if (serverPagination) {
+        val cursor = if (useServerPagination) {
             val queryArgs = Bundle().apply {
                 selection?.let { putString(ContentResolver.QUERY_ARG_SQL_SELECTION, it) }
                 selectionArgs?.let { putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, it) }
@@ -206,7 +233,7 @@ class AndroidMediaStoreGallerySource(
             }
 
             var skipped = 0
-            val rowsToSkip = if (serverPagination) 0 else offset
+            val rowsToSkip = if (useServerPagination) 0 else offset
             while (results.size < limit && cursor.moveToNext()) {
                 if (skipped < rowsToSkip) {
                     skipped += 1

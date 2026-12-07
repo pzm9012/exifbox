@@ -41,7 +41,11 @@ object SavePlanner {
         selectedBundles.forEach { bundle ->
             val plannedTime = retryTargets[bundle.asset.id]
                 ?: planResult?.dateTimes?.get(bundle.asset.id)
-            val patch = batchTimePlan?.mergeInto(basePatch, plannedTime) ?: basePatch
+            val patch = when {
+                batchTimePlan != null -> batchTimePlan.mergeInto(basePatch, plannedTime)
+                plannedTime != null -> basePatch.copy(newDateTimeOriginal = plannedTime)
+                else -> basePatch
+            }
             if (patch.hasWritableChanges()) {
                 writes += PlannedWrite(bundle, patch)
             } else {
@@ -61,8 +65,12 @@ object SavePlanner {
         retryTargets: Map<String, String>,
         failedAssetIds: List<String>,
     ): Map<String, String> {
-        if (failedAssetIds.isEmpty() || batchTimePlan == null || planResult == null) return emptyMap()
-        if (retryTargets.isNotEmpty()) return retryTargets
+        if (failedAssetIds.isEmpty()) return emptyMap()
+        if (retryTargets.isNotEmpty()) {
+            val failedSet = failedAssetIds.toSet()
+            return retryTargets.filterKeys { it in failedSet }
+        }
+        if (batchTimePlan == null || planResult == null) return emptyMap()
         return BatchTimePlanner.retryTargetsFor(
             plan = batchTimePlan,
             result = planResult,

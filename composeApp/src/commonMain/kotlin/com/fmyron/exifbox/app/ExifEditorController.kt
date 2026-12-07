@@ -192,13 +192,14 @@ class ExifEditorController(
             } else {
                 loaded
             }
-            // 部分失败后追加新照片时清空冻结时间与顺序计划，避免重编号与冻结项撞时间
+            // 部分失败后追加新照片时保留已失败照片的冻结目标时间，同时清空顺序计划，
+            // 避免新照片参与重编号与冻结项撞时间，也避免旧失败项丢失待重试时间
             val hadFrozenRetry = effectiveAppend && state.batchTimeRetryTargets.isNotEmpty()
             state = state.copy(
                 selectedBundles = merged,
                 pendingPatch = if (effectiveAppend) state.pendingPatch else MetadataPatch(),
                 batchTimePlan = if (effectiveAppend && !hadFrozenRetry) state.batchTimePlan else null,
-                batchTimeRetryTargets = emptyMap(),
+                batchTimeRetryTargets = if (effectiveAppend) state.batchTimeRetryTargets else emptyMap(),
                 undoStack = if (effectiveAppend) state.undoStack else emptyList(),
                 redoStack = if (effectiveAppend) state.redoStack else emptyList(),
                 // 换一批照片时把隐私清理勾选复位，避免弹窗沿用上一批的选择
@@ -1009,10 +1010,12 @@ class ExifEditorController(
             val remaining = failedBundles + unprocessedBundles
             // 未写完的照片要冻结原本算出的目标时间：否则重试按缩小后的选区从基准重新编号，
             // 第二张会拿到已写入照片的同一时间（SEQUENTIAL 撞时间）。
+            val remainingIds = remaining.map { it.asset.id }.toSet()
             val frozenTargets = if (plan != null && planResult != null) {
-                retryTargets + BatchTimePlanner.retryTargetsFor(plan, planResult, remaining.map { it.asset.id })
+                retryTargets.filterKeys { it in remainingIds } +
+                    BatchTimePlanner.retryTargetsFor(plan, planResult, remaining.map { it.asset.id })
             } else {
-                retryTargets
+                retryTargets.filterKeys { it in remainingIds }
             }
             // 先把已完成的部分落到状态里，再透传取消，避免「取消一次就丢账」；
             // skipped（本来就没有可写变更）继续留在选区，不该因为一次取消就消失
@@ -1039,6 +1042,8 @@ class ExifEditorController(
             val outcome = refreshBundles(renamedTargets) { asset -> repository.readMetadata(asset) }
             refreshCancelled = outcome.cancelled
             refreshFailures = outcome.failureCount
+            // 「相册时间 → 展示时间」的派生属于读取语义，由平台仓储在 readMetadata 里给出
+            //（iOS 原地改时间只写 PHAsset.creationDate）；控制器不再补只在本次会话有效的覆盖值
             outcome.bundles
         } else {
             selected
@@ -1089,6 +1094,13 @@ class ExifEditorController(
 
     fun restoreBatch(batch: HistoryBatchSummary) {
         if (state.isProcessing || batch.reverted) return
+        val blocking = HistoryBatchFactory.blockingNewerBatch(state.historyBatches, batch)
+        if (blocking != null) {
+            val msg = appStrings().restoreBlockedByNewerBatchStatus(blocking.title)
+            state = state.copy(statusMessage = msg)
+            onShowToast(msg)
+            return
+        }
         state = state.copy(isProcessing = true, statusMessage = appStrings().restoringHistoryStatus)
         scope.launch {
             try {
@@ -1145,6 +1157,7 @@ class ExifEditorController(
                     val restoreWarnings = restoreResults.mapNotNull { it.warningMessage } + listOfNotNull(
                         appStrings().refreshFailedWarning(refreshFailures).takeIf { refreshFailures > 0 },
                     )
+                    val anyPartialRestore = restoreResults.any { it.partialRestore }
 
                     state = state.copy(
                         selectedBundles = refreshedSelection,
@@ -1163,12 +1176,19 @@ class ExifEditorController(
                         },
                         historyBatches = if (allSucceeded) {
                             state.historyBatches.map {
-                                if (it.batchId == batch.batchId) it.copy(reverted = true) else it
+                                if (it.batchId == batch.batchId) {
+                                    it.copy(reverted = true, partiallyReverted = anyPartialRestore)
+                                } else {
+                                    it
+                                }
                             }
                         } else {
                             state.historyBatches
                         },
                     )
+                    if (allSucceeded && restoreWarnings.isNotEmpty()) {
+                        onShowToast(restoreWarnings.first())
+                    }
                     // 状态已提交，这里才把记录中的取消透传出去
                     (restoreCancelled ?: refreshCancelled)?.let { throw it }
                 } else {

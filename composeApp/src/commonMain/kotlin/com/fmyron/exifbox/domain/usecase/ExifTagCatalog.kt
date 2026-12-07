@@ -25,6 +25,14 @@ object ExifTagCatalog {
         "OffsetTime",
     )
 
+    /** 仅设置经纬度坐标时实际写入的 4 个核心 GPS 标签。 */
+    val GPS_COORDINATE_TAG_NAMES: Set<String> = setOf(
+        "GPSLatitude",
+        "GPSLatitudeRef",
+        "GPSLongitude",
+        "GPSLongitudeRef",
+    )
+
     /** 位置类 GPS 标签全集；两端「位置」隐私清理都以它为准。 */
     val GPS_TAG_NAMES: Set<String> = setOf(
         "GPSVersionID",

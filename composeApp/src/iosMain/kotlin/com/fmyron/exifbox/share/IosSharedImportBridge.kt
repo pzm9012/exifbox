@@ -5,6 +5,7 @@ package com.fmyron.exifbox.share
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
+import com.fmyron.exifbox.domain.usecase.SharedImportPathGuard
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -57,15 +58,20 @@ object IosSharedImportBridge {
             ?.takeIf { it.isNotBlank() }
             ?: return
 
-        val fileNames = filesParam.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val fileNames = filesParam.split(',')
+            .map { it.trim() }
+            .filter { SharedImportPathGuard.isSafeFileName(it) }
+            .distinct()
         if (fileNames.isEmpty()) return
         // 启动扫描与 URL 回调可能先后都命中同一批文件；已接收过的不再重复投递
         val handled = handledFileNames()
         val newNames = fileNames.filter { it !in handled }
         if (newNames.isEmpty()) return
-        // 先交付、后标记：标记会写去重名单，万一之后还要清理，也不能让「记录」先于「交付」
-        emitEvent(newNames)
-        rememberHandled(newNames)
+        // 先交付、后标记：只把真正通过目录边界校验的文件写入去重名单，杜绝异常名称污染名单与触发后续误删
+        val deliveredNames = emitEvent(newNames)
+        if (deliveredNames.isNotEmpty()) {
+            rememberHandled(deliveredNames)
+        }
     }
 
     /**
@@ -88,16 +94,19 @@ object IosSharedImportBridge {
         val pending = allFiles.filter { it !in handled }
         if (pending.isEmpty()) return
         // 同样先交付再标记，避免「记录先落地、交付后失败」导致这批文件永远不会再被投递
-        emitEvent(pending)
-        rememberHandled(pending)
+        val deliveredNames = emitEvent(pending)
+        if (deliveredNames.isNotEmpty()) {
+            rememberHandled(deliveredNames)
+        }
     }
 
-    private fun emitEvent(fileNames: List<String>) {
-        val importsDir = importsDirectory() ?: return
+    private fun emitEvent(fileNames: List<String>): List<String> {
+        val importsDir = importsDirectory() ?: return emptyList()
+        val deliveredNames = mutableListOf<String>()
         val assets = fileNames.mapNotNull { fileName ->
-            val fileUrl = importsDir.URLByAppendingPathComponent(fileName) ?: return@mapNotNull null
-            val path = fileUrl.path ?: return@mapNotNull null
+            val path = resolveSafeImportPath(importsDir, fileName) ?: return@mapNotNull null
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) return@mapNotNull null
+            deliveredNames += fileName
             PhotoAssetRef(
                 id = path,
                 uriOrPath = path,
@@ -106,9 +115,20 @@ object IosSharedImportBridge {
                 canModifyOriginal = false,
             )
         }
-        if (assets.isEmpty()) return
+        if (assets.isEmpty()) return emptyList()
         eventCounter += 1L
         sharedImportChannel.trySend(SharedImportEvent(eventId = eventCounter, assets = assets))
+        return deliveredNames
+    }
+
+    /** 校验文件名仅含单段 basename，并确认标准化后的真实路径严格位于 SharedImports 目录内。 */
+    private fun resolveSafeImportPath(importsDir: NSURL, fileName: String): String? {
+        if (!SharedImportPathGuard.isSafeFileName(fileName)) return null
+        val basePath = (importsDir.standardizedURL ?: importsDir).path ?: return null
+        val fileUrl = importsDir.URLByAppendingPathComponent(fileName, isDirectory = false) ?: return null
+        val resolvedPath = (fileUrl.standardizedURL ?: fileUrl).path ?: return null
+        if (!SharedImportPathGuard.isPathInsideDirectory(basePath, resolvedPath)) return null
+        return resolvedPath
     }
 
     private fun importsDirectory(): NSURL? {
@@ -154,7 +174,7 @@ object IosSharedImportBridge {
         val now = NSDate().timeIntervalSince1970
         val remaining = mutableListOf<String>()
         handled.forEach { fileName ->
-            val path = importsDir.URLByAppendingPathComponent(fileName)?.path
+            val path = resolveSafeImportPath(importsDir, fileName)
             if (path == null || !fileManager.fileExistsAtPath(path)) {
                 return@forEach
             }

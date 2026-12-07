@@ -29,6 +29,7 @@ import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
+import com.fmyron.exifbox.ui.workbench.HistoryBatchFactory
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import com.fmyron.exifbox.ui.theme.AppCard
 import com.fmyron.exifbox.ui.theme.AppTextButton
@@ -104,6 +105,11 @@ fun HistoryScreen(
                     }
                 } else {
                     items(batches, key = { it.batchId }) { batch ->
+                        val blockingBatch = if (batch.reverted) {
+                            null
+                        } else {
+                            HistoryBatchFactory.blockingNewerBatch(batches, batch)
+                        }
                         AppCard(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -144,18 +150,32 @@ fun HistoryScreen(
                                         }
                                     }
                                     Text(
-                                        text = s.historyBatchSummary(batch.timestampLabel, batch.photoCount, batch.reverted),
+                                        text = s.historyBatchSummary(
+                                            timestampLabel = batch.timestampLabel,
+                                            photoCount = batch.photoCount,
+                                            reverted = batch.reverted,
+                                            partiallyReverted = batch.partiallyReverted,
+                                        ),
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (blockingBatch != null) {
+                                        Text(
+                                            text = s.historyBatchBlockedHint(blockingBatch.title),
+                                            style = MiuixTheme.textStyles.footnote2,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 if (!batch.reverted) {
                                     AppTextButton(
                                         text = s.historyUndoButton,
-                                        enabled = !isProcessing,
+                                        enabled = !isProcessing && blockingBatch == null,
                                         minWidth = 64.dp,
                                         onClick = { onRestoreBatch(batch) },
                                     )

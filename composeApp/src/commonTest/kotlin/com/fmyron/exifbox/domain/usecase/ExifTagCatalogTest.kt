@@ -64,5 +64,10 @@ class ExifTagCatalogTest {
             assertTrue(it in ExifTagCatalog.TIME_TAG_NAMES, "$it 应在 TIME 清理清单内")
         }
         assertTrue("UserComment" in ExifTagCatalog.DEVICE_TAG_NAMES)
+        assertTrue(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES.all { it in ExifTagCatalog.GPS_TAG_NAMES })
+        assertEquals(
+            setOf("GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef"),
+            ExifTagCatalog.GPS_COORDINATE_TAG_NAMES,
+        )
     }
 }

@@ -348,4 +348,64 @@ class WorkbenchStateTest {
         assertTrue(renameOnly.hasWritableChanges())
         assertFalse(renameOnly.isTimeOrLocationOnly())
     }
+
+    @Test
+    fun frozenRetryTargetsKeepSaveEnabledAndShowPendingPreview() {
+        val bundle = PhotoMetadataBundle(
+            asset = PhotoAssetRef(
+                id = "1",
+                uriOrPath = "content://media/external/images/media/1",
+                fileName = "IMG_1.jpg",
+                mimeType = "image/jpeg",
+                canModifyOriginal = true,
+            ),
+            structured = StructuredMetadata(dateTimeOriginal = "2026:01:01 12:00:00"),
+            rawTags = emptyList(),
+        )
+        val state = WorkbenchUiState(
+            selectedBundles = listOf(bundle),
+            batchTimeRetryTargets = mapOf("1" to "2026:01:01 12:00:30"),
+        )
+        // 部分失败/取消后回来：只剩冻结时间、没有其他补丁，也必须让保存可用，否则重试入口不可达
+        assertTrue(state.hasPendingChanges)
+        assertEquals("2026-01-01 12:00:30 (已修改)", state.displayDateTime())
+        // 冻结时间属于时间类编辑：iOS 原地改时间的快速路径不能被误降级成「另存为新图」
+        assertTrue(state.canModifyOriginalForEdit(platformSupportsExifInPlace = false))
+
+        val batch = state.copy(
+            selectedBundles = listOf(bundle, bundle.copy(asset = bundle.asset.copy(id = "2"))),
+        )
+        assertEquals("待重试时间（1 张）", batch.displayDateTime())
+    }
+
+    @Test
+    fun displayDateTimePrefersRepositoryDisplayValueOverFileExif() {
+        // 仓储层把「相册时间」算进 displayDateTimeOriginal；文件 EXIF 原值保持不变，
+        // 展示优先用派生值，写入/撤销仍读 dateTimeOriginal（这里只锁展示优先级）
+        val bundle = PhotoMetadataBundle(
+            asset = PhotoAssetRef(
+                id = "1",
+                uriOrPath = "content://media/external/images/media/1",
+                fileName = "IMG_1.jpg",
+                mimeType = "image/jpeg",
+                canModifyOriginal = true,
+            ),
+            structured = StructuredMetadata(
+                dateTimeOriginal = "2026:05:01 10:00:00",
+                displayDateTimeOriginal = "2026:05:01 18:00:00",
+            ),
+            rawTags = emptyList(),
+        )
+        val state = WorkbenchUiState(selectedBundles = listOf(bundle))
+        assertEquals("2026-05-01 18:00:00", state.displayDateTime())
+        assertEquals("2026:05:01 10:00:00", state.selectedBundles.single().structured.dateTimeOriginal)
+
+        // 没有派生值（Android 读路径）时回退到文件 EXIF
+        val androidLike = state.copy(
+            selectedBundles = listOf(
+                bundle.copy(structured = bundle.structured.copy(displayDateTimeOriginal = null)),
+            ),
+        )
+        assertEquals("2026-05-01 10:00:00", androidLike.displayDateTime())
+    }
 }

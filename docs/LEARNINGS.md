@@ -393,3 +393,10 @@
 现象：冷启动时「URL 直达的新分享 B」与「前台补收的遗留 A」先后发事件，A 到了、B 消失，且 B 已被标记已投递，永远补不回来。
 原因：`StateFlow` 只保留最新值，且在收集器挂载前的多次赋值会被合并；事件一旦被标记 handled，`scanPendingImports` 不会再投。
 做法：改用 `Channel(UNLIMITED)` + `receiveAsFlow()`，收集器挂载前的事件会缓存；`collectAsState(initial = null)` 承接。消费侧仍建议按 `eventId` 幂等。
+
+**I6. 外部 URL 传进来的分享文件名不能直接拼进路径或写入清理名单**
+现象：`exifbox://import?files=` 中的参数由外部 URL 传入，若直接做 `URLByAppendingPathComponent`，`..` 或 `/` 会逃逸到 `SharedImports` 之外，且异常条目一旦写入去重名单会在 7 天后触发 `removeItemAtPath` 误删。
+做法：入口处先走 `SharedImportPathGuard.isSafeFileName` 拒绝空白、`.`、`..`、路径分隔符与 `\u0000`，再对 `standardizedURL` 做目录前缀包含检查；读写删和写入去重名单前都必须通过同一边界函数，不合规则直接忽略或从去重名单剔除。
+**I7. PhotoKit 的 `location` / `creationDate` 与文件 EXIF 是两套事实**
+现象：iOS 原地改时间/定位只写 `PHAsset.location` / `PHAsset.creationDate`，文件 EXIF 里的 GPS 与时间不会跟着改。清空定位后文件 GPS 仍在，按文件读会把已清除的坐标又显示出来；反过来，相册没有位置、文件里仍有 GPS 的照片（第三方导入或相册侧移除过定位）分不清「确实没有定位」还是「读不到相册定位」。
+做法：主坐标与展示时间一律以相册为准（相册为 nil 才算「无定位」「无时间」），文件值只用于「另存为新图」与撤销快照。相册无位置而文件有 GPS 只是两套事实不一致，不代表「读不到」：相册位置总能读到，撤销按相册快照回写就是完整复原，不要为此引入 `locationReadable = false` / `partialRestore`（那是 Android 独有场景：未授予媒体位置权限时系统会从流里剥掉 GPS）。文件里的 GPS 残留只在「存为新图」时体现。展示用的派生时间放 `StructuredMetadata.displayDateTimeOriginal`，`dateTimeOriginal` 保留文件原值，否则撤销会把派生时间当原值写回 EXIF；展示值的派生要放在 `readMetadata`（读路径），不要用控制器保存后补的会话级覆盖（重启即失效）。

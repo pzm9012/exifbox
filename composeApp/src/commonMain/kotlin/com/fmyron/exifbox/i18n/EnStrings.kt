@@ -107,12 +107,23 @@ object EnStrings : AppStrings {
     override val rawTagsInputLabel = "Enter new tag value"
 
     override val historyEmptyMessage = "No edit history yet. A metadata snapshot is automatically saved before modifying originals."
-    override fun historyBatchSummary(timestampLabel: String, photoCount: Int, reverted: Boolean): String {
+    override fun historyBatchSummary(
+        timestampLabel: String,
+        photoCount: Int,
+        reverted: Boolean,
+        partiallyReverted: Boolean,
+    ): String {
         val photosText = if (photoCount == 1) "1 photo" else "$photoCount photos"
-        return "$timestampLabel · $photosText" + if (reverted) " · Reverted" else ""
+        val statusSuffix = when {
+            partiallyReverted -> " · Partially reverted"
+            reverted -> " · Reverted"
+            else -> ""
+        }
+        return "$timestampLabel · $photosText$statusSuffix"
     }
     override val historyUndoButton = "Undo"
     override val historyRevertedContentDescription = "Reverted"
+    override fun historyBatchBlockedHint(blockingTitle: String) = "Undo newer edit first ($blockingTitle)"
     override val cloneBadgeLabel = "Clone"
 
     override val galleryLoadFailed = "Failed to load gallery"
@@ -226,6 +237,7 @@ object EnStrings : AppStrings {
     override val saveModeSheetTitle = "Choose Save Mode"
     override fun saveModeOriginalUnavailable(reason: String) = "Modify original unavailable: $reason"
     override val saveModeRequestAlbumAccess = "Grant photo access and pick again"
+    override val saveModeIosLivePhotoWarning = "Save as New exports a still frame only for Live Photos without the paired video"
     override val saveModeRememberChoice = "Remember my choice"
     override val locationDialogTitle = "Edit GPS Coordinates (WGS-84)"
     override val locationDialogSummary = "EXIF GPS uses WGS-84 coordinates. Latitude: -90 to 90, Longitude: -180 to 180."
@@ -269,6 +281,7 @@ object EnStrings : AppStrings {
     override fun batchPlanOffsetPreview(formattedOffset: String) = "Offset: $formattedOffset"
     override fun batchPlanSequentialPreview(baseDateTime: String?, stepSeconds: Int) =
         "Sequential: base ${baseDateTime ?: unset}, +${stepSeconds.coerceAtLeast(1)}s each"
+    override fun batchTimeRetryCountPreview(count: Int) = "Pending retry time ($count)"
     override val batchPlanFilenamePreview = "Extract from filename (per photo)"
     override fun formatOffsetDays(sign: String, days: Long, clock: String) = "$sign${days}d $clock"
 
@@ -330,6 +343,12 @@ object EnStrings : AppStrings {
     override fun saveCancelledStatus(successCount: Int) = "Save cancelled; $successCount photo(s) were already written"
     override val restoreLocationUnavailableWarning =
         "Location not restored: media location permission was unavailable when the original was read"
+    override fun restoreNonRestorableTagsWarning(tagNames: List<String>): String {
+        val preview = tagNames.take(3).joinToString(", ")
+        val suffix = if (tagNames.size > 3) " (+${tagNames.size - 3} more)" else ""
+        return "Some read-only or binary tags could not be restored ($preview$suffix)"
+    }
+    override val iosLivePhotoSaveAsNewWarning = "Saved Live Photo as a still frame; paired video was not included"
     override fun refreshFailedWarning(count: Int) = "$count photo(s) failed to refresh; displayed values may be stale"
     override val mediaStoreTimestampSyncWarning =
         "Saved, but syncing the album capture time failed; gallery order may not update yet"
@@ -362,6 +381,7 @@ object EnStrings : AppStrings {
     override fun restorePartialFailedStatus(restoredCount: Int, totalCount: Int, errorMessage: String?) =
         "Partial undo failure ($restoredCount/$totalCount): ${errorMessage ?: writeFailedDefault}"
     override fun restoreFailedStatus(reason: String) = "Restore failed: $reason"
+    override fun restoreBlockedByNewerBatchStatus(blockingTitle: String) = "Undo newer conflicting batch first: $blockingTitle"
     override val restorePermissionDeniedStatus = "Write permission denied; undo cancelled"
 
     override val flashFired = "Flash fired"

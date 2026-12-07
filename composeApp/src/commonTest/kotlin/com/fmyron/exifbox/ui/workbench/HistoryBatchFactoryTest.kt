@@ -9,6 +9,8 @@ import com.fmyron.exifbox.domain.StructuredMetadata
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * 撤销批次的唯一组装入口（克隆/保存共用）：锁死「快照跟随重命名」与「只回写本批次动过的字段」
@@ -101,5 +103,50 @@ class HistoryBatchFactoryTest {
         assertEquals(setOf(RestoreScope.TAGS), updatedEarlier.restoreScopes["content://new/1"])
         assertEquals(setOf("Artist"), updatedEarlier.restoreTags["content://new/1"])
         assertEquals(unrelated, migrated[1])
+    }
+
+    @Test
+    fun blockingNewerBatchDetectsSameTagConflictAndIgnoresDisjointOrReverted() {
+        val b1Artist = HistoryBatchFactory.build(
+            batchId = "batch_1",
+            title = "修改 1",
+            timestampLabel = "刚刚",
+            succeededBundles = listOf(bundle("1")),
+            patchByAssetId = mapOf("1" to MetadataPatch(newArtist = "Alice")),
+            resultByAssetId = mapOf("1" to SaveResult(assetId = "1", success = true)),
+        )
+        val b2Software = HistoryBatchFactory.build(
+            batchId = "batch_2",
+            title = "修改 2",
+            timestampLabel = "刚刚",
+            succeededBundles = listOf(bundle("1")),
+            patchByAssetId = mapOf("1" to MetadataPatch(newSoftware = "ExifBox")),
+            resultByAssetId = mapOf("1" to SaveResult(assetId = "1", success = true)),
+        )
+        val b3Artist = HistoryBatchFactory.build(
+            batchId = "batch_3",
+            title = "修改 3",
+            timestampLabel = "刚刚",
+            succeededBundles = listOf(bundle("1")),
+            patchByAssetId = mapOf("1" to MetadataPatch(newArtist = "Bob")),
+            resultByAssetId = mapOf("1" to SaveResult(assetId = "1", success = true)),
+        )
+
+        // batch_2 只改 Software，不阻塞 batch_1（Artist）
+        assertNull(HistoryBatchFactory.blockingNewerBatch(listOf(b2Software, b1Artist), b1Artist))
+
+        // batch_3 改过同照片的 Artist，应阻塞 batch_1
+        assertEquals(
+            "batch_3",
+            HistoryBatchFactory.blockingNewerBatch(listOf(b3Artist, b2Software, b1Artist), b1Artist)?.batchId,
+        )
+
+        // batch_3 已撤销后，不再阻塞 batch_1
+        assertNull(
+            HistoryBatchFactory.blockingNewerBatch(
+                listOf(b3Artist.copy(reverted = true), b2Software, b1Artist),
+                b1Artist,
+            ),
+        )
     }
 }

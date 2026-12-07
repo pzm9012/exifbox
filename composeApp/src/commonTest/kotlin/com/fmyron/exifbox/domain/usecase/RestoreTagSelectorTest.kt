@@ -57,4 +57,45 @@ class RestoreTagSelectorTest {
             RestoreTagSelector.select(snapshot, setOf(RestoreScope.TAGS), emptySet()),
         )
     }
+
+    @Test
+    fun selectRemovalsRemovesClonedTimeTagMissingFromOriginalDespiteTagsOnlyScope() {
+        // 克隆 DateTimeDigitized 时 scope 只记为 TAGS，touchedRawTags 为 {"DateTimeDigitized"}；
+        // 目标原本缺少该字段，撤销时必须将其删掉而不能残留。
+        val removals = RestoreTagSelector.selectRemovals(
+            inspectedTags = listOf("DateTimeOriginal", "DateTimeDigitized", "DateTime", "Artist"),
+            existingWritableKeys = setOf("Artist"),
+            protectedTags = ExifTagCatalog.PROTECTED_TAG_NAMES,
+            nonRoundtripTags = setOf("UserComment"),
+            restoreScopes = setOf(RestoreScope.TAGS),
+            touchedRawTags = setOf("DateTimeDigitized"),
+            locationReadable = true,
+        )
+        assertEquals(listOf("DateTimeDigitized"), removals)
+    }
+
+    @Test
+    fun selectRemovalsProtectsUnreadableGpsTagsAndNarrowsCoordinateEdits() {
+        val coordinateOnly = RestoreTagSelector.selectRemovals(
+            inspectedTags = ExifTagCatalog.GPS_TAG_NAMES,
+            existingWritableKeys = emptySet(),
+            protectedTags = ExifTagCatalog.PROTECTED_TAG_NAMES,
+            nonRoundtripTags = setOf("UserComment"),
+            restoreScopes = setOf(RestoreScope.LOCATION),
+            touchedRawTags = ExifTagCatalog.GPS_COORDINATE_TAG_NAMES,
+            locationReadable = true,
+        )
+        assertEquals(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES, coordinateOnly.toSet())
+
+        val unreadable = RestoreTagSelector.selectRemovals(
+            inspectedTags = ExifTagCatalog.GPS_TAG_NAMES,
+            existingWritableKeys = emptySet(),
+            protectedTags = ExifTagCatalog.PROTECTED_TAG_NAMES,
+            nonRoundtripTags = setOf("UserComment"),
+            restoreScopes = setOf(RestoreScope.LOCATION),
+            touchedRawTags = ExifTagCatalog.GPS_COORDINATE_TAG_NAMES,
+            locationReadable = false,
+        )
+        assertEquals(emptyList(), unreadable)
+    }
 }

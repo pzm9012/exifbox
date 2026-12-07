@@ -42,9 +42,17 @@ class MetadataPatchTest {
     }
 
     @Test
-    fun locationPatchTouchesGpsTags() {
+    fun locationPatchTouchesOnlyCoordinateTags() {
         val patch = MetadataPatch(newLatitudeWgs84 = 39.9, newLongitudeWgs84 = 116.4)
-        assertEquals(ExifTagCatalog.GPS_TAG_NAMES, patch.touchedRawTags())
+        val tags = patch.touchedRawTags()!!
+        assertEquals(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES, tags)
+        assertFalse("GPSAltitude" in tags)
+        assertFalse("GPSImgDirection" in tags)
+    }
+
+    @Test
+    fun clearLocationTouchesFullGpsGroup() {
+        assertEquals(ExifTagCatalog.GPS_TAG_NAMES, MetadataPatch(clearLocation = true).touchedRawTags())
     }
 
     @Test
@@ -68,7 +76,8 @@ class MetadataPatchTest {
         )
         val tags = patch.touchedRawTags()!!
         assertTrue(setOf("DateTimeOriginal", "DateTimeDigitized", "DateTime").all { it in tags })
-        assertTrue(ExifTagCatalog.GPS_TAG_NAMES.all { it in tags })
+        assertTrue(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES.all { it in tags })
+        assertFalse("GPSAltitude" in tags)
         assertTrue("Artist" in tags)
     }
 

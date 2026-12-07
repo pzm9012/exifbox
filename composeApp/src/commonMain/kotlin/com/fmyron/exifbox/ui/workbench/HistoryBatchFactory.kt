@@ -74,6 +74,53 @@ object HistoryBatchFactory {
         }
     }
 
+    /**
+     * 检查是否存在更新的未撤销批次改过同照片的同字段/同范围。
+     * [batches] 按最新在前排列；存在冲突时应阻止先撤销旧批次，避免把后续批次的新值覆盖掉。
+     */
+    fun blockingNewerBatch(
+        batches: List<HistoryBatchSummary>,
+        target: HistoryBatchSummary,
+    ): HistoryBatchSummary? {
+        for (newer in batches) {
+            if (newer.batchId == target.batchId) break
+            if (newer.reverted) continue
+            if (batchesConflict(newer, target)) return newer
+        }
+        return null
+    }
+
+    private fun batchesConflict(
+        newer: HistoryBatchSummary,
+        older: HistoryBatchSummary,
+    ): Boolean {
+        val newerIds = newer.snapshots.mapTo(HashSet()) { it.asset.id }
+        for (snap in older.snapshots) {
+            val assetId = snap.asset.id
+            if (assetId !in newerIds) continue
+
+            val olderScopes = older.restoreScopes[assetId]
+            val newerScopes = newer.restoreScopes[assetId]
+            // 任一方未动任何元数据（例如仅重命名）则不构成字段覆盖冲突
+            if ((olderScopes != null && olderScopes.isEmpty()) ||
+                (newerScopes != null && newerScopes.isEmpty())
+            ) {
+                continue
+            }
+
+            val olderTags = older.restoreTags[assetId]
+            val newerTags = newer.restoreTags[assetId]
+            val overlapped = if (olderTags != null && newerTags != null) {
+                olderTags.any { it in newerTags }
+            } else {
+                // 全量隐私清理或缺少精确标签集合时，按字段分组交集保守判定
+                olderScopes == null || newerScopes == null || olderScopes.any { it in newerScopes }
+            }
+            if (overlapped) return true
+        }
+        return false
+    }
+
     /** 快照 bundle（asset 可能已换成重命名后的 URI）与写入前的原始 asset id（用于查补丁）。 */
     private data class Entry(
         val snapshot: PhotoMetadataBundle,

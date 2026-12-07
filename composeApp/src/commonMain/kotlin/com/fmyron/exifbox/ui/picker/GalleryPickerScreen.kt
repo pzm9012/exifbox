@@ -115,6 +115,8 @@ fun GalleryPickerScreen(
     var selectedFolderId by remember { mutableStateOf<String?>(null) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var endReached by remember { mutableStateOf(false) }
+    var nextOffset by remember { mutableStateOf(0) }
+    var consecutiveDuplicatePages by remember { mutableStateOf(0) }
     var loadMoreFailed by remember { mutableStateOf(false) }
     // 平台返回的全量文件夹清单（Android 直接查 MediaStore）；为空时退回已加载照片推导
     var folderList by remember { mutableStateOf<List<GalleryFolder>>(emptyList()) }
@@ -148,16 +150,37 @@ fun GalleryPickerScreen(
         isLoadingMore = true
         try {
             val pageSize = PlatformGallerySource.DEFAULT_PAGE_SIZE
-            val next = gallerySource.loadGalleryPhotos(
-                limit = pageSize,
-                offset = photos.size,
-                bucketId = selectedFolderId,
-            )
-            // 期间换过文件夹：旧文件夹的这一页不能并进来
-            if (generation != loadGeneration) return
-            val merged = GalleryPaging.append(photos, next, pageSize)
-            photos = merged.photos
-            endReached = merged.endReached
+            var currentPhotos = photos
+            var cursorOffset = nextOffset
+            var dupCount = consecutiveDuplicatePages
+            var reachedEnd = false
+            // 若当前页因顶部新增照片等窗口漂移全为重复且尚未触达连续重复上限，自动推进游标取下一页
+            while (!reachedEnd) {
+                val next = gallerySource.loadGalleryPhotos(
+                    limit = pageSize,
+                    offset = cursorOffset,
+                    bucketId = selectedFolderId,
+                )
+                // 期间换过文件夹：旧文件夹的这一页不能并进来
+                if (generation != loadGeneration) return
+                val merged = GalleryPaging.append(
+                    current = currentPhotos,
+                    page = next,
+                    pageSize = pageSize,
+                    currentOffset = cursorOffset,
+                    consecutiveDuplicatePages = dupCount,
+                )
+                val addedNew = merged.photos.size > currentPhotos.size
+                currentPhotos = merged.photos
+                cursorOffset = merged.nextOffset
+                dupCount = merged.consecutiveDuplicatePages
+                reachedEnd = merged.endReached
+                if (addedNew || reachedEnd) break
+            }
+            photos = currentPhotos
+            nextOffset = cursorOffset
+            consecutiveDuplicatePages = dupCount
+            endReached = reachedEnd
             loadMoreFailed = false
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -174,6 +197,8 @@ fun GalleryPickerScreen(
         hasPermission = true
         isPartialPermission = page.isPartialPermission
         photos = page.photos
+        nextOffset = page.photos.size
+        consecutiveDuplicatePages = 0
         endReached = page.photos.size < PlatformGallerySource.DEFAULT_PAGE_SIZE
         if (applyFolders) folderList = page.folders
         isLoading = false
@@ -196,6 +221,8 @@ fun GalleryPickerScreen(
                 isPartialPermission = false
                 folderList = emptyList()
                 photos = emptyList()
+                nextOffset = 0
+                consecutiveDuplicatePages = 0
                 endReached = true
                 return
             }
@@ -217,6 +244,8 @@ fun GalleryPickerScreen(
         } catch (throwable: Throwable) {
             if (generation != loadGeneration) return
             photos = emptyList()
+            nextOffset = 0
+            consecutiveDuplicatePages = 0
             isPartialPermission = false
             endReached = true
             loadError = throwable.message ?: s.galleryLoadFailed

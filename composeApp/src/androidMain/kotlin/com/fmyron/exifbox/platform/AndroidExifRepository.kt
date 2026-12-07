@@ -153,6 +153,7 @@ class AndroidExifRepository(
             structured = structured,
             rawTags = rawTags,
             locationReadable = locationReadable,
+            nonRestorableTags = extractNonRestorableTags(exif),
         )
     }
 
@@ -283,6 +284,11 @@ class AndroidExifRepository(
         }
     }
 
+    private data class RestoredTimestamps(
+        val dateTakenMs: Long?,
+        val dateModifiedMs: Long?,
+    )
+
     override suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
@@ -302,12 +308,6 @@ class AndroidExifRepository(
             .filter { it.isWritable }
             .associate { it.key to it.rawValue }
 
-        fun isInRestoreScopes(tag: String): Boolean = when {
-            tag in GPS_TAGS -> restoreLocation
-            tag in TIME_TAGS -> restoreTime
-            else -> restoreTags
-        }
-
         // 只回写「这条补丁真正写过的标签」；只有全量隐私清理（touchedRawTags 为 null）才
         // 退回按 restoreScopes 分组过滤。raw tag 编辑/删除的时间、GPS 标签 scope 只记为 TAGS，
         // 再叠一层分组过滤会让撤销静默失效（见 RestoreTagSelector）。
@@ -317,34 +317,111 @@ class AndroidExifRepository(
             touchedRawTags = touchedRawTags,
         )
 
-        // 只删除「本次补丁可能新增」的标签：快照里没有的标签，可能是本来就不存在（该删），
-        // 也可能是当时读不到（绝不能删）。按分组 + 可读性双重限制，避免撤销误删原图定位。
-        val tagsToRemove = INSPECTED_TAGS
-            .map { it.second }
-            .filter { tag ->
-                tag !in PROTECTED_TAGS && tag !in NON_ROUNDTRIP_TAGS && tag !in originalWritableMap.keys &&
-                    (touchedRawTags == null || tag in touchedRawTags) &&
-                    if (tag in GPS_TAGS) restoreLocation && beforeBundle.locationReadable else isInRestoreScopes(tag)
-            }
+        // 只删除「本次补丁可能新增」的标签：有精确 touchedRawTags 时直接以它为准，
+        // 避免克隆新增 DateTimeDigitized / DateTime 后因缺少 TIME scope 而残留。
+        val tagsToRemove = RestoreTagSelector.selectRemovals(
+            inspectedTags = INSPECTED_TAGS.map { it.second },
+            existingWritableKeys = originalWritableMap.keys,
+            protectedTags = PROTECTED_TAGS,
+            nonRoundtripTags = NON_ROUNDTRIP_TAGS,
+            restoreScopes = scopes,
+            touchedRawTags = touchedRawTags,
+            locationReadable = beforeBundle.locationReadable,
+        )
 
         val knownLat = beforeBundle.structured.latitudeWgs84
         val knownLon = beforeBundle.structured.longitudeWgs84
+        // 仅改坐标（touchedRawTags 仅含经纬度 4 项）时不能打开 clearLocation，
+        // 否则会调用 clearGpsTags 连同后续批次新增的海拔/方向等一并抹掉
+        val clearWholeGpsGroup = restoreLocation &&
+            knownLat == null &&
+            beforeBundle.locationReadable &&
+            (touchedRawTags == null || touchedRawTags.containsAll(ExifTagCatalog.GPS_TAG_NAMES))
 
         val restorePatch = MetadataPatch(
             newDateTimeOriginal = if (restoreTime) beforeBundle.structured.dateTimeOriginal else null,
             syncAllTimeFields = false,
-            // 仅当确认「原本确实没有定位」时才清空；读不到定位时保持现状
-            clearLocation = restoreLocation && knownLat == null && beforeBundle.locationReadable,
+            clearLocation = clearWholeGpsGroup,
             newLatitudeWgs84 = if (restoreLocation) knownLat else null,
             newLongitudeWgs84 = if (restoreLocation) knownLon else null,
             rawTagOverrides = restorableTagValues,
             rawTagRemovals = tagsToRemove,
         )
-        val result = applyMetadataPatch(asset, restorePatch, SaveMode.MODIFY_ORIGINAL)
-        if (restoreLocation && !beforeBundle.locationReadable) {
+        val sourceUri = Uri.parse(asset.uriOrPath)
+        val shouldRestoreTimestamps = restoreTime ||
+            (touchedRawTags != null && ExifInterface.TAG_DATETIME_ORIGINAL in touchedRawTags)
+        val restoredTimestamps = if (shouldRestoreTimestamps) {
+            RestoredTimestamps(
+                dateTakenMs = beforeBundle.structured.assetCreationEpochMs,
+                dateModifiedMs = beforeBundle.structured.fileModifiedEpochMs,
+            )
+        } else {
+            null
+        }
+        val result = if (ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName)) {
+            SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = SaveErrorCodes.RAW_READ_ONLY,
+                errorMessage = appStrings().rawReadOnlyError(asset.fileName),
+            )
+        } else if (!ImageFormatCatalog.isInPlaceWritableFormat(asset.mimeType, asset.fileName)) {
+            SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = SaveErrorCodes.UNSUPPORTED_INPLACE_FORMAT,
+                errorMessage = appStrings().formatInPlaceUnsupportedError(asset.mimeType),
+            )
+        } else {
+            try {
+                modifyOriginalInPlace(asset, sourceUri, restorePatch, restoredTimestamps)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (throwable: Throwable) {
+                SaveResult(
+                    assetId = asset.id,
+                    success = false,
+                    errorCode = if (throwable is SecurityException) {
+                        SaveErrorCodes.PERMISSION_DENIED
+                    } else {
+                        SaveErrorCodes.ANDROID_WRITE_ERROR
+                    },
+                    errorMessage = if (throwable is SecurityException) {
+                        // 与 applyMetadataPatch 对齐：权限失败给本地化文案，不透传系统英文原文
+                        appStrings().writePermissionNotGrantedError
+                    } else {
+                        throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                    },
+                )
+            }
+        }
+
+        val lostNonRestorableTags = beforeBundle.nonRestorableTags.filter { tag ->
+            if (touchedRawTags != null) {
+                tag in touchedRawTags
+            } else {
+                when {
+                    tag in GPS_TAGS -> restoreLocation
+                    tag in TIME_TAGS -> restoreTime
+                    else -> restoreTags
+                }
+            }
+        }
+        val locationUnavailable = restoreLocation && !beforeBundle.locationReadable
+        if (result.success && (locationUnavailable || lostNonRestorableTags.isNotEmpty())) {
+            val extraWarnings = buildList {
+                if (locationUnavailable) add(appStrings().restoreLocationUnavailableWarning)
+                if (lostNonRestorableTags.isNotEmpty()) {
+                    add(appStrings().restoreNonRestorableTagsWarning(lostNonRestorableTags))
+                }
+            }
+            val mergedWarning = (listOfNotNull(result.warningMessage) + extraWarnings)
+                .distinct()
+                .joinToString(" ")
+                .ifBlank { null }
             result.copy(
-                warningMessage = result.warningMessage
-                    ?: appStrings().restoreLocationUnavailableWarning,
+                warningMessage = mergedWarning,
+                partialRestore = true,
             )
         } else {
             result
@@ -355,6 +432,7 @@ class AndroidExifRepository(
         asset: PhotoAssetRef,
         uri: Uri,
         patch: MetadataPatch,
+        restoredTimestamps: RestoredTimestamps? = null,
     ): SaveResult {
         val targetUri = resolveDocumentMediaStoreUri(context, uri) ?: uri
         val canWriteTarget = isWritableMediaStoreUri(targetUri) || safDocumentSupportsWrite(context, targetUri)
@@ -413,8 +491,15 @@ class AndroidExifRepository(
 
             // EXIF 本体已写成功；MediaStore 拍摄时间 / 文件 mtime 同步失败不能静默（铁律 6）
             if (isWritableMediaStoreUri(targetUri)) {
-                timestampWarning = syncMediaStoreTimestamps(targetUri, patch, readOffsetTimeOriginal(targetUri))
+                timestampWarning = if (restoredTimestamps != null) {
+                    restoreMediaStoreTimestamps(targetUri, restoredTimestamps)
+                } else {
+                    syncMediaStoreTimestamps(targetUri, patch, readOffsetTimeOriginal(targetUri))
+                }
             }
+        } else if (restoredTimestamps != null && isWritableMediaStoreUri(targetUri)) {
+            // 原图没有 EXIF 时间且无需改写其他标签时，仍需恢复 MediaStore DATE_TAKEN 与文件 mtime
+            timestampWarning = restoreMediaStoreTimestamps(targetUri, restoredTimestamps)
         }
 
         val renameOutcome = if (patch.renameToShootingTime) {
@@ -645,6 +730,43 @@ class AndroidExifRepository(
         return if (updateFailed || fileFailed) appStrings().mediaStoreTimestampSyncWarning else null
     }
 
+    /** 撤销时间修改时直接按快照保存的原始 epochMs 恢复 MediaStore 时间与文件 mtime。 */
+    private fun restoreMediaStoreTimestamps(uri: Uri, timestamps: RestoredTimestamps): String? {
+        val values = ContentValues().apply {
+            if (timestamps.dateTakenMs != null) {
+                put(MediaStore.Images.Media.DATE_TAKEN, timestamps.dateTakenMs)
+            } else {
+                putNull(MediaStore.Images.Media.DATE_TAKEN)
+            }
+            if (timestamps.dateModifiedMs != null) {
+                put(MediaStore.Images.Media.DATE_MODIFIED, timestamps.dateModifiedMs / 1000L)
+            }
+        }
+        var updateFailed = false
+        try {
+            contentResolver.update(uri, values, null, null)
+        } catch (_: Throwable) {
+            updateFailed = true
+        }
+
+        var fileFailed = false
+        val modifiedMs = timestamps.dateModifiedMs
+        if (modifiedMs != null) {
+            val filePath = queryMediaStoreDataPath(uri)
+            if (!filePath.isNullOrBlank()) {
+                try {
+                    val targetFile = File(filePath)
+                    if (targetFile.exists() && targetFile.canWrite()) {
+                        fileFailed = !targetFile.setLastModified(modifiedMs)
+                    }
+                } catch (_: Throwable) {
+                    fileFailed = true
+                }
+            }
+        }
+        return if (updateFailed || fileFailed) appStrings().mediaStoreTimestampSyncWarning else null
+    }
+
     private data class RenameOutcome(
         val newUri: Uri? = null,
         val warning: String? = null,
@@ -845,6 +967,15 @@ class AndroidExifRepository(
         return tags
     }
 
+    private fun extractNonRestorableTags(exif: ExifInterface): Set<String> = buildSet {
+        (NON_ROUNDTRIP_TAGS + READ_ONLY_TAGS + UNINSPECTED_NON_ROUNDTRIP_TAGS).forEach { tag ->
+            val present = runCatching {
+                exif.hasAttribute(tag) || (exif.getAttributeBytes(tag)?.isNotEmpty() == true)
+            }.getOrDefault(false)
+            if (present) add(tag)
+        }
+    }
+
     /** File/Asset 维度的只读展示项：不可写、仅随读取结果展示（此前 6 段样板收敛于此）。 */
     private fun fileAssetTag(key: String, value: String) = RawMetadataTag(
         group = "File/Asset",
@@ -896,6 +1027,14 @@ class AndroidExifRepository(
 
         /** 读得出但写不回原字节的标签：撤销时不参与快照恢复，避免把二进制/带头的字段写坏。 */
         internal val NON_ROUNDTRIP_TAGS = setOf(ExifInterface.TAG_USER_COMMENT)
+
+        /** 参与清理但因二进制格式风险不进快照的标签：存在时撤销需警告用户无法恢复。 */
+        private val UNINSPECTED_NON_ROUNDTRIP_TAGS = setOf(
+            ExifInterface.TAG_MAKER_NOTE,
+            ExifInterface.TAG_GPS_VERSION_ID,
+            ExifInterface.TAG_GPS_PROCESSING_METHOD,
+            ExifInterface.TAG_GPS_AREA_INFORMATION,
+        )
 
         private val GB18030: Charset? = runCatching { Charset.forName("GB18030") }.getOrNull()
 
@@ -1202,7 +1341,7 @@ class AndroidExifRepository(
         fun canAttemptInPlaceWrite(context: Context, uri: Uri): Boolean {
             return isWritableMediaStoreUri(uri) ||
                 resolveDocumentMediaStoreUri(context, uri) != null ||
-                isDirectSafDocumentUri(context, uri)
+                safDocumentSupportsWrite(context, uri)
         }
 
         fun canManageMedia(context: Context): Boolean {
