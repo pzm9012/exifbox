@@ -12,6 +12,9 @@ import androidx.compose.runtime.setValue
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveModePreference
+import com.fmyron.exifbox.domain.BackgroundTaskGuard
+import com.fmyron.exifbox.domain.HistoryStore
+import com.fmyron.exifbox.domain.NoOpBackgroundTaskGuard
 import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
@@ -85,6 +88,8 @@ fun ExifEditorApp(
     repository: PlatformExifRepository,
     photoPicker: PlatformPhotoPicker? = null,
     gallerySource: PlatformGallerySource? = null,
+    historyStore: HistoryStore? = null,
+    backgroundTaskGuard: BackgroundTaskGuard = NoOpBackgroundTaskGuard,
     sharedImportEvent: SharedImportEvent? = null,
     /** 分享事件消费完成后的回调：让事件源清空，避免重建组合时把同一次分享再导入一遍。 */
     onSharedImportConsumed: () -> Unit = {},
@@ -107,12 +112,14 @@ fun ExifEditorApp(
     val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
     var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
     var viewerInitialPage by remember { mutableStateOf(0) }
-    val controller = remember(repository, scope) {
+    val controller = remember(repository, scope, historyStore, backgroundTaskGuard) {
         ExifEditorController(
             repository = repository,
             scope = scope,
             initialPickerMode = photoPickerOptions?.mode ?: PhotoPickerMode.APPLICATION,
             initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
+            historyStore = historyStore,
+            backgroundTaskGuard = backgroundTaskGuard,
             onShowToast = { message -> onShowToast?.invoke(message) },
         )
     }
@@ -430,6 +437,7 @@ fun ExifEditorApp(
                             batches = state.historyBatches,
                             isProcessing = state.isProcessing,
                             onRestoreBatch = controller::restoreBatch,
+                            onClearHistory = controller::clearHistory,
                             onBack = ::popOne,
                         )
                     }

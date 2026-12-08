@@ -107,6 +107,8 @@ object EnStrings : AppStrings {
     override val rawTagsInputLabel = "Enter new tag value"
 
     override val historyEmptyMessage = "No edit history yet. A metadata snapshot is automatically saved before modifying originals."
+    override val historyClearButton = "Clear"
+    override val historyClearConfirmTitle = "Clear edit history?"
     override fun historyBatchSummary(
         timestampLabel: String,
         photoCount: Int,
@@ -341,6 +343,15 @@ object EnStrings : AppStrings {
     override fun saveBatchHistoryTitle(count: Int) = "Batch edit ($count photos)"
     override val skippedNoTimeError = "No matching time and no other pending edits"
     override fun saveCancelledStatus(successCount: Int) = "Save cancelled; $successCount photo(s) were already written"
+    override fun savePausedForBackgroundStatus(successCount: Int, remainingCount: Int) =
+        "Background time expiring: saved $successCount photo(s) and paused safely ($remainingCount remaining)"
+    override fun clonePausedForBackgroundStatus(successCount: Int, remainingCount: Int) =
+        "Background time expiring: cloned $successCount photo(s) and paused safely ($remainingCount remaining)"
+    override fun restorePausedForBackgroundStatus(restoredCount: Int, remainingCount: Int) =
+        "Background time expiring: restored $restoredCount photo(s) and paused safely ($remainingCount remaining)"
+    override val batchNotificationChannelName = "Batch photo processing"
+    override val batchNotificationChannelDescription = "Keeps large metadata write or undo batches running in the background"
+    override fun batchNotificationProgress(completed: Int, total: Int) = "Processed $completed / $total photos"
     override val restoreLocationUnavailableWarning =
         "Location not restored: media location permission was unavailable when the original was read"
     override fun restoreNonRestorableTagsWarning(tagNames: List<String>): String {

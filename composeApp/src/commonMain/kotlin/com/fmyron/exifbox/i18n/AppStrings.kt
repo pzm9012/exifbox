@@ -92,6 +92,8 @@ interface AppStrings {
 
     // --- 修改历史页 ---
     val historyEmptyMessage: String
+    val historyClearButton: String
+    val historyClearConfirmTitle: String
     fun historyBatchSummary(
         timestampLabel: String,
         photoCount: Int,
@@ -295,6 +297,12 @@ interface AppStrings {
     fun saveBatchHistoryTitle(count: Int): String
     val skippedNoTimeError: String
     fun saveCancelledStatus(successCount: Int): String
+    fun savePausedForBackgroundStatus(successCount: Int, remainingCount: Int): String
+    fun clonePausedForBackgroundStatus(successCount: Int, remainingCount: Int): String
+    fun restorePausedForBackgroundStatus(restoredCount: Int, remainingCount: Int): String
+    val batchNotificationChannelName: String
+    val batchNotificationChannelDescription: String
+    fun batchNotificationProgress(completed: Int, total: Int): String
     val restoreLocationUnavailableWarning: String
     fun restoreNonRestorableTagsWarning(tagNames: List<String>): String
     val iosLivePhotoSaveAsNewWarning: String

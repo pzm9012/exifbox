@@ -15,21 +15,35 @@ internal data class WriteAttempt(
     val result: SaveResult?,
 )
 
+/** 逐张写入批次的汇总结果；支持按 `(attempts, cancelled, pausedForBackground)` 解构。 */
+internal data class BatchWriteOutcome(
+    val attempts: List<WriteAttempt>,
+    val cancelled: CancellationException?,
+    val pausedForBackground: Boolean = false,
+)
+
 /**
  * 逐张写入（保存与克隆共用）：
- * 取消先记账、未预期异常落成失败结果，已写入的照片因此一定能进入历史。
- * 此前克隆路径只捕获取消，未预期异常会让整批写入不落账。
+ * 取消先记账、后台时间将尽时安全暂停、未预期异常落成失败结果，已写入的照片因此一定能进入历史。
  */
 internal suspend fun runWriteBatch(
     writes: List<Pair<PhotoAssetRef, MetadataPatch>>,
     mode: SaveMode,
     fallbackErrorMessage: String,
+    shouldPause: () -> Boolean = { false },
+    onItemFinished: (completed: Int, total: Int) -> Unit = { _, _ -> },
     apply: suspend (PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult,
-): Pair<List<WriteAttempt>, CancellationException?> {
+): BatchWriteOutcome {
     val attempts = mutableListOf<WriteAttempt>()
     var cancelled: CancellationException? = null
+    var pausedForBackground = false
+    val total = writes.size
     for ((asset, patch) in writes) {
         if (cancelled != null) break
+        if (shouldPause()) {
+            pausedForBackground = true
+            break
+        }
         val result = try {
             apply(asset, patch, mode)
         } catch (ce: CancellationException) {
@@ -44,8 +58,13 @@ internal suspend fun runWriteBatch(
             )
         }
         attempts += WriteAttempt(asset, patch, result)
+        onItemFinished(attempts.size, total)
     }
-    return attempts to cancelled
+    return BatchWriteOutcome(
+        attempts = attempts,
+        cancelled = cancelled,
+        pausedForBackground = pausedForBackground,
+    )
 }
 
 /** 收尾重读的结果：失败保留旧值并计数（调用方转成警告），取消先记账、状态提交后再透传。 */

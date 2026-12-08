@@ -123,6 +123,7 @@ data class PhotoMetadataBundle(
 )
 
 /** 撤销时需要恢复的字段分组；由本次实际提交的补丁推导，避免撤销改写没动过的字段。 */
+@Serializable
 enum class RestoreScope {
     TIME,
     LOCATION,

@@ -8,7 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.ComposeUIViewController
 import com.fmyron.exifbox.app.ExifEditorApp
 import com.fmyron.exifbox.picker.IosPhotoPicker
+import com.fmyron.exifbox.platform.IosBackgroundTaskGuard
 import com.fmyron.exifbox.platform.IosExifRepository
+import com.fmyron.exifbox.platform.IosHistoryStore
 import com.fmyron.exifbox.share.IosSharedImportBridge
 import com.fmyron.exifbox.ui.settings.AppearanceConfig
 import com.fmyron.exifbox.ui.settings.AppearanceDefaults
@@ -85,6 +87,8 @@ fun MainViewController(): UIViewController = MainViewController(photoPicker = Io
 
 fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIViewController {
     val repository = IosExifRepository()
+    val historyStore = IosHistoryStore()
+    val backgroundTaskGuard = IosBackgroundTaskGuard()
     val appVersion = NSBundle.mainBundle
         .objectForInfoDictionaryKey("CFBundleShortVersionString") as? String
         ?: "0.1.0"
@@ -100,6 +104,8 @@ fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIV
         ExifEditorApp(
             repository = repository,
             photoPicker = photoPicker,
+            historyStore = historyStore,
+            backgroundTaskGuard = backgroundTaskGuard,
             sharedImportEvent = incomingEvent,
             appearanceOptions = AppearanceOptions(
                 config = appearance,

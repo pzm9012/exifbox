@@ -43,6 +43,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             // 路由/模型用了 @Serializable：显式声明，别依赖 miuix-nav 的传递依赖
             implementation(libs.kotlinx.serialization.core)
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.miuix.ui)
             implementation(libs.miuix.preference)
             implementation(libs.miuix.icons.symbol)

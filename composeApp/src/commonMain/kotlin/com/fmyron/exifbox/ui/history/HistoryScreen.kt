@@ -17,6 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,9 +36,13 @@ import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.workbench.HistoryBatchFactory
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import com.fmyron.exifbox.ui.theme.AppCard
+import com.fmyron.exifbox.ui.theme.AppClearIcon
+import com.fmyron.exifbox.ui.theme.AppDialogAction
+import com.fmyron.exifbox.ui.theme.AppIconButton
 import com.fmyron.exifbox.ui.theme.AppTextButton
 import com.fmyron.exifbox.ui.theme.AppScaffold
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
+import com.fmyron.exifbox.ui.theme.AppWindowDialog
 import com.fmyron.exifbox.ui.theme.appCardHorizontalPadding
 import com.fmyron.exifbox.ui.theme.AppUndoIcon
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
@@ -50,12 +58,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun HistoryScreen(
     batches: List<HistoryBatchSummary>,
     onRestoreBatch: (HistoryBatchSummary) -> Unit,
+    onClearHistory: () -> Unit = {},
     onBack: () -> Unit,
     isProcessing: Boolean = false,
 ) {
     val s = strings()
     val scrollBehavior = rememberAppScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val canClear = !isProcessing && batches.isNotEmpty()
 
     AppScaffold(
         topBar = {
@@ -67,6 +78,21 @@ fun HistoryScreen(
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = { BackNavigationIcon(onBack) },
+                    actions = {
+                        AppIconButton(
+                            onClick = { showClearConfirm = true },
+                            enabled = canClear,
+                        ) {
+                            AppClearIcon(
+                                contentDescription = s.historyClearButton,
+                                tint = if (canClear) {
+                                    MiuixTheme.colorScheme.onSurface
+                                } else {
+                                    MiuixTheme.colorScheme.disabledOnSurface
+                                },
+                            )
+                        }
+                    },
                 )
             }
         },
@@ -193,4 +219,22 @@ fun HistoryScreen(
             }
         }
     }
+
+    AppWindowDialog(
+        show = showClearConfirm,
+        title = s.historyClearConfirmTitle,
+        onDismissRequest = { showClearConfirm = false },
+        negativeAction = AppDialogAction(
+            text = s.cancel,
+            onClick = { showClearConfirm = false },
+        ),
+        positiveAction = AppDialogAction(
+            text = s.historyClearButton,
+            primary = true,
+            onClick = {
+                showClearConfirm = false
+                onClearHistory()
+            },
+        ),
+    )
 }

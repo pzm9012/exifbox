@@ -5,7 +5,11 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.fmyron.exifbox.domain.BackgroundTaskGuard
+import com.fmyron.exifbox.domain.HistoryRetentionPolicy
+import com.fmyron.exifbox.domain.HistoryStore
 import com.fmyron.exifbox.domain.MetadataPatch
+import com.fmyron.exifbox.domain.NoOpBackgroundTaskGuard
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PhotoMetadataBundle
 import com.fmyron.exifbox.domain.PhotoPickerMode
@@ -19,7 +23,10 @@ import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanResult
 import com.fmyron.exifbox.domain.usecase.ExifClonePlanner
+import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.SavePlanner
+import com.fmyron.exifbox.domain.usecase.currentEpochMillis
+import com.fmyron.exifbox.domain.usecase.currentUtcOffsetMinutes
 import com.fmyron.exifbox.ui.workbench.DEFAULT_PRIVACY_OPTIONS
 import com.fmyron.exifbox.ui.workbench.HistoryBatchFactory
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
@@ -27,7 +34,12 @@ import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import com.fmyron.exifbox.ui.workbench.WorkbenchUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 编辑器核心状态控制器：集中管理工作台状态、撤销/重做、加载/保存/回滚编排与并发保护，
@@ -39,6 +51,9 @@ class ExifEditorController(
     private val scope: CoroutineScope,
     initialPickerMode: PhotoPickerMode = PhotoPickerMode.APPLICATION,
     initialSaveModePreference: SaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+    private val historyStore: HistoryStore? = null,
+    private val backgroundTaskGuard: BackgroundTaskGuard = NoOpBackgroundTaskGuard,
+    private val clockEpochMs: () -> Long = ::currentEpochMillis,
     private val onShowToast: (String) -> Unit = {},
 ) {
     var state by mutableStateOf(WorkbenchUiState())
@@ -75,6 +90,80 @@ class ExifEditorController(
     private var loadGeneration: Long = 0L
     private var lastSharedImportEventId: Long? = null
     private var pendingSharedImport: PendingSharedImport? = null
+    private val historySaveMutex = Mutex()
+    private var latestHistoryToPersist: List<HistoryBatchSummary>? = null
+    private var historyClearedByUser: Boolean = false
+    private val historyLoadJob: Job? = historyStore?.let { store ->
+        scope.launch {
+            val loaded = runCatching { store.loadBatches() }.getOrDefault(emptyList())
+            if (historyClearedByUser || loaded.isEmpty()) return@launch
+            val now = clockEpochMs()
+            val prunedLoaded = HistoryRetentionPolicy.prune(loaded, now)
+            val hadInMemoryBatches = state.historyBatches.isNotEmpty()
+            // 合并启动异步加载期间可能新产生的内存批次，避免互相覆盖
+            val merged = HistoryRetentionPolicy.prune(
+                (state.historyBatches + prunedLoaded).distinctBy { it.batchId },
+                now,
+            )
+            state = state.copy(historyBatches = merged)
+            if (hadInMemoryBatches || prunedLoaded.size != loaded.size) {
+                latestHistoryToPersist = merged
+                withContext(NonCancellable) {
+                    historySaveMutex.withLock {
+                        val snapshot = latestHistoryToPersist ?: return@withLock
+                        try {
+                            store.saveBatches(snapshot)
+                        } catch (_: Throwable) {
+                            // 落盘失败不阻断启动流程
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun nextBatchId(nowEpochMs: Long): String {
+        batchIdCounter += 1L
+        return "batch_${nowEpochMs}_$batchIdCounter"
+    }
+
+    private fun formatBatchTimestamp(nowEpochMs: Long): String {
+        if (nowEpochMs <= 0L) return appStrings().justNow
+        val exif = ExifDateTimeUtils.formatEpochMillisToExif(nowEpochMs, currentUtcOffsetMinutes())
+        // "2026:12:08 10:35:12" -> "2026-12-08 10:35"
+        return if (exif.length >= 16) {
+            "${exif.substring(0, 4)}-${exif.substring(5, 7)}-${exif.substring(8, 10)} ${exif.substring(11, 16)}"
+        } else {
+            appStrings().justNow
+        }
+    }
+
+    /**
+     * 在 [NonCancellable] 上下文中串行落盘：
+     * - 先等待冷启动加载完成，防止早到的保存覆盖磁盘上尚未读出的旧历史；
+     * - 取消/退出页面时仍能把已写成功的照片安全落盘，避免丢账。
+     */
+    private suspend fun persistHistoryNow(batches: List<HistoryBatchSummary>) {
+        val store = historyStore ?: return
+        latestHistoryToPersist = batches
+        withContext(NonCancellable) {
+            historyLoadJob?.join()
+            historySaveMutex.withLock {
+                val snapshot = latestHistoryToPersist ?: return@withLock
+                try {
+                    store.saveBatches(snapshot)
+                } catch (_: Throwable) {
+                    // 落盘失败不阻断照片编辑主流程
+                }
+            }
+        }
+    }
+
+    private fun persistHistory(batches: List<HistoryBatchSummary>) {
+        if (historyStore == null) return
+        latestHistoryToPersist = batches
+        scope.launch { persistHistoryNow(batches) }
+    }
 
     private fun clearCloneState() {
         galleryPickForClone = false
@@ -468,7 +557,20 @@ class ExifEditorController(
                     )
                 }
                 val writableTargets = targets.filterNot { it.id in snapshotFailures }
-                val (writeAttempts, cancelled) = writeAssets(writableTargets.map { it to patch }, mode)
+                val keepAliveSession = backgroundTaskGuard.beginBatchTask(
+                    title = appStrings().cloningExifStatus,
+                    totalCount = writableTargets.size,
+                )
+                val (writeAttempts, cancelled, pausedForBackground) = try {
+                    writeAssets(
+                        writes = writableTargets.map { it to patch },
+                        mode = mode,
+                        shouldPause = { keepAliveSession.isExpiring },
+                        onItemFinished = { completed, total -> keepAliveSession.updateProgress(completed, total) },
+                    )
+                } finally {
+                    keepAliveSession.finish()
+                }
                 val writeResultByAsset = writeAttempts.mapNotNull { it.result }.associateBy { it.assetId }
                 val results = targets.mapNotNull { asset ->
                     failureByAsset[asset.id] ?: writeResultByAsset[asset.id]
@@ -483,35 +585,54 @@ class ExifEditorController(
                 val succeededSnapshots = targets.mapNotNull { asset ->
                     if (asset.id in succeededIds) beforeSnapshots[asset.id] else null
                 }
+                val historyNow = clockEpochMs()
                 val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && succeededSnapshots.isNotEmpty()) {
-                    batchIdCounter += 1L
                     // 与保存路径同源：撤销只回写本批次真正写过的标签，
                     // 否则克隆批次的撤销会按快照全量回写，覆盖后续批次改过的作者/软件等字段
                     val cloneBatch = HistoryBatchFactory.build(
-                        batchId = "batch_$batchIdCounter",
+                        batchId = nextBatchId(historyNow),
                         title = if (succeededSnapshots.size == 1) {
                             succeededSnapshots.first().asset.fileName
                         } else {
                             appStrings().cloneBatchHistoryTitle(succeededSnapshots.size)
                         },
-                        timestampLabel = appStrings().justNow,
+                        timestampLabel = formatBatchTimestamp(historyNow),
+                        createdAtEpochMs = historyNow,
                         succeededBundles = succeededSnapshots,
                         patchByAssetId = succeededSnapshots.associate { it.asset.id to patch },
                         resultByAssetId = writeResultByAsset,
                         badgeLabel = appStrings().cloneBadgeLabel,
                     )
-                    listOf(cloneBatch) + state.historyBatches
+                    HistoryRetentionPolicy.prune(listOf(cloneBatch) + state.historyBatches, historyNow)
                 } else {
                     state.historyBatches
                 }
+                val historyChanged = updatedHistory !== state.historyBatches
 
                 if (cancelled != null) {
-                    // 已完成的写入先入历史，取消后不丢账
+                    // 已完成的写入先入历史并同步落盘（NonCancellable），scope 被取消后也不丢账
                     state = state.copy(
                         isProcessing = false,
                         historyBatches = updatedHistory,
                     )
+                    if (historyChanged) persistHistoryNow(updatedHistory)
                     throw cancelled
+                }
+
+                if (pausedForBackground) {
+                    val processedIds = writeResultByAsset.keys
+                    val remainingTargets = writableTargets.filterNot { it.id in processedIds }
+                    val pauseMsg = appStrings().clonePausedForBackgroundStatus(successCount, remainingTargets.size)
+                    cloneTargetAssets = remainingTargets
+                    state = state.copy(
+                        isProcessing = false,
+                        historyBatches = updatedHistory,
+                        statusMessage = pauseMsg,
+                    )
+                    if (historyChanged) persistHistory(updatedHistory)
+                    onShowToast(pauseMsg)
+                    drainPendingSharedImport()
+                    return@launch
                 }
 
                 // 若目标照片恰好也在当前编辑选区中，重读刷新避免展示旧值；
@@ -543,6 +664,9 @@ class ExifEditorController(
                     historyBatches = updatedHistory,
                     statusMessage = resultMsg,
                 )
+                if (historyChanged) {
+                    if (refreshCancelled != null) persistHistoryNow(updatedHistory) else persistHistory(updatedHistory)
+                }
                 toastOutcome(
                     successCount = successCount,
                     failCount = failCount,
@@ -960,8 +1084,21 @@ class ExifEditorController(
             return
         }
 
-        // 逐张写入并即时保留结果：取消或未预期异常时，已写入的照片仍要进历史、留在失败重试之外
-        val (writeAttempts, cancelled) = writeAssets(writes.map { it.first.asset to it.second }, mode)
+        // 逐张写入并即时保留结果：取消、后台时间将尽或未预期异常时，已写入的照片仍要进历史、留在失败重试之外
+        val keepAliveSession = backgroundTaskGuard.beginBatchTask(
+            title = appStrings().savingStatus,
+            totalCount = writes.size,
+        )
+        val (writeAttempts, cancelled, pausedForBackground) = try {
+            writeAssets(
+                writes = writes.map { it.first.asset to it.second },
+                mode = mode,
+                shouldPause = { keepAliveSession.isExpiring },
+                onItemFinished = { completed, total -> keepAliveSession.updateProgress(completed, total) },
+            )
+        } finally {
+            keepAliveSession.finish()
+        }
         val results = writeAttempts.mapNotNull { it.result }
         val processedWrites = writes.take(results.size)
         val attempts = processedWrites.zip(results)
@@ -986,27 +1123,29 @@ class ExifEditorController(
         } else {
             emptyMap()
         }
+        val historyNow = clockEpochMs()
         val migratedHistory = HistoryBatchFactory.followRenames(state.historyBatches, renamedUriByOldId)
         val updatedHistory = if (mode == SaveMode.MODIFY_ORIGINAL && successCount > 0) {
-            batchIdCounter += 1L
             val newBatch = HistoryBatchFactory.build(
-                batchId = "batch_$batchIdCounter",
+                batchId = nextBatchId(historyNow),
                 title = if (selected.size == 1) {
                     selected.first().asset.fileName
                 } else {
                     appStrings().saveBatchHistoryTitle(successCount)
                 },
-                timestampLabel = appStrings().justNow,
+                timestampLabel = formatBatchTimestamp(historyNow),
+                createdAtEpochMs = historyNow,
                 succeededBundles = succeededBundles,
                 patchByAssetId = patchByAssetId,
                 resultByAssetId = resultByAssetId,
             )
-            listOf(newBatch) + migratedHistory
+            HistoryRetentionPolicy.prune(listOf(newBatch) + migratedHistory, historyNow)
         } else {
             migratedHistory
         }
+        val historyChanged = updatedHistory !== state.historyBatches
 
-        if (cancelled != null) {
+        if (cancelled != null || pausedForBackground) {
             val remaining = failedBundles + unprocessedBundles
             // 未写完的照片要冻结原本算出的目标时间：否则重试按缩小后的选区从基准重新编号，
             // 第二张会拿到已写入照片的同一时间（SEQUENTIAL 撞时间）。
@@ -1017,16 +1156,28 @@ class ExifEditorController(
             } else {
                 retryTargets.filterKeys { it in remainingIds }
             }
-            // 先把已完成的部分落到状态里，再透传取消，避免「取消一次就丢账」；
-            // skipped（本来就没有可写变更）继续留在选区，不该因为一次取消就消失
+            val statusMsg = if (cancelled != null) {
+                appStrings().saveCancelledStatus(successCount)
+            } else {
+                appStrings().savePausedForBackgroundStatus(successCount, unprocessedBundles.size)
+            }
+            // 先把已完成的部分落到状态里，再透传取消或安全暂停，避免「中断一次就丢账」；
+            // skipped（本来就没有可写变更）继续留在选区，不该因为一次中断就消失
             state = state.copy(
                 selectedBundles = remaining + skipped,
                 isProcessing = false,
                 batchTimeRetryTargets = frozenTargets,
                 historyBatches = updatedHistory,
-                statusMessage = appStrings().saveCancelledStatus(successCount),
+                statusMessage = statusMsg,
             )
-            throw cancelled
+            if (cancelled != null) {
+                if (historyChanged) persistHistoryNow(updatedHistory)
+                throw cancelled
+            }
+            if (historyChanged) persistHistory(updatedHistory)
+            onShowToast(statusMsg)
+            drainPendingSharedImport()
+            return
         }
 
         // 只有全部成功才需要重读刷新；部分失败时失败项保持原 bundle、成功项已移出选区，
@@ -1079,6 +1230,9 @@ class ExifEditorController(
             historyBatches = updatedHistory,
             statusMessage = resultMsg,
         )
+        if (historyChanged) {
+            if (refreshCancelled != null) persistHistoryNow(updatedHistory) else persistHistory(updatedHistory)
+        }
         toastOutcome(
             successCount = successCount,
             failCount = failCount,
@@ -1090,6 +1244,14 @@ class ExifEditorController(
         drainPendingSharedImport()
         // 历史与选区已提交，这里才把收尾阶段的取消透传出去
         refreshCancelled?.let { throw it }
+    }
+
+    fun clearHistory() {
+        if (state.isProcessing || state.historyBatches.isEmpty()) return
+        historyClearedByUser = true
+        historyLoadJob?.cancel()
+        state = state.copy(historyBatches = emptyList())
+        persistHistory(emptyList())
     }
 
     fun restoreBatch(batch: HistoryBatchSummary) {
@@ -1107,35 +1269,50 @@ class ExifEditorController(
                 val assets = batch.snapshots.map { it.asset }
                 val granted = repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
                 if (granted) {
-                    // 逐张恢复并即时记录：中途取消或未预期异常都不丢已恢复的账（与写入路径一致），
+                    // 逐张恢复并即时记录：中途取消、后台时间将尽或未预期异常都不丢已恢复的账（与写入路径一致），
                     // 不能让单张异常中断整批后什么都不记
                     val restoreResults = mutableListOf<SaveResult>()
                     var restoreCancelled: CancellationException? = null
-                    for (snap in batch.snapshots) {
-                        if (restoreCancelled != null) break
-                        try {
-                            // 只恢复这条补丁实际改过的字段与标签，避免撤销顺带改写相册日期/定位或其它批次写入的值
-                            restoreResults += repository.restoreSnapshot(
-                                asset = snap.asset,
-                                beforeBundle = snap,
-                                restoreScopes = batch.restoreScopes[snap.asset.id],
-                                touchedRawTags = batch.restoreTags[snap.asset.id],
-                            )
-                        } catch (ce: CancellationException) {
-                            restoreCancelled = ce
-                        } catch (t: Throwable) {
-                            restoreResults += SaveResult(
-                                assetId = snap.asset.id,
-                                success = false,
-                                errorCode = SaveErrorCodes.UNEXPECTED_RESTORE_ERROR,
-                                errorMessage = t.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault,
-                            )
+                    var restorePausedForBackground = false
+                    val keepAliveSession = backgroundTaskGuard.beginBatchTask(
+                        title = appStrings().restoringHistoryStatus,
+                        totalCount = batch.snapshots.size,
+                    )
+                    try {
+                        for (snap in batch.snapshots) {
+                            if (restoreCancelled != null) break
+                            if (keepAliveSession.isExpiring) {
+                                restorePausedForBackground = true
+                                break
+                            }
+                            try {
+                                // 只恢复这条补丁实际改过的字段与标签，避免撤销顺带改写相册日期/定位或其它批次写入的值
+                                restoreResults += repository.restoreSnapshot(
+                                    asset = snap.asset,
+                                    beforeBundle = snap,
+                                    restoreScopes = batch.restoreScopes[snap.asset.id],
+                                    touchedRawTags = batch.restoreTags[snap.asset.id],
+                                )
+                            } catch (ce: CancellationException) {
+                                restoreCancelled = ce
+                            } catch (t: Throwable) {
+                                restoreResults += SaveResult(
+                                    assetId = snap.asset.id,
+                                    success = false,
+                                    errorCode = SaveErrorCodes.UNEXPECTED_RESTORE_ERROR,
+                                    errorMessage = t.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault,
+                                )
+                            }
+                            keepAliveSession.updateProgress(restoreResults.size, batch.snapshots.size)
                         }
+                    } finally {
+                        keepAliveSession.finish()
                     }
                     val restoredCount = restoreResults.count { it.success }
                     val failedResults = restoreResults.filterNot { it.success }
-                    // 取消中断时未处理的照片不在结果里，不能把批次标记为已撤销
-                    val allSucceeded = failedResults.isEmpty() && restoreCancelled == null
+                    val unprocessedCount = (batch.snapshots.size - restoreResults.size).coerceAtLeast(0)
+                    // 取消或后台暂停中断时未处理的照片不在结果里，不能把批次标记为已撤销
+                    val allSucceeded = failedResults.isEmpty() && restoreCancelled == null && !restorePausedForBackground
 
                     // 撤销成功后重读仍留在选区里的照片，避免编辑页继续显示已恢复前的旧值；
                     // 重读失败计入警告，取消先记账、状态提交后再透传
@@ -1159,34 +1336,45 @@ class ExifEditorController(
                     )
                     val anyPartialRestore = restoreResults.any { it.partialRestore }
 
+                    val nextHistory = if (allSucceeded) {
+                        state.historyBatches.map {
+                            if (it.batchId == batch.batchId) {
+                                it.copy(reverted = true, partiallyReverted = anyPartialRestore)
+                            } else {
+                                it
+                            }
+                        }
+                    } else {
+                        state.historyBatches
+                    }
+                    val statusMsg = when {
+                        restorePausedForBackground -> appStrings().restorePausedForBackgroundStatus(
+                            restoredCount,
+                            unprocessedCount,
+                        )
+                        !allSucceeded -> appStrings().restorePartialFailedStatus(
+                            restoredCount,
+                            batch.snapshots.size,
+                            failedResults.firstOrNull()?.errorMessage,
+                        )
+                        restoreWarnings.isNotEmpty() -> appStrings().restoredBatchWithWarningStatus(
+                            batch.title,
+                            restoreWarnings.first(),
+                        )
+                        else -> appStrings().restoredBatchStatus(batch.title)
+                    }
                     state = state.copy(
                         selectedBundles = refreshedSelection,
                         isProcessing = false,
-                        statusMessage = when {
-                            !allSucceeded -> appStrings().restorePartialFailedStatus(
-                                restoredCount,
-                                batch.snapshots.size,
-                                failedResults.firstOrNull()?.errorMessage,
-                            )
-                            restoreWarnings.isNotEmpty() -> appStrings().restoredBatchWithWarningStatus(
-                                batch.title,
-                                restoreWarnings.first(),
-                            )
-                            else -> appStrings().restoredBatchStatus(batch.title)
-                        },
-                        historyBatches = if (allSucceeded) {
-                            state.historyBatches.map {
-                                if (it.batchId == batch.batchId) {
-                                    it.copy(reverted = true, partiallyReverted = anyPartialRestore)
-                                } else {
-                                    it
-                                }
-                            }
-                        } else {
-                            state.historyBatches
-                        },
+                        statusMessage = statusMsg,
+                        historyBatches = nextHistory,
                     )
-                    if (allSucceeded && restoreWarnings.isNotEmpty()) {
+                    if (allSucceeded) {
+                        if (refreshCancelled != null) persistHistoryNow(nextHistory) else persistHistory(nextHistory)
+                    }
+                    if (restorePausedForBackground) {
+                        onShowToast(statusMsg)
+                    } else if (allSucceeded && restoreWarnings.isNotEmpty()) {
                         onShowToast(restoreWarnings.first())
                     }
                     // 状态已提交，这里才把记录中的取消透传出去
@@ -1206,14 +1394,18 @@ class ExifEditorController(
         }
     }
 
-    /** 逐张写入：取消与未预期异常都即时落成结果记录，保存与克隆两条路径共用。 */
+    /** 逐张写入：取消、后台时间将尽与未预期异常都即时落成结果记录，保存与克隆两条路径共用。 */
     private suspend fun writeAssets(
         writes: List<Pair<PhotoAssetRef, MetadataPatch>>,
         mode: SaveMode,
-    ): Pair<List<WriteAttempt>, CancellationException?> = runWriteBatch(
+        shouldPause: () -> Boolean = { false },
+        onItemFinished: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ): BatchWriteOutcome = runWriteBatch(
         writes = writes,
         mode = mode,
         fallbackErrorMessage = appStrings().writeFailedDefault,
+        shouldPause = shouldPause,
+        onItemFinished = onItemFinished,
         apply = { asset, patch, saveMode -> repository.applyMetadataPatch(asset, patch, saveMode) },
     )
 

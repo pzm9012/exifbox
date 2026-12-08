@@ -11,12 +11,16 @@ import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.LatLonFormat
 import com.fmyron.exifbox.domain.usecase.currentUtcOffsetMinutes
+import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
+@Serializable
 data class HistoryBatchSummary(
     val batchId: String,
     val title: String,
     val timestampLabel: String,
+    /** 批次创建时的 UTC 毫秒时间戳，用于 30 天自动清理与排序；旧记录为 0。 */
+    val createdAtEpochMs: Long = 0L,
     val photoCount: Int,
     val reverted: Boolean,
     val snapshots: List<PhotoMetadataBundle>,

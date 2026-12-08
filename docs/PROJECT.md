@@ -72,7 +72,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 
 - **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。写权限按保存方式申请：Android 8/9 的「存为新图」同样需要 `WRITE_EXTERNAL_STORAGE`。
 - **存为新图**：字节拷贝 + 容器级元数据改写，`IS_PENDING` 原子入库（Android）/ `PHAssetCreationRequest` 入库（iOS）；可选「删除原图」二次确认（未实现）。
-- **撤销修改**：每次「修改原图」前保存完整原始元数据快照，同时记录本次补丁实际动到的字段分组（`restoreScopes`）与「定位是否可读」（`locationReadable`）；撤销只恢复这些字段——只改时间不会改写相册日期，只改定位不会因为读不到 GPS 就清空原图定位。批量写入按张记录结果，中途取消时已完成的照片仍进历史，未写入的照片留在选区避免重复写。目标策略：保留最近 100 批次或 30 天。当前为**内存态**，详见 PROGRESS。
+- **撤销修改**：每次「修改原图」前保存完整原始元数据快照，同时记录本次补丁实际动到的字段分组（`restoreScopes`）、精确标签集（`restoreTags`）与「定位是否可读」（`locationReadable`）；撤销只恢复这些字段——只改时间不会改写相册日期，只改定位不会因为读不到 GPS 就清空原图定位。批量写入按张记录结果，中途取消或后台时间将尽时已完成的照片仍进历史并落盘，未写入的照片留在选区避免重复写。已通过 `HistoryStore` 原子 JSON 持久化（Android 私有目录 / iOS Application Support），保留最近 **100 批次或 30 天**（`HistoryRetentionPolicy`）。
 
 ## 3. 架构
 
@@ -128,11 +128,11 @@ exifbox/
 │   ├── build.gradle.kts
 │   └── src/
 │       ├── commonMain/kotlin/com/fmyron/exifbox/
-│       │   ├── app/ExifEditorApp.kt            # 主题、路由、保存/撤销编排
-│       │   ├── domain/PlatformExifRepository.kt# 模型 + 平台接口
-│       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser
+│       │   ├── app/ExifEditorApp.kt            # 主题、路由、保存/撤销编排（含 ExifEditorController / BatchWrite）
+│       │   ├── domain/                         # PlatformExifRepository / HistoryStore / BackgroundTaskGuard / SaveErrorCodes
+│       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser / BatchTimePlanner / SavePlanner
 │       │   └── ui/                             # components / home / picker / workbench / sheets / rawtags / history / settings / about
-│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 7 个测试类 / 43 用例
+│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 26 个测试类 / 188 用例（含 androidHostTest）
 │       ├── androidMain/kotlin/com/fmyron/exifbox/    # platform / picker / ui/components
 │       └── iosMain/kotlin/com/fmyron/exifbox/        # MainViewController / platform / picker / share
 ├── iosApp/
@@ -210,15 +210,20 @@ iOS 开启「优化 iPhone 储存空间」后本地只有低清缩略图：
 
 EXIF 规定 `GPSLatitude` / `GPSLongitude` 以 **WGS-84** 存储。若地图使用国内图源（高德/腾讯，GCJ-02）：展示前 `WGS-84 → GCJ-02`，拖拽回写前 `GCJ-02 → WGS-84`，并做中国大陆边界判断，境外直通。实现见 `domain/usecase/CoordTransform.kt`（当前尚无调用方）。
 
-### 4.6 批量容错与后台保活（目标态）
+### 4.6 批量容错与后台保活
 
-- 逐张独立处理：单张失败记录原因并继续，结束后汇总「成功 N / 失败 M + 明细 + 一键重试」。
-- Android 大批量（> 20 张）启前台服务展示进度；iOS 用 `UIApplication.beginBackgroundTask`，时间不足时安全暂停并提示回前台。
-- 当前两端均未实现，见 PROGRESS。
+- 逐张独立处理：单张失败记录原因并继续，结束后保留失败项供重试（并冻结按序递增目标时间）。
+- 已通过 `BackgroundTaskGuard` 接入双端保活：Android 大批量（> 20 张）启 `BatchProcessingService`（`dataSync` 前台服务）展示低打扰进度通知（API 35+ 超时主动停步）；iOS 调用 `UIApplication.beginBackgroundTaskWithName`，系统回收后台时间前安全暂停并保留已完成历史与剩余选区（真机回归待验证）。
 
-## 5. 持久化设计（目标态）
+## 5. 持久化设计
 
-撤销修改快照库（Room KMP 或 SQLDelight，二选一未定）：
+当前已落地基于 `kotlinx.serialization.json` 的原子 JSON 持久化（`domain/HistoryStore.kt`）：
+
+- **存储位置**：Android 为应用私有目录 `files/history/edit_batches.json`（临时文件写入后原子重命名，`AndroidHistoryStore`）；iOS 为 `Application Support/ExifBox/history_batches.json`（`atomically = true`，`IosHistoryStore`）。
+- **数据结构**：直接序列化 `List<HistoryBatchSummary>`（含 `batchId`、`title`、`timestampLabel`、`createdAtEpochMs`、`snapshots`、`restoreScopes`、`restoreTags`、`reverted`、`partiallyReverted`、`badgeLabel`）；R8 已在 `proguard-rules.pro` 显式保留 `HistoryBatchSummary`。
+- **清理与清空**：`HistoryRetentionPolicy` 自动裁剪超出 **100 批次** 或 **30 天** 的旧记录；历史页右上角提供清除按钮，经「确认清除历史吗？」二次确认后清空内存与磁盘记录。
+
+若后续需要单张维度检索或 Before/After 对比，可演进为以下关系表结构（Room KMP / SQLDelight）：
 
 **`edit_batches`**
 

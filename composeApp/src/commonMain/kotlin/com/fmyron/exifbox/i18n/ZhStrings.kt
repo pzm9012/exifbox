@@ -107,6 +107,8 @@ object ZhStrings : AppStrings {
     override val rawTagsInputLabel = "输入新的 Tag 值"
 
     override val historyEmptyMessage = "暂无原图修改记录。每次执行“修改原图”前会自动保存元数据快照。"
+    override val historyClearButton = "清除"
+    override val historyClearConfirmTitle = "确认清除历史吗？"
     override fun historyBatchSummary(
         timestampLabel: String,
         photoCount: Int,
@@ -337,6 +339,15 @@ object ZhStrings : AppStrings {
     override fun saveBatchHistoryTitle(count: Int) = "批量修改 $count 张照片"
     override val skippedNoTimeError = "未匹配到时间且无其他待写入修改"
     override fun saveCancelledStatus(successCount: Int) = "已取消保存，此前已完成 $successCount 张"
+    override fun savePausedForBackgroundStatus(successCount: Int, remainingCount: Int) =
+        "后台时间即将耗尽，已保存 $successCount 张并安全暂停，回前台可继续剩余 $remainingCount 张"
+    override fun clonePausedForBackgroundStatus(successCount: Int, remainingCount: Int) =
+        "后台时间即将耗尽，已克隆 $successCount 张并安全暂停，回前台可继续剩余 $remainingCount 张"
+    override fun restorePausedForBackgroundStatus(restoredCount: Int, remainingCount: Int) =
+        "后台时间即将耗尽，已撤销 $restoredCount 张并安全暂停，回前台可继续剩余 $remainingCount 张"
+    override val batchNotificationChannelName = "批量照片处理"
+    override val batchNotificationChannelDescription = "大批量写入或撤销照片元数据时用于后台保活与进度展示"
+    override fun batchNotificationProgress(completed: Int, total: Int) = "已处理 $completed / $total 张"
     override val restoreLocationUnavailableWarning = "定位未能恢复：读取原图时未授予媒体位置权限，无法读取原坐标"
     override fun restoreNonRestorableTagsWarning(tagNames: List<String>): String {
         val preview = tagNames.take(3).joinToString("、")

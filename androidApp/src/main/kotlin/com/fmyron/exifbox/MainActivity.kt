@@ -36,7 +36,9 @@ import com.fmyron.exifbox.domain.SaveModePreferenceDefaults
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.picker.AndroidMediaStoreGallerySource
 import com.fmyron.exifbox.picker.AndroidReadPermissionHost
+import com.fmyron.exifbox.platform.AndroidBackgroundTaskGuard
 import com.fmyron.exifbox.platform.AndroidExifRepository
+import com.fmyron.exifbox.platform.AndroidHistoryStore
 import com.fmyron.exifbox.platform.AndroidWritePermissionHost
 import com.fmyron.exifbox.ui.settings.AppearanceConfig
 import com.fmyron.exifbox.ui.settings.AppearanceDefaults
@@ -138,6 +140,8 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             context = applicationContext,
             permissionHost = this,
         )
+        val historyStore = AndroidHistoryStore(context = applicationContext)
+        val backgroundTaskGuard = AndroidBackgroundTaskGuard(context = applicationContext)
         val pickerModeState = mutableStateOf(loadPickerMode())
         val saveModePreferenceState = mutableStateOf(loadSaveModePreference())
         val appearanceState = mutableStateOf(initialAppearance)
@@ -148,6 +152,8 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 repository = repository,
                 photoPicker = this@MainActivity,
                 gallerySource = gallerySource,
+                historyStore = historyStore,
+                backgroundTaskGuard = backgroundTaskGuard,
                 sharedImportEvent = sharedImportState.value,
                 onSharedImportConsumed = { sharedImportState.value = null },
                 photoPickerOptions = PhotoPickerOptions(

@@ -36,9 +36,20 @@ class BatchWriteTest {
     private fun writeBatch(
         writes: List<Pair<PhotoAssetRef, MetadataPatch>>,
         mode: SaveMode,
+        shouldPause: () -> Boolean = { false },
+        onItemFinished: (Int, Int) -> Unit = { _, _ -> },
         apply: suspend (PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult,
-    ): Pair<List<WriteAttempt>, CancellationException?> =
-        runInTest { runWriteBatch(writes, mode, "写入失败", apply) }
+    ): BatchWriteOutcome =
+        runInTest {
+            runWriteBatch(
+                writes = writes,
+                mode = mode,
+                fallbackErrorMessage = "写入失败",
+                shouldPause = shouldPause,
+                onItemFinished = onItemFinished,
+                apply = apply,
+            )
+        }
 
     private fun refresh(
         bundles: List<PhotoMetadataBundle>,
@@ -136,5 +147,27 @@ class BatchWriteTest {
         assertEquals("refresh cancelled", outcome.cancelled?.message)
         assertEquals(0, outcome.failureCount)
         assertEquals(third, outcome.bundles[2])
+    }
+
+    @Test
+    fun runWriteBatchPausesSafelyForBackgroundAndReportsProgress() {
+        val writes = listOf(asset("1") to MetadataPatch(), asset("2") to MetadataPatch(), asset("3") to MetadataPatch())
+        var expiring = false
+        val progressUpdates = mutableListOf<Pair<Int, Int>>()
+
+        val outcome = writeBatch(
+            writes = writes,
+            mode = SaveMode.MODIFY_ORIGINAL,
+            shouldPause = { expiring },
+            onItemFinished = { done, total -> progressUpdates += done to total },
+        ) { a, _, _ ->
+            if (a.id == "1") expiring = true
+            SaveResult(assetId = a.id, success = true)
+        }
+
+        assertNull(outcome.cancelled)
+        assertTrue(outcome.pausedForBackground)
+        assertEquals(listOf("1"), outcome.attempts.map { it.asset.id })
+        assertEquals(listOf(1 to 3), progressUpdates)
     }
 }

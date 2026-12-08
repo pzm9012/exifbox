@@ -35,8 +35,9 @@
 -keepclassmembers class **$$serializer { *; }
 
 # --- 本项目 ----------------------------------------------------------------
-# 领域模型与平台契约含 @Serializable 类型，且被反射式的 serializer() 查找
+# 领域模型、持久化历史模型与平台契约含 @Serializable 类型，且被反射式的 serializer() 查找
 -keep class com.fmyron.exifbox.domain.** { *; }
+-keep class com.fmyron.exifbox.ui.workbench.HistoryBatchSummary { *; }
 # 导航路由（sealed interface + 各分支）按类型取序列化器
 -keep class com.fmyron.exifbox.app.EditorRoute { *; }
 -keep class com.fmyron.exifbox.app.EditorRoute$* { *; }
