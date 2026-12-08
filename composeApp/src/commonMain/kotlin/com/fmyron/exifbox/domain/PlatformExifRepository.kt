@@ -242,6 +242,9 @@ data class MetadataPatch(
                 newLatitudeWgs84 != null && newLongitudeWgs84 != null -> addAll(ExifTagCatalog.GPS_COORDINATE_TAG_NAMES)
             }
             if (clearsDeviceMetadata()) addAll(ExifTagCatalog.DEVICE_TAG_NAMES)
+            // 分项隐私清理会同时删掉 XMP 里的同类副本（Android），撤销必须把整块 XMP 写回，
+            // 否则「清理 → 撤销」会永久丢掉 XMP 侧的原值
+            if (clearsLocationMetadata() || clearsTimeMetadata() || clearsDeviceMetadata()) add("XMP")
             if (newArtist != null || clearArtist) add("Artist")
             if (newSoftware != null || clearSoftware) add("Software")
             addAll(rawTagOverrides.keys)

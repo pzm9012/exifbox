@@ -400,3 +400,27 @@
 **I7. PhotoKit 的 `location` / `creationDate` 与文件 EXIF 是两套事实**
 现象：iOS 原地改时间/定位只写 `PHAsset.location` / `PHAsset.creationDate`，文件 EXIF 里的 GPS 与时间不会跟着改。清空定位后文件 GPS 仍在，按文件读会把已清除的坐标又显示出来；反过来，相册没有位置、文件里仍有 GPS 的照片（第三方导入或相册侧移除过定位）分不清「确实没有定位」还是「读不到相册定位」。
 做法：主坐标与展示时间一律以相册为准（相册为 nil 才算「无定位」「无时间」），文件值只用于「另存为新图」与撤销快照。相册无位置而文件有 GPS 只是两套事实不一致，不代表「读不到」：相册位置总能读到，撤销按相册快照回写就是完整复原，不要为此引入 `locationReadable = false` / `partialRestore`（那是 Android 独有场景：未授予媒体位置权限时系统会从流里剥掉 GPS）。文件里的 GPS 残留只在「存为新图」时体现。展示用的派生时间放 `StructuredMetadata.displayDateTimeOriginal`，`dateTimeOriginal` 保留文件原值，否则撤销会把派生时间当原值写回 EXIF；展示值的派生要放在 `readMetadata`（读路径），不要用控制器保存后补的会话级覆盖（重启即失效）。
+**I8. 分享导入「入队」不等于「消费」：必须在加载结束后 ACK**
+现象：iOS 分享桥把文件放进 Channel 后立刻写 `NSUserDefaults` 去重名单。进程在收集/加载前被杀，事件随 Channel 消失而文件已进名单，之后每次扫描都被过滤，7 天后被 TTL 删除——用户分享的照片永久丢失。另：Compose 用 `collectAsState` 承接 Channel 时，连续两个事件会被合并成最后一个。
+做法：入队只登记内存 in-flight，同一时刻只允许一批在飞；加载真正结束（成功或全部读取失败）回调 `acknowledgeHandled` 写名单并投递下一批；取消不结算。判据是「加载结算」而不是「入队」，文件名与路径校验仍走 `SharedImportPathGuard`。
+
+**I9. Android 分项隐私清理必须同时删 XMP 副本**
+现象：清定位/设备/时间只删 EXIF/TIFF IFD 标签，同一份数据还以 XMP 属性存在（`exif:GPSLatitude`、`xmp:CreatorTool`、`tiff:Software`、`dc:creator`），其它看图软件仍能看到，而界面报告清理成功。
+做法：`XmpCleaner` 按属性名删属性式、元素式（含 `rdf:Seq/Bag/Alt` 容器）与空元素写法；删不掉或写回失败要返回可解释警告，不能报「清理成功」。注意 XMP 属性名大小写不统一（`dc:creator` 是首字母小写、`tiff:Artist` 是大写），匹配要忽略大小写；全量清理（删除整块 XMP）不需要这一步。
+**I10. 撤销历史读不出来 ≠ 空历史**
+现象：`HistoryStore` 读取/解析失败被 `runCatching` 兜成空列表，冷启动显示「暂无记录」；用户随后保存一次，就会用「仅本次会话的新批次」整份覆盖磁盘上的 JSON（Android `saveBatches` 是原子 rename 全量覆盖），旧记录永久丢失。
+做法：读取返回 `HistoryLoadResult`（Loaded/Corrupted/Missing），坏 JSON 用 `decode` 返回 null 表达；坏文件先改名 `*.corrupt-<时间戳>` 隔离再开新记录，连改名都失败时本会话禁止落盘并在历史页提示。落盘失败同样要写进历史页提示（编辑页状态栏看不到），不要静默。
+
+**I11. 撤销历史快照必须排除系统备份**
+现象：快照含 GPS、机身/镜头序列号、作者、版权等敏感信息；Android 默认 `allowBackup=true` 会把 `filesDir` 一起传 Auto Backup，iOS 的 Application Support 默认进 iCloud 备份。
+做法：Android 用 `fullBackupContent`/`dataExtractionRules` 排除 `files/history/`；iOS 给历史目录与文件设置 `NSURLIsExcludedFromBackupKey`。新增持久化目录时先问一句「要不要进备份」。
+**I12. 平台写入提交后，取消不能让结果消失**
+现象：`runWriteBatch` 把 `apply()` 的 `CancellationException` 当作「这张没写」；但 Android 的 `withContext(Dispatchers.IO)` 与 iOS 的 `suspendCancellableCoroutine` 在写入已提交后仍可能因取消而丢弃返回值——原图改了、历史没记；另存则会多出一张重复照片。
+做法：单张写入放进 `withContext(NonCancellable)`，取消只在两张之间生效（循环开头 `ensureActive()`，循环结束再查一次）；`refreshBundles` 遇到取消立即停止继续读取。测试里不要用「fake apply 抛 CE」模拟取消，改成取消所在协程（`scope.children.cancel()`），否则测的是异常分支而不是取消语义。
+**I13. ImageIO 写原始 Tag 的类型必须匹配**
+现象：`CGImageMetadataSetValueWithPath` 要求 value 类型与属性期望类型一致（数值属性给 `CFString` 会返回 false）；此前一律按字符串写且丢弃返回值，数值 Tag 看起来「保存成功」其实没写进去。
+做法：先按 `CFString` 写，失败再按 `CFNumber`（能解析成数字时）重试；两次都失败就把 Tag 名收集起来随保存结果给警告，不能静默。
+
+**I14. 分享/选择器入口要逐 URI 隔离异常并给事件排序**
+现象：`uris.map { uriToAssetRef(it) }` 外层没有 try/catch，`contentResolver.getType` 一抛就整批失败（异常进主线程还会崩）；`onCreate` 与 `onNewIntent` 各自 `launch`，后完成者直接覆盖状态槽，旧事件可能盖掉新事件。
+做法：逐 URI `runCatching`（坏一张只丢一张），一张都没成功就提示；状态槽用单调递增的事件序号判序，`eventId <= 已投递` 直接丢弃。

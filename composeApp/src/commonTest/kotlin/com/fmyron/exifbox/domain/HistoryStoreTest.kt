@@ -66,7 +66,7 @@ class HistoryStoreTest {
         )
 
         val encoded = HistoryCodec.encode(original)
-        val decoded = HistoryCodec.decode(encoded)
+        val decoded = HistoryCodec.decode(encoded)!!
 
         assertEquals(original, decoded)
         assertTrue("asset_1" in decoded[1].restoreTags)
@@ -74,10 +74,12 @@ class HistoryStoreTest {
     }
 
     @Test
-    fun codecReturnsEmptyOnBlankOrCorruptJson() {
+    fun codecReturnsEmptyOnBlankButNullOnCorruptJson() {
         assertEquals(emptyList(), HistoryCodec.decode(""))
         assertEquals(emptyList(), HistoryCodec.decode("   "))
-        assertEquals(emptyList(), HistoryCodec.decode("{not-valid-json"))
+        // 坏 JSON 必须返回 null（损坏），不能当空历史——否则下一次保存会整份覆盖旧记录
+        assertNull(HistoryCodec.decode("{not-valid-json"))
+        assertNull(HistoryCodec.decode("""[{"batchId":1}]"""))
     }
 
     @Test

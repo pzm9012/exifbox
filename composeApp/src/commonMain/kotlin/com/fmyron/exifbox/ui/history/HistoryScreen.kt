@@ -61,6 +61,8 @@ fun HistoryScreen(
     onClearHistory: () -> Unit = {},
     onBack: () -> Unit,
     isProcessing: Boolean = false,
+    /** 历史读写/撤销结果提示；历史页看不到编辑页的状态栏，必须在这里显示。 */
+    notice: String? = null,
 ) {
     val s = strings()
     val scrollBehavior = rememberAppScrollBehavior()
@@ -113,6 +115,23 @@ fun HistoryScreen(
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
                 ),
             ) {
+                notice?.takeIf { it.isNotBlank() }?.let { text ->
+                    item(key = "history-notice") {
+                        AppCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = appCardHorizontalPadding())
+                                .padding(bottom = 12.dp),
+                            insideMargin = PaddingValues(16.dp),
+                        ) {
+                            Text(
+                                text = text,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
                 if (batches.isEmpty()) {
                     item {
                         AppCard(

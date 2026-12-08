@@ -91,8 +91,11 @@ fun ExifEditorApp(
     historyStore: HistoryStore? = null,
     backgroundTaskGuard: BackgroundTaskGuard = NoOpBackgroundTaskGuard,
     sharedImportEvent: SharedImportEvent? = null,
-    /** 分享事件消费完成后的回调：让事件源清空，避免重建组合时把同一次分享再导入一遍。 */
-    onSharedImportConsumed: () -> Unit = {},
+    /**
+     * 分享文件真正加载结束（成功或全部失败）后的回调：
+     * Android 用它清空事件源，iOS 用它把文件名写进持久化去重名单（入队不算消费）。
+     */
+    onSharedImportHandled: (List<com.fmyron.exifbox.domain.PhotoAssetRef>) -> Unit = {},
     photoPickerOptions: PhotoPickerOptions? = null,
     mediaManagementOptions: MediaManagementOptions? = null,
     saveModePreferenceOptions: SaveModePreferenceOptions? = null,
@@ -230,8 +233,9 @@ fun ExifEditorApp(
         }
     }
 
-    // 分享事件只消费一次：Android 的事件源是常驻的 mutableState，消费后清空（见 MainActivity），
-    // iOS 用 Channel 天然只能取一次。再叠 controller 内部的 eventId 去重兜底。
+    // 分享事件只消费一次：Android 的事件源是常驻的 mutableState，加载结束后清空（见 MainActivity）；
+    // iOS 的 Channel 天然只能取一次，但「取到」不等于「加载完」——必须等加载结算后再 ACK，
+    // 否则进程在加载前退出会让文件被标记却从未打开（见 IosSharedImportBridge.acknowledgeHandled）。
     LaunchedEffect(sharedImportEvent?.eventId) {
         val event = sharedImportEvent ?: return@LaunchedEffect
         controller.handleSharedImport(
@@ -239,8 +243,8 @@ fun ExifEditorApp(
             onResetToRoot = ::popToRoot,
             onLoaded = ::showPhotoEditor,
             eventId = event.eventId,
+            onHandled = onSharedImportHandled,
         )
-        onSharedImportConsumed()
     }
 
     ExifBoxTheme(appearance = appearance) {
@@ -435,6 +439,7 @@ fun ExifEditorApp(
                     ) {
                         HistoryScreen(
                             batches = state.historyBatches,
+                            notice = state.historyNotice,
                             isProcessing = state.isProcessing,
                             onRestoreBatch = controller::restoreBatch,
                             onClearHistory = controller::clearHistory,

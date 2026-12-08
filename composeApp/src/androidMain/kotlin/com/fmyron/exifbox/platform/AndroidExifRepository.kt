@@ -28,6 +28,8 @@ import com.fmyron.exifbox.domain.StructuredMetadata
 import com.fmyron.exifbox.domain.usecase.CameraParamFormat
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
 import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
+import com.fmyron.exifbox.domain.usecase.XmpCleanCatalog
+import com.fmyron.exifbox.domain.usecase.XmpCleaner
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import com.fmyron.exifbox.domain.usecase.RestoreTagSelector
 import kotlinx.coroutines.CancellationException
@@ -636,6 +638,7 @@ class AndroidExifRepository(
         val savedColorSpace = exif.getAttribute(ExifInterface.TAG_COLOR_SPACE)
 
         var nonAsciiDowngraded = false
+        var xmpWarning: String? = null
 
         if (patch.clearsAllMetadata()) {
             ALL_CLEANABLE_TAGS.forEach { tag -> exif.setAttribute(tag, null) }
@@ -643,6 +646,9 @@ class AndroidExifRepository(
             if (patch.clearsLocationMetadata()) clearGpsTags(exif)
             if (patch.clearsTimeMetadata()) clearTimeTags(exif)
             if (patch.clearsDeviceMetadata()) clearDeviceTags(exif)
+            // EXIF/TIFF 清掉不等于干净：同一份 GPS/设备/时间常还有 XMP 副本，
+            // 只删 IFD 会让「已清理定位」在其它看图软件里继续可见（全清时整块 XMP 已删，无需再处理）
+            xmpWarning = cleanXmpForScopes(exif, patch)
         }
 
         patch.newDateTimeOriginal?.let { exifDate ->
@@ -695,7 +701,39 @@ class AndroidExifRepository(
         if (savedColorSpace != null) {
             exif.setAttribute(ExifInterface.TAG_COLOR_SPACE, savedColorSpace)
         }
-        return if (nonAsciiDowngraded) appStrings().nonAsciiFallbackWarning else null
+        val warnings = buildList {
+            if (nonAsciiDowngraded) add(appStrings().nonAsciiFallbackWarning)
+            xmpWarning?.let { add(it) }
+        }
+        return warnings.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    /**
+     * 分项隐私清理时清掉 XMP 里的同类副本；删不掉或写不回都返回可解释警告，不谎报清理成功。
+     */
+    private fun cleanXmpForScopes(exif: ExifInterface, patch: MetadataPatch): String? {
+        val properties = buildSet {
+            if (patch.clearsLocationMetadata()) addAll(XmpCleanCatalog.LOCATION)
+            if (patch.clearsTimeMetadata()) addAll(XmpCleanCatalog.TIME)
+            if (patch.clearsDeviceMetadata()) addAll(XmpCleanCatalog.DEVICE)
+        }
+        if (properties.isEmpty()) return null
+        val raw = exif.getAttribute(ExifInterface.TAG_XMP)?.takeIf { it.isNotBlank() } ?: return null
+        val result = XmpCleaner.clean(raw, properties)
+        if (result.xmp == raw) {
+            // 一个都没删掉却仍能匹配到属性名：结构超出定点删除能力，必须提示可能残留
+            return if (result.unresolved.isEmpty()) {
+                null
+            } else {
+                appStrings().xmpCleanupResidualWarning(result.unresolved.toList())
+            }
+        }
+        if (!setUtf8XmpAttribute(exif, result.xmp)) return appStrings().xmpCleanupFailedWarning
+        return if (result.unresolved.isEmpty()) {
+            null
+        } else {
+            appStrings().xmpCleanupResidualWarning(result.unresolved.toList())
+        }
     }
 
     /**

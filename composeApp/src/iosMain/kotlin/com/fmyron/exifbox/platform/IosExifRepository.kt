@@ -311,7 +311,7 @@ class IosExifRepository : PlatformExifRepository {
                 NSData.dataWithContentsOfFile(asset.uriOrPath)
             } ?: error(appStrings().cannotReadOriginalBytesError)
 
-            val outputData = rewriteMetadataLosslessly(sourceData, patch)
+            val (outputData, unappliedRawTags) = rewriteMetadataLosslessly(sourceData, patch)
             val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
             val newCreationDate = when {
                 patch.newDateTimeOriginal != null ->
@@ -330,11 +330,15 @@ class IosExifRepository : PlatformExifRepository {
             if (newLocalId == null) {
                 error(errorMessage ?: appStrings().iosPhotoKitSaveFailedError)
             }
+            val warnings = buildList {
+                if (asset.isLiveOrMotionPhoto) add(appStrings().iosLivePhotoSaveAsNewWarning)
+                if (unappliedRawTags.isNotEmpty()) add(appStrings().rawTagWriteIgnoredWarning(unappliedRawTags))
+            }
             SaveResult(
                 assetId = asset.id,
                 success = true,
                 newAssetId = newLocalId,
-                warningMessage = if (asset.isLiveOrMotionPhoto) appStrings().iosLivePhotoSaveAsNewWarning else null,
+                warningMessage = warnings.takeIf { it.isNotEmpty() }?.joinToString(" "),
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -451,7 +455,13 @@ class IosExifRepository : PlatformExifRepository {
      * 不触发像素重编码，自动保留 Display P3 ICC Profile 与 HDR Auxiliary Data；
      * 即使执行 ALL_METADATA 清理，也会强制显式保留图片方向（tiff:Orientation）。
      */
-    private fun rewriteMetadataLosslessly(sourceData: NSData, patch: MetadataPatch): NSData = memScoped {
+    private data class RewriteOutcome(
+        val data: NSData,
+        /** ImageIO 拒绝写入的原始 Tag（类型不匹配），调用方要转成可见警告。 */
+        val unappliedTags: List<String>,
+    )
+
+    private fun rewriteMetadataLosslessly(sourceData: NSData, patch: MetadataPatch): RewriteOutcome = memScoped {
         val cfSourceData: CFDataRef = (CFBridgingRetain(sourceData) ?: error(appStrings().iosBridgeNsDataError)).reinterpret()
         val imageSource = CGImageSourceCreateWithData(cfSourceData, null) ?: run {
             CFRelease(cfSourceData)
@@ -556,9 +566,14 @@ class IosExifRepository : PlatformExifRepository {
                         requiresMetadataReplacement = true
                     }
                 }
+                val unappliedRawTags = mutableListOf<String>()
                 patch.rawTagOverrides.forEach { (path, value) ->
                     if (path !in PROTECTED_IOS_KEYS && path !in READ_ONLY_IOS_KEYS) {
-                        setMetadataString(mutableMetadata, path, value)
+                        // 数值型 Tag（ISO/FNumber/纬度等）用字符串写会被 ImageIO 拒绝，
+                        // 失败要记下来并回报警告，不能照常报「保存成功」
+                        if (!setMetadataValue(mutableMetadata, path, value)) {
+                            unappliedRawTags += path
+                        }
                     }
                 }
 
@@ -606,7 +621,10 @@ class IosExifRepository : PlatformExifRepository {
                     }
 
                     CFRetain(cfOutputData)
-                    return CFBridgingRelease(cfOutputData) as NSData
+                    return RewriteOutcome(
+                        data = CFBridgingRelease(cfOutputData) as NSData,
+                        unappliedTags = unappliedRawTags.toList(),
+                    )
                 } finally {
                     CFRelease(cfOutputData)
                 }
@@ -778,6 +796,37 @@ class IosExifRepository : PlatformExifRepository {
         withCFString(path) { cfPath ->
             withCFString(value) { cfValue ->
                 CGImageMetadataSetValueWithPath(metadata, null, cfPath, cfValue)
+            }
+        }
+    }
+
+    /**
+     * 按 Tag 期望类型写入原始 Tag：先按字符串写（文本/日期/有理数字符串都能接受），
+     * ImageIO 拒绝时再按数值写一次（ISO、FNumber、纬度这类属性要求 `CFNumber`）。
+     * 返回是否写成功——失败必须让调用方转成可见警告，不能静默当成功。
+     */
+    private fun setMetadataValue(
+        metadata: CGMutableImageMetadataRef,
+        path: String,
+        value: String,
+    ): Boolean {
+        val stringApplied = withCFString(path) { cfPath ->
+            withCFString(value) { cfValue ->
+                CGImageMetadataSetValueWithPath(metadata, null, cfPath, cfValue)
+            }
+        }
+        if (stringApplied) return true
+        val number = value.trim().toDoubleOrNull() ?: return false
+        return withCFString(path) { cfPath ->
+            val numberRef = CFBridgingRetain(NSNumber(double = number))
+            if (numberRef == null) {
+                false
+            } else {
+                try {
+                    CGImageMetadataSetValueWithPath(metadata, null, cfPath, numberRef)
+                } finally {
+                    CFRelease(numberRef)
+                }
             }
         }
     }

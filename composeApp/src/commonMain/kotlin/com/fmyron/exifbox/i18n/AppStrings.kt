@@ -92,6 +92,12 @@ interface AppStrings {
 
     // --- 修改历史页 ---
     val historyEmptyMessage: String
+    /** 历史文件读取失败但已改名留存，之后从空记录重新开始。 */
+    fun historyCorruptedQuarantinedNotice(backupPath: String): String
+    /** 历史文件读取失败且无法隔离，本次会话不会覆盖磁盘上的记录。 */
+    val historyUnreadableNotice: String
+    /** 历史写入磁盘失败：本次修改重启后可能撤销不了。 */
+    val historyPersistFailedNotice: String
     val historyClearButton: String
     val historyClearConfirmTitle: String
     fun historyBatchSummary(
@@ -276,6 +282,10 @@ interface AppStrings {
 
     /** 选择器宿主本身抛异常（不是「没读到照片」）：带上原因，避免误报「1 张读取失败」。 */
     fun photoPickerFailedToast(detail: String?): String
+    /** 分享进来的文件一张都读不出来（Provider 异常/权限被撤销）时的提示。 */
+    val shareImportFailedToast: String
+    /** 系统文件选择器的授权没能持久化：重启后这些文档的历史撤销会失效。 */
+    val safPermissionNotPersistedToast: String
     fun loadedPhotosStatus(append: Boolean, loadedCount: Int, failedCount: Int, firstError: String?): String
     val cloneTargetSameAsSourceToast: String
     val cloneTargetAutoExcludedToast: String
@@ -306,6 +316,8 @@ interface AppStrings {
     val restoreLocationUnavailableWarning: String
     fun restoreNonRestorableTagsWarning(tagNames: List<String>): String
     val iosLivePhotoSaveAsNewWarning: String
+    /** iOS：原始 Tag 类型不匹配导致 ImageIO 拒绝写入时的警告。 */
+    fun rawTagWriteIgnoredWarning(tagNames: List<String>): String
 
     /** 收尾重读失败（写入已完成但页面拿不到最新值）的警告；不能静默当成成功。 */
     fun refreshFailedWarning(count: Int): String
@@ -315,6 +327,10 @@ interface AppStrings {
 
     /** UTF-8 反射写入不可用、非 ASCII 文本按 ASCII 降级写入的警告。 */
     val nonAsciiFallbackWarning: String
+    /** 分项隐私清理时 XMP 里同类属性删不干净（结构超出定点删除能力）的警告。 */
+    fun xmpCleanupResidualWarning(propertyNames: List<String>): String
+    /** 分项隐私清理时 XMP 副本写回失败，原值可能仍留在文件里。 */
+    val xmpCleanupFailedWarning: String
     fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,

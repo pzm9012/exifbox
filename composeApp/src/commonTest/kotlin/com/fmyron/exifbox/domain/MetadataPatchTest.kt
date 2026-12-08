@@ -91,16 +91,18 @@ class MetadataPatchTest {
     @Test
     fun partialPrivacyCleanupTouchesOnlySelectedGroups() {
         // 仅清理定位不能返回 null，否则撤销时会把后续批次改过的作者/软件/时间一并覆盖回去
+        // 分项清理同时删掉 XMP 的同类副本，所以 touchedRawTags 里必须带 "XMP"：
+        // 撤销时才能把整块 XMP 原值写回，否则「清理 → 撤销」会永久丢掉 XMP 侧的数据
         val locationOnly = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.LOCATION))
-        assertEquals(ExifTagCatalog.GPS_TAG_NAMES, locationOnly.touchedRawTags())
+        assertEquals(ExifTagCatalog.GPS_TAG_NAMES + "XMP", locationOnly.touchedRawTags())
         assertFalse("Artist" in locationOnly.touchedRawTags()!!)
         assertFalse("DateTimeOriginal" in locationOnly.touchedRawTags()!!)
 
         val timeOnly = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.TIME))
-        assertEquals(ExifTagCatalog.TIME_TAG_NAMES, timeOnly.touchedRawTags())
+        assertEquals(ExifTagCatalog.TIME_TAG_NAMES + "XMP", timeOnly.touchedRawTags())
 
         val deviceOnly = MetadataPatch(privacyOptions = setOf(PrivacyCleanOption.DEVICE))
-        assertEquals(ExifTagCatalog.DEVICE_TAG_NAMES, deviceOnly.touchedRawTags())
+        assertEquals(ExifTagCatalog.DEVICE_TAG_NAMES + "XMP", deviceOnly.touchedRawTags())
     }
 
     @Test

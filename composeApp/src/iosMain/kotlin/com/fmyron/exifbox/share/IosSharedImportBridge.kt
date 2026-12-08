@@ -42,6 +42,15 @@ object IosSharedImportBridge {
     private const val DELIVERED_FILE_TTL_SECONDS = 7.0 * 24 * 60 * 60
 
     private var eventCounter = 0L
+    /**
+     * 已放进 Channel、但 App 还没确认消费的文件名。只存在于内存：
+     * 进程若在消费前结束，这份名单随进程消失，下次启动会重新投递（文件仍在磁盘）。
+     * 同一时刻最多只有一个批次在飞，避免 `collectAsState` 把连续事件合并丢失。
+     */
+    private val inFlightFileNames = mutableListOf<String>()
+
+    /** 本进程确认过消费的文件；TTL 清理不能删它们（编辑器可能还要读/另存）。 */
+    private val acknowledgedFileNames = mutableSetOf<String>()
     // 用 Channel 而不是 StateFlow：冷启动时「URL 直达 B」与「前台补收 A」可能先后发事件，
     // StateFlow 只保留最新值、旧事件会连同「已投递」标记一起丢失；Channel 会在收集器挂载前缓存。
     private val sharedImportChannel = Channel<SharedImportEvent>(Channel.UNLIMITED)
@@ -63,15 +72,13 @@ object IosSharedImportBridge {
             .filter { SharedImportPathGuard.isSafeFileName(it) }
             .distinct()
         if (fileNames.isEmpty()) return
-        // 启动扫描与 URL 回调可能先后都命中同一批文件；已接收过的不再重复投递
-        val handled = handledFileNames()
-        val newNames = fileNames.filter { it !in handled }
+        // 启动扫描与 URL 回调可能先后都命中同一批文件；已确认消费过的不再重复投递
+        val excluded = handledFileNames().toSet() + inFlightFileNames
+        val newNames = fileNames.filter { it !in excluded }
         if (newNames.isEmpty()) return
-        // 先交付、后标记：只把真正通过目录边界校验的文件写入去重名单，杜绝异常名称污染名单与触发后续误删
-        val deliveredNames = emitEvent(newNames)
-        if (deliveredNames.isNotEmpty()) {
-            rememberHandled(deliveredNames)
-        }
+        // 入队不等于消费：这里只投递，等 App 真正加载完再 acknowledgeHandled 落名单，
+        // 否则「入队后进程被杀」会让文件被永久标记却从未加载（7 天后被 TTL 清理）
+        emitEvent(newNames)
     }
 
     /**
@@ -82,6 +89,11 @@ object IosSharedImportBridge {
         // 进前台时顺带清理「已交付且过期」的副本（见 pruneDeliveredFiles），
         // 放到交付逻辑之外，避免一次大批量分享被自己的淘汰策略删掉。
         pruneDeliveredFiles()
+        deliverPendingImports()
+    }
+
+    /** 只投递待收文件，不做 TTL 清理（ACK 后的补投走这里）。 */
+    private fun deliverPendingImports() {
         val importsDir = importsDirectory() ?: return
         val dirPath = importsDir.path ?: return
         val allFiles = NSFileManager.defaultManager.subpathsAtPath(dirPath)
@@ -90,17 +102,17 @@ object IosSharedImportBridge {
             ?: return
         if (allFiles.isEmpty()) return
 
-        val handled = handledFileNames()
-        val pending = allFiles.filter { it !in handled }
+        val excluded = handledFileNames().toSet() + inFlightFileNames
+        val pending = allFiles.filter { it !in excluded }
         if (pending.isEmpty()) return
-        // 同样先交付再标记，避免「记录先落地、交付后失败」导致这批文件永远不会再被投递
-        val deliveredNames = emitEvent(pending)
-        if (deliveredNames.isNotEmpty()) {
-            rememberHandled(deliveredNames)
-        }
+        // 只有 emitEvent 真正投递成功才进入 in-flight；handled 等消费完成后再确认
+        emitEvent(pending)
     }
 
     private fun emitEvent(fileNames: List<String>): List<String> {
+        // 同一时刻只允许一个批次在飞：Channel 本身不丢事件，但 Compose 侧用 collectAsState 承接，
+        // 连续两个事件会被合并成最后一个，第二个批次就等于没交付。
+        if (inFlightFileNames.isNotEmpty()) return emptyList()
         val importsDir = importsDirectory() ?: return emptyList()
         val deliveredNames = mutableListOf<String>()
         val assets = fileNames.mapNotNull { fileName ->
@@ -117,8 +129,35 @@ object IosSharedImportBridge {
         }
         if (assets.isEmpty()) return emptyList()
         eventCounter += 1L
-        sharedImportChannel.trySend(SharedImportEvent(eventId = eventCounter, assets = assets))
+        val sent = sharedImportChannel.trySend(SharedImportEvent(eventId = eventCounter, assets = assets))
+        if (sent.isFailure) {
+            // 收集端已关闭：不登记 in-flight，下次扫描还能重新投递
+            return emptyList()
+        }
+        inFlightFileNames += deliveredNames
         return deliveredNames
+    }
+
+    /**
+     * App 确认已消费这些副本（加载完成或读取失败），把它们写入持久化名单并从 in-flight 移除；
+     * 若队列里还有待收文件，立即投递下一批。
+     *
+     * 这是「成功消费后才 ACK」的唯一入口：未经确认的文件不会被 pruneDeliveredFiles 删除，
+     * 进程中途退出后下次启动会重新投递。
+     */
+    fun acknowledgeHandled(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val names = paths.mapNotNull { path ->
+            val name = path.substringAfterLast('/')
+            name.takeIf { SharedImportPathGuard.isSafeFileName(it) }
+        }
+        if (names.isEmpty()) return
+        inFlightFileNames.removeAll(names.toSet())
+        rememberHandled(names)
+        // 本进程确认过的副本仍在被编辑器使用（另存/回读），TTL 清理必须放过它们
+        acknowledgedFileNames += names
+        // 只补投下一批，不做 prune：刚确认的文件可能已经超过 TTL，删了会打断正在进行的编辑
+        deliverPendingImports()
     }
 
     /** 校验文件名仅含单段 basename，并确认标准化后的真实路径严格位于 SharedImports 目录内。 */
@@ -176,6 +215,11 @@ object IosSharedImportBridge {
         handled.forEach { fileName ->
             val path = resolveSafeImportPath(importsDir, fileName)
             if (path == null || !fileManager.fileExistsAtPath(path)) {
+                return@forEach
+            }
+            if (fileName in acknowledgedFileNames) {
+                // 本进程还在用这份副本：保留到下次冷启动再按 TTL 清理
+                remaining += fileName
                 return@forEach
             }
             val attributes = fileManager.attributesOfItemAtPath(path, error = null)

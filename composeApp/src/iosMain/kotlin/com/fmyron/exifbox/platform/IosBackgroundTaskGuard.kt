@@ -71,7 +71,9 @@ class IosBackgroundTaskGuard : BackgroundTaskGuard {
                 lock.unlock()
             }
             if (idToEnd != UIBackgroundTaskInvalid) {
-                endOnMain(idToEnd)
+                // expiration handler 里必须同步结束：再 dispatch 到下一个主队列轮次已经太晚，
+                // 系统可能先挂起进程（历史还没落盘，重启后就撤不回来）
+                endNow(idToEnd)
             }
         }
 
@@ -93,8 +95,12 @@ class IosBackgroundTaskGuard : BackgroundTaskGuard {
 
         private fun endOnMain(id: UIBackgroundTaskIdentifier) {
             dispatch_async(dispatch_get_main_queue()) {
-                UIApplication.sharedApplication.endBackgroundTask(id)
+                endNow(id)
             }
+        }
+
+        private fun endNow(id: UIBackgroundTaskIdentifier) {
+            UIApplication.sharedApplication.endBackgroundTask(id)
         }
     }
 

@@ -107,6 +107,10 @@ fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIV
             historyStore = historyStore,
             backgroundTaskGuard = backgroundTaskGuard,
             sharedImportEvent = incomingEvent,
+            // 真正加载完才确认：进程在加载前退出时文件不会被写进去重名单，下次启动还能补收
+            onSharedImportHandled = { assets ->
+                IosSharedImportBridge.acknowledgeHandled(assets.map { it.uriOrPath })
+            },
             appearanceOptions = AppearanceOptions(
                 config = appearance,
                 onConfigChange = { next ->

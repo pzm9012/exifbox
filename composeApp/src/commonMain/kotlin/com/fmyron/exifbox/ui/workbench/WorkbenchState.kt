@@ -66,6 +66,11 @@ data class WorkbenchUiState(
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,
     val statusMessage: String? = null,
+    /**
+     * 历史持久化/读取相关的提示（读取失败、坏文件已隔离、落盘失败、撤销结果）。
+     * 与 [statusMessage] 分开：历史页看不到编辑页那条状态栏，历史相关的问题必须显示在历史页。
+     */
+    val historyNotice: String? = null,
     val historyBatches: List<HistoryBatchSummary> = emptyList(),
 ) {
     val isBatchMode: Boolean get() = selectedBundles.size > 1

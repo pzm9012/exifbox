@@ -107,6 +107,10 @@ object ZhStrings : AppStrings {
     override val rawTagsInputLabel = "输入新的 Tag 值"
 
     override val historyEmptyMessage = "暂无原图修改记录。每次执行“修改原图”前会自动保存元数据快照。"
+    override fun historyCorruptedQuarantinedNotice(backupPath: String) =
+        "历史记录读取失败，已把原文件另存为 $backupPath，并重新开始记录"
+    override val historyUnreadableNotice = "历史记录读取失败且无法备份，本次不会覆盖磁盘上的旧记录"
+    override val historyPersistFailedNotice = "历史记录写入磁盘失败，重启后可能看不到本次修改的撤销记录"
     override val historyClearButton = "清除"
     override val historyClearConfirmTitle = "确认清除历史吗？"
     override fun historyBatchSummary(
@@ -289,6 +293,8 @@ object ZhStrings : AppStrings {
         if (failedCount > 0) append("（$failedCount 张）")
         firstError?.let { append("：$it") }
     }
+    override val shareImportFailedToast = "分享的照片读取失败，请重新分享或改用应用内选择器"
+    override val safPermissionNotPersistedToast = "未能保存文件访问授权，重启后这批文档的撤销可能失效"
     override fun photoPickerFailedToast(detail: String?): String = buildString {
         append("打开选图失败")
         detail?.takeIf { it.isNotBlank() }?.let { append("：$it") }
@@ -355,9 +361,20 @@ object ZhStrings : AppStrings {
         return "部分原始标签为只读或二进制格式，无法恢复原值（$preview$suffix）"
     }
     override val iosLivePhotoSaveAsNewWarning = "实况照片另存为新图仅保留静态帧，不包含配对视频"
+    override fun rawTagWriteIgnoredWarning(tagNames: List<String>): String {
+        val preview = tagNames.take(3).joinToString("、")
+        val suffix = if (tagNames.size > 3) "等 ${tagNames.size} 项" else ""
+        return "以下原始 Tag 类型不匹配，未能写入：$preview$suffix"
+    }
     override fun refreshFailedWarning(count: Int) = "有 $count 张照片刷新最新状态失败，页面显示的可能不是最新值"
     override val mediaStoreTimestampSyncWarning = "写入成功，但相册拍摄时间同步失败，相册排序可能暂时不变"
     override val nonAsciiFallbackWarning = "写入成功，但部分非 ASCII 文本（如中文）可能被写成 ?"
+    override fun xmpCleanupResidualWarning(propertyNames: List<String>): String {
+        val preview = propertyNames.take(3).joinToString("、")
+        val suffix = if (propertyNames.size > 3) "等 ${propertyNames.size} 项" else ""
+        return "XMP 中的同类数据未能全部清除（$preview$suffix），其它应用可能仍能看到原值"
+    }
+    override val xmpCleanupFailedWarning = "XMP 副本写回失败，原值可能仍保留在文件中"
     override fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,

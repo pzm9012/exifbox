@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下的 Auto Backup 规则：撤销历史快照含 GPS、机身序列号、作者等敏感信息，不随备份上云 -->
+<full-backup-content>
+    <exclude domain="file" path="history/" />
+</full-backup-content>

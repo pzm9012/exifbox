@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fmyron.exifbox.domain.BackgroundTaskGuard
+import com.fmyron.exifbox.domain.BackgroundTaskSession
+import com.fmyron.exifbox.domain.HistoryLoadResult
 import com.fmyron.exifbox.domain.HistoryRetentionPolicy
 import com.fmyron.exifbox.domain.HistoryStore
 import com.fmyron.exifbox.domain.MetadataPatch
@@ -81,6 +83,7 @@ class ExifEditorController(
         val assets: List<PhotoAssetRef>,
         val onResetToRoot: () -> Unit,
         val onLoaded: () -> Unit,
+        val onHandled: (List<PhotoAssetRef>) -> Unit,
     )
 
     private var appendNextSelection: Boolean = false
@@ -91,11 +94,28 @@ class ExifEditorController(
     private var lastSharedImportEventId: Long? = null
     private var pendingSharedImport: PendingSharedImport? = null
     private val historySaveMutex = Mutex()
+    /** 当前批次的保活会话；历史落盘完成后才释放（见 releaseBackgroundSession）。 */
+    private var activeBackgroundSession: BackgroundTaskSession? = null
     private var latestHistoryToPersist: List<HistoryBatchSummary>? = null
     private var historyClearedByUser: Boolean = false
+    private var historyPersistenceBlocked = false
+
     private val historyLoadJob: Job? = historyStore?.let { store ->
         scope.launch {
-            val loaded = runCatching { store.loadBatches() }.getOrDefault(emptyList())
+            val result = runCatching { store.load() }.getOrElse { HistoryLoadResult.Corrupted(null) }
+            if (result is HistoryLoadResult.Corrupted) {
+                // 坏文件若能隔离就照常开新记录；隔离不了则禁止覆盖，避免把唯一一份记录整份写掉
+                if (result.quarantinedPath == null) {
+                    historyPersistenceBlocked = true
+                    state = state.copy(historyNotice = appStrings().historyUnreadableNotice)
+                } else {
+                    state = state.copy(
+                        historyNotice = appStrings().historyCorruptedQuarantinedNotice(result.quarantinedPath),
+                    )
+                }
+                return@launch
+            }
+            val loaded = (result as? HistoryLoadResult.Loaded)?.batches ?: return@launch
             if (historyClearedByUser || loaded.isEmpty()) return@launch
             val now = clockEpochMs()
             val prunedLoaded = HistoryRetentionPolicy.prune(loaded, now)
@@ -146,14 +166,20 @@ class ExifEditorController(
     private suspend fun persistHistoryNow(batches: List<HistoryBatchSummary>) {
         val store = historyStore ?: return
         latestHistoryToPersist = batches
+        // 读不出旧记录又没能隔离坏文件：这次不覆盖，磁盘上的唯一副本还在
+        if (historyPersistenceBlocked && !historyClearedByUser) return
         withContext(NonCancellable) {
             historyLoadJob?.join()
             historySaveMutex.withLock {
                 val snapshot = latestHistoryToPersist ?: return@withLock
                 try {
                     store.saveBatches(snapshot)
+                    if (state.historyNotice == appStrings().historyPersistFailedNotice) {
+                        state = state.copy(historyNotice = null)
+                    }
                 } catch (_: Throwable) {
-                    // 落盘失败不阻断照片编辑主流程
+                    // 不能静默：写入成功但历史没落盘，重启后这批修改就撤销不了
+                    state = state.copy(historyNotice = appStrings().historyPersistFailedNotice)
                 }
             }
         }
@@ -163,6 +189,18 @@ class ExifEditorController(
         if (historyStore == null) return
         latestHistoryToPersist = batches
         scope.launch { persistHistoryNow(batches) }
+    }
+
+    /**
+     * 释放当前批次的保活会话。
+     *
+     * 必须在历史落盘之后调用：iOS 的 `endBackgroundTask` 一旦提前调用，系统就会挂起进程，
+     * 「照片已改、历史没写」会让重启后撤不回来。所有写入/撤销路径的结束处都要经过这里。
+     */
+    private fun releaseBackgroundSession() {
+        val session = activeBackgroundSession ?: return
+        activeBackgroundSession = null
+        session.finish()
     }
 
     private fun clearCloneState() {
@@ -185,7 +223,12 @@ class ExifEditorController(
         pending.onResetToRoot()
         appendNextSelection = false
         clearCloneState()
-        loadAssets(pending.assets, append = false, onLoaded = pending.onLoaded)
+        loadAssets(
+            assets = pending.assets,
+            append = false,
+            onLoaded = pending.onLoaded,
+            onSettled = { pending.onHandled(pending.assets) },
+        )
     }
 
     fun syncPickerMode(mode: PhotoPickerMode?) {
@@ -217,9 +260,11 @@ class ExifEditorController(
         assets: List<PhotoAssetRef>,
         append: Boolean = false,
         onLoaded: () -> Unit,
+        /** 加载真正结束（成功进入选区或全部失败）时回调；取消不回调。分享导入用它做「消费后确认」。 */
+        onSettled: (() -> Unit)? = null,
     ) {
         if (assets.isEmpty() || state.isProcessing) return
-        startLoading(assets, append, onLoaded)
+        startLoading(assets, append, onLoaded, onSettled)
     }
 
     /** 实际启动加载；[dispatchPicker] 的挂起选图窗口已持有 isProcessing 时由其直接调用。 */
@@ -227,6 +272,7 @@ class ExifEditorController(
         assets: List<PhotoAssetRef>,
         append: Boolean,
         onLoaded: () -> Unit,
+        onSettled: (() -> Unit)? = null,
     ) {
         val token = ++loadGeneration
         state = state.copy(
@@ -271,6 +317,8 @@ class ExifEditorController(
                     statusMessage = failMsg,
                 )
                 onShowToast(failMsg)
+                // 全部读取失败也算「已消费」：这些文件重投也不会成功，确认后交给 TTL 清理
+                onSettled?.invoke()
                 drainPendingSharedImport()
                 return@launch
             }
@@ -302,6 +350,7 @@ class ExifEditorController(
                 statusMessage = appStrings().loadedPhotosStatus(effectiveAppend, loaded.size, failedCount, firstError),
             )
             onLoaded()
+            onSettled?.invoke()
             drainPendingSharedImport()
         }
     }
@@ -349,13 +398,17 @@ class ExifEditorController(
         }
         // 等元数据读取完成并提交最终 state 后再执行单次页面切换，
         // 避免先 pop 回首页再中途打断动画推入编辑页造成双动画掉帧。
-        loadAssets(assets, append = append) {
-            if (append) {
-                onPopGallery()
-            } else {
-                onLoaded()
-            }
-        }
+        loadAssets(
+            assets = assets,
+            append = append,
+            onLoaded = {
+                if (append) {
+                    onPopGallery()
+                } else {
+                    onLoaded()
+                }
+            },
+        )
     }
 
     fun cancelGallerySelection() {
@@ -561,6 +614,7 @@ class ExifEditorController(
                     title = appStrings().cloningExifStatus,
                     totalCount = writableTargets.size,
                 )
+                activeBackgroundSession = keepAliveSession
                 val (writeAttempts, cancelled, pausedForBackground) = try {
                     writeAssets(
                         writes = writableTargets.map { it to patch },
@@ -568,8 +622,9 @@ class ExifEditorController(
                         shouldPause = { keepAliveSession.isExpiring },
                         onItemFinished = { completed, total -> keepAliveSession.updateProgress(completed, total) },
                     )
-                } finally {
-                    keepAliveSession.finish()
+                } catch (t: Throwable) {
+                    releaseBackgroundSession()
+                    throw t
                 }
                 val writeResultByAsset = writeAttempts.mapNotNull { it.result }.associateBy { it.assetId }
                 val results = targets.mapNotNull { asset ->
@@ -610,18 +665,21 @@ class ExifEditorController(
                 val historyChanged = updatedHistory !== state.historyBatches
 
                 if (cancelled != null) {
-                    // 已完成的写入先入历史并同步落盘（NonCancellable），scope 被取消后也不丢账
+                    // 已完成的写入先入历史并同步落盘（NonCancellable），scope 被取消后也不丢账；
+                    // 目标集合只移除成功项，失败与未处理的留着下次重试，否则静默消失
+                    cloneTargetAssets = targets.filterNot { it.id in succeededIds }
                     state = state.copy(
                         isProcessing = false,
                         historyBatches = updatedHistory,
                     )
                     if (historyChanged) persistHistoryNow(updatedHistory)
+                    releaseBackgroundSession()
                     throw cancelled
                 }
 
                 if (pausedForBackground) {
-                    val processedIds = writeResultByAsset.keys
-                    val remainingTargets = writableTargets.filterNot { it.id in processedIds }
+                    // 只移除成功项：失败项和还没轮到的都留在目标集合里，重试才有意义
+                    val remainingTargets = targets.filterNot { it.id in succeededIds }
                     val pauseMsg = appStrings().clonePausedForBackgroundStatus(successCount, remainingTargets.size)
                     cloneTargetAssets = remainingTargets
                     state = state.copy(
@@ -629,7 +687,8 @@ class ExifEditorController(
                         historyBatches = updatedHistory,
                         statusMessage = pauseMsg,
                     )
-                    if (historyChanged) persistHistory(updatedHistory)
+                    if (historyChanged) persistHistoryNow(updatedHistory)
+                    releaseBackgroundSession()
                     onShowToast(pauseMsg)
                     drainPendingSharedImport()
                     return@launch
@@ -664,9 +723,8 @@ class ExifEditorController(
                     historyBatches = updatedHistory,
                     statusMessage = resultMsg,
                 )
-                if (historyChanged) {
-                    if (refreshCancelled != null) persistHistoryNow(updatedHistory) else persistHistory(updatedHistory)
-                }
+                if (historyChanged) persistHistoryNow(updatedHistory)
+                releaseBackgroundSession()
                 toastOutcome(
                     successCount = successCount,
                     failCount = failCount,
@@ -683,11 +741,13 @@ class ExifEditorController(
                 refreshCancelled?.let { throw it }
             } catch (ce: CancellationException) {
                 pendingClonePatch = null
+                releaseBackgroundSession()
                 // 取消要把「正在克隆…」清掉：否则界面停在处理中样式的文案上
                 state = state.copy(isProcessing = false, statusMessage = null)
                 throw ce
             } catch (throwable: Throwable) {
                 pendingClonePatch = null
+                releaseBackgroundSession()
                 val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeExceptionDefault
                 state = state.copy(isProcessing = false, statusMessage = appStrings().cloneFailedStatus(reason))
                 onShowToast(appStrings().cloneFailedToast(reason))
@@ -701,6 +761,8 @@ class ExifEditorController(
         onResetToRoot: () -> Unit,
         onLoaded: () -> Unit,
         eventId: Long? = null,
+        /** 这批分享真正加载结束（成功或全部失败）后调用；iOS 用它把文件名写进持久化去重名单。 */
+        onHandled: (List<PhotoAssetRef>) -> Unit = {},
     ) {
         if (eventId != null) {
             // 事件源（Android 的 mutableState / iOS 的 StateFlow）消费后不会清空：切主题会重建
@@ -714,6 +776,7 @@ class ExifEditorController(
                 assets = assets,
                 onResetToRoot = onResetToRoot,
                 onLoaded = onLoaded,
+                onHandled = onHandled,
             )
             return
         }
@@ -721,7 +784,12 @@ class ExifEditorController(
         onResetToRoot()
         appendNextSelection = false
         clearCloneState()
-        loadAssets(assets, append = false, onLoaded = onLoaded)
+        loadAssets(
+            assets = assets,
+            append = false,
+            onLoaded = onLoaded,
+            onSettled = { onHandled(assets) },
+        )
     }
 
     fun discardEditorAndHome(onNavigateHome: () -> Unit) {
@@ -1048,9 +1116,11 @@ class ExifEditorController(
                 )
             } catch (ce: CancellationException) {
                 // 取消透传；未预期异常兜底与克隆路径一致，保证 isProcessing 不会卡死
+                releaseBackgroundSession()
                 state = state.copy(isProcessing = false)
                 throw ce
             } catch (throwable: Throwable) {
+                releaseBackgroundSession()
                 val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
                 state = state.copy(isProcessing = false, statusMessage = appStrings().saveFailedStatus(reason))
                 onShowToast(appStrings().saveFailedToast(reason))
@@ -1089,6 +1159,7 @@ class ExifEditorController(
             title = appStrings().savingStatus,
             totalCount = writes.size,
         )
+        activeBackgroundSession = keepAliveSession
         val (writeAttempts, cancelled, pausedForBackground) = try {
             writeAssets(
                 writes = writes.map { it.first.asset to it.second },
@@ -1096,8 +1167,9 @@ class ExifEditorController(
                 shouldPause = { keepAliveSession.isExpiring },
                 onItemFinished = { completed, total -> keepAliveSession.updateProgress(completed, total) },
             )
-        } finally {
-            keepAliveSession.finish()
+        } catch (t: Throwable) {
+            releaseBackgroundSession()
+            throw t
         }
         val results = writeAttempts.mapNotNull { it.result }
         val processedWrites = writes.take(results.size)
@@ -1172,9 +1244,11 @@ class ExifEditorController(
             )
             if (cancelled != null) {
                 if (historyChanged) persistHistoryNow(updatedHistory)
+                releaseBackgroundSession()
                 throw cancelled
             }
-            if (historyChanged) persistHistory(updatedHistory)
+            if (historyChanged) persistHistoryNow(updatedHistory)
+            releaseBackgroundSession()
             onShowToast(statusMsg)
             drainPendingSharedImport()
             return
@@ -1230,9 +1304,8 @@ class ExifEditorController(
             historyBatches = updatedHistory,
             statusMessage = resultMsg,
         )
-        if (historyChanged) {
-            if (refreshCancelled != null) persistHistoryNow(updatedHistory) else persistHistory(updatedHistory)
-        }
+        if (historyChanged) persistHistoryNow(updatedHistory)
+        releaseBackgroundSession()
         toastOutcome(
             successCount = successCount,
             failCount = failCount,
@@ -1249,8 +1322,9 @@ class ExifEditorController(
     fun clearHistory() {
         if (state.isProcessing || state.historyBatches.isEmpty()) return
         historyClearedByUser = true
+        historyPersistenceBlocked = false
         historyLoadJob?.cancel()
-        state = state.copy(historyBatches = emptyList())
+        state = state.copy(historyBatches = emptyList(), historyNotice = null)
         persistHistory(emptyList())
     }
 
@@ -1259,7 +1333,7 @@ class ExifEditorController(
         val blocking = HistoryBatchFactory.blockingNewerBatch(state.historyBatches, batch)
         if (blocking != null) {
             val msg = appStrings().restoreBlockedByNewerBatchStatus(blocking.title)
-            state = state.copy(statusMessage = msg)
+            state = state.copy(statusMessage = msg, historyNotice = msg)
             onShowToast(msg)
             return
         }
@@ -1278,6 +1352,7 @@ class ExifEditorController(
                         title = appStrings().restoringHistoryStatus,
                         totalCount = batch.snapshots.size,
                     )
+                    activeBackgroundSession = keepAliveSession
                     try {
                         for (snap in batch.snapshots) {
                             if (restoreCancelled != null) break
@@ -1305,8 +1380,9 @@ class ExifEditorController(
                             }
                             keepAliveSession.updateProgress(restoreResults.size, batch.snapshots.size)
                         }
-                    } finally {
-                        keepAliveSession.finish()
+                    } catch (t: Throwable) {
+                        releaseBackgroundSession()
+                        throw t
                     }
                     val restoredCount = restoreResults.count { it.success }
                     val failedResults = restoreResults.filterNot { it.success }
@@ -1367,28 +1443,37 @@ class ExifEditorController(
                         selectedBundles = refreshedSelection,
                         isProcessing = false,
                         statusMessage = statusMsg,
+                        // 历史页看不到编辑页状态栏：撤销结果必须写进历史页提示
+                        historyNotice = statusMsg,
                         historyBatches = nextHistory,
                     )
-                    if (allSucceeded) {
-                        if (refreshCancelled != null) persistHistoryNow(nextHistory) else persistHistory(nextHistory)
-                    }
-                    if (restorePausedForBackground) {
-                        onShowToast(statusMsg)
-                    } else if (allSucceeded && restoreWarnings.isNotEmpty()) {
-                        onShowToast(restoreWarnings.first())
+                    if (allSucceeded) persistHistoryNow(nextHistory)
+                    // 历史已落盘（或本批没有历史变化）才释放保活，避免 iOS 先挂起再丢记录
+                    releaseBackgroundSession()
+                    when {
+                        restorePausedForBackground -> onShowToast(statusMsg)
+                        !allSucceeded -> onShowToast(statusMsg)
+                        restoreWarnings.isNotEmpty() -> onShowToast(restoreWarnings.first())
                     }
                     // 状态已提交，这里才把记录中的取消透传出去
                     (restoreCancelled ?: refreshCancelled)?.let { throw it }
                 } else {
-                    state = state.copy(isProcessing = false, statusMessage = appStrings().restorePermissionDeniedStatus)
+                    val denied = appStrings().restorePermissionDeniedStatus
+                    state = state.copy(isProcessing = false, statusMessage = denied, historyNotice = denied)
+                    onShowToast(denied)
                 }
                 drainPendingSharedImport()
             } catch (ce: CancellationException) {
+                releaseBackgroundSession()
                 state = state.copy(isProcessing = false)
                 throw ce
             } catch (throwable: Throwable) {
+                releaseBackgroundSession()
                 val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                state = state.copy(isProcessing = false, statusMessage = appStrings().restoreFailedStatus(reason))
+                val failed = appStrings().restoreFailedStatus(reason)
+                // 历史页看不到编辑页状态栏：失败原因写进历史页并弹一次 toast
+                state = state.copy(isProcessing = false, statusMessage = failed, historyNotice = failed)
+                onShowToast(failed)
                 drainPendingSharedImport()
             }
         }

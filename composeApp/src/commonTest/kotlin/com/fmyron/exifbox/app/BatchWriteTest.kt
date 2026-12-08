@@ -33,6 +33,31 @@ class BatchWriteTest {
         return result!!.getOrThrow()
     }
 
+    /** 在 [cancelDuringId] 的 apply 内部取消所属协程（模拟 scope 被销毁），返回批次结果。 */
+    private fun writeBatchCancellingAt(
+        writes: List<Pair<PhotoAssetRef, MetadataPatch>>,
+        cancelDuringId: String,
+        apply: suspend (PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult,
+    ): BatchWriteOutcome {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var outcome: BatchWriteOutcome? = null
+        scope.launch {
+            outcome = runWriteBatch(
+                writes = writes,
+                mode = SaveMode.MODIFY_ORIGINAL,
+                fallbackErrorMessage = "写入失败",
+                apply = { asset, patch, mode ->
+                    if (asset.id == cancelDuringId) {
+                        // 取消正在执行这次保存的协程；当前 apply 在 NonCancellable 里，会照常返回结果
+                        scope.coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.cancel() }
+                    }
+                    apply(asset, patch, mode)
+                },
+            )
+        }
+        return outcome!!
+    }
+
     private fun writeBatch(
         writes: List<Pair<PhotoAssetRef, MetadataPatch>>,
         mode: SaveMode,
@@ -71,23 +96,36 @@ class BatchWriteTest {
         rawTags = emptyList(),
     )
 
+    /** 在取消发生前已经开始的那一张必须记账：平台写入提交后取消不能丢结果。 */
     @Test
-    fun runWriteBatchStopsAtCancellationAndKeepsPriorResults() {
+    fun runWriteBatchKeepsResultCommittedBeforeCancellation() {
         val writes = listOf(asset("1") to MetadataPatch(), asset("2") to MetadataPatch(), asset("3") to MetadataPatch())
         var calls = 0
-        val (attempts, cancelled) = writeBatch(writes, SaveMode.MODIFY_ORIGINAL) { a, _, mode ->
-            assertEquals(SaveMode.MODIFY_ORIGINAL, mode)
+        val outcome = writeBatchCancellingAt(writes, cancelDuringId = "2") { a, _, _ ->
             calls += 1
-            if (a.id == "2") throw CancellationException("cancelled")
             SaveResult(assetId = a.id, success = true)
         }
 
-        // 第 2 张尝试时抛取消：调用发生 2 次，但只有第 1 张留下结果，第 3 张不再尝试
+        // 第 2 张已经提交，取消只能拦住第 3 张：前两张都要留下成功结果
         assertEquals(2, calls)
-        assertEquals(1, attempts.size)
-        assertEquals("1", attempts.single().asset.id)
-        assertTrue(attempts.single().result!!.success)
-        assertEquals("cancelled", cancelled?.message)
+        assertEquals(listOf("1", "2"), outcome.attempts.map { it.asset.id })
+        assertTrue(outcome.attempts.all { it.result?.success == true })
+        assertTrue(outcome.cancelled != null)
+    }
+
+    /** 还没开始的那一张遇到取消必须停在原地，不产生失败记录、也不写文件。 */
+    @Test
+    fun runWriteBatchStopsBeforeStartingNextItemAfterCancellation() {
+        val writes = listOf(asset("1") to MetadataPatch(), asset("2") to MetadataPatch(), asset("3") to MetadataPatch())
+        var calls = 0
+        val outcome = writeBatchCancellingAt(writes, cancelDuringId = "1") { a, _, _ ->
+            calls += 1
+            SaveResult(assetId = a.id, success = true)
+        }
+
+        assertEquals(1, calls)
+        assertEquals(listOf("1"), outcome.attempts.map { it.asset.id })
+        assertTrue(outcome.cancelled != null)
     }
 
     @Test
@@ -143,9 +181,11 @@ class BatchWriteTest {
             bundle(asset.id)
         }
 
-        assertEquals(listOf("1", "2"), readIds)
+        // 取消后不再继续重读后续照片（每张都会立刻再抛一次取消），未读的保持旧值
+        assertEquals(listOf("1"), readIds)
         assertEquals("refresh cancelled", outcome.cancelled?.message)
         assertEquals(0, outcome.failureCount)
+        assertEquals(second, outcome.bundles[1])
         assertEquals(third, outcome.bundles[2])
     }
 

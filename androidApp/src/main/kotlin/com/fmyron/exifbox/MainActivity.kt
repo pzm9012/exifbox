@@ -65,6 +65,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private var pendingSystemPickDeferred: CompletableDeferred<List<Uri>>? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var shareEventCounter = 0L
+
+    /** 已投递给 UI 的最大分享事件序号；用于丢弃并发时乱序到达的旧事件。 */
+    private var deliveredShareEventId = 0L
     private var hasPromptedDocumentLocationPermission = false
     private val sharedImportState = mutableStateOf<SharedImportEvent?>(null)
     private val canManageMediaState = mutableStateOf(false)
@@ -113,10 +116,14 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 return super.createIntent(context, input).apply {
                     putExtra("android.content.extra.SHOW_ADVANCED", true)
                     putExtra("android.content.extra.FANCY", true)
+                    // 申请可持久化授权：否则进程重启后，历史里这些 SAF 文档的撤销会因权限失效而失败
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }
             }
         },
     ) { uris ->
+        persistSafPermissions(uris)
         pendingSystemPickDeferred?.complete(uris)
         pendingSystemPickDeferred = null
     }
@@ -155,7 +162,14 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 historyStore = historyStore,
                 backgroundTaskGuard = backgroundTaskGuard,
                 sharedImportEvent = sharedImportState.value,
-                onSharedImportConsumed = { sharedImportState.value = null },
+                onSharedImportHandled = { assets ->
+                    // 只清空「刚处理完的这一批」：加载期间可能已有更新的分享事件写进同一个状态槽，
+                    // 无条件清空会把新事件一起吞掉
+                    val current = sharedImportState.value
+                    if (current != null && current.assets === assets) {
+                        sharedImportState.value = null
+                    }
+                },
                 photoPickerOptions = PhotoPickerOptions(
                     mode = pickerModeState.value,
                     onModeChange = { mode ->
@@ -305,7 +319,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         } finally {
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
         }
-        return withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
+        return withContext(Dispatchers.IO) { uris.mapNotNull { uriToAssetRefSafely(it) } }
     }
 
     override suspend fun pickDocuments(): List<PhotoAssetRef> {
@@ -325,7 +339,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
         }
         ensureMediaLocationPermissionForDocuments(uris)
-        return withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
+        return withContext(Dispatchers.IO) { uris.mapNotNull { uriToAssetRefSafely(it) } }
     }
 
     /**
@@ -533,7 +547,15 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             intent.putExtra(KEY_SHARE_INTENT_CONSUMED, true)
             val eventId = ++shareEventCounter
             activityScope.launch {
-                val assets = withContext(Dispatchers.IO) { uris.map { uriToAssetRef(it) } }
+                // 逐个 URI 隔离异常：单个坏 URI 不能让整批分享失败（更不能把异常抛进主线程）
+                val assets = withContext(Dispatchers.IO) { uris.mapNotNull { uriToAssetRefSafely(it) } }
+                // 并发分享按序号丢弃过期事件：后开始的协程可能先完成，旧事件不能覆盖新事件
+                if (eventId <= deliveredShareEventId) return@launch
+                if (assets.isEmpty()) {
+                    showToast(appStrings().shareImportFailedToast)
+                    return@launch
+                }
+                deliveredShareEventId = eventId
                 sharedImportState.value = SharedImportEvent(
                     eventId = eventId,
                     assets = assets,
@@ -541,6 +563,31 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
             }
         }
     }
+
+    /** [uriToAssetRef] 的隔离版：单个 URI 读取失败（SecurityException/Provider 异常）只丢这一张。 */
+    /**
+     * 把系统文件选择器的授权持久化下来（重启后历史撤销仍能直接读写）。
+     * 拿不到时明确提示「仅本次会话可撤销」，而不是等到撤销时才报权限错误。
+     */
+    private fun persistSafPermissions(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        var allPersisted = true
+        uris.forEach { uri ->
+            val persisted = runCatching {
+                contentResolver.takePersistableUriPermission(uri, readWrite)
+            }.isSuccess || runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.isSuccess
+            if (!persisted) allPersisted = false
+        }
+        if (!allPersisted) {
+            showToast(appStrings().safPermissionNotPersistedToast)
+        }
+    }
+
+    private fun uriToAssetRefSafely(uri: Uri): PhotoAssetRef? =
+        runCatching { uriToAssetRef(uri) }.getOrNull()
 
     private fun uriToAssetRef(uri: Uri): PhotoAssetRef {
         // 仅当还原后的 MediaStore URI 本身可读时直接替换；否则保留原 SAF URI 供读取预览，

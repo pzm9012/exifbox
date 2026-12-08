@@ -107,6 +107,12 @@ object EnStrings : AppStrings {
     override val rawTagsInputLabel = "Enter new tag value"
 
     override val historyEmptyMessage = "No edit history yet. A metadata snapshot is automatically saved before modifying originals."
+    override fun historyCorruptedQuarantinedNotice(backupPath: String) =
+        "Edit history could not be read; the original file was kept as $backupPath and history starts fresh"
+    override val historyUnreadableNotice =
+        "Edit history could not be read and could not be backed up; the existing file will not be overwritten this session"
+    override val historyPersistFailedNotice =
+        "Edit history could not be written to disk; changes may not be undoable after restart"
     override val historyClearButton = "Clear"
     override val historyClearConfirmTitle = "Clear edit history?"
     override fun historyBatchSummary(
@@ -293,6 +299,9 @@ object EnStrings : AppStrings {
         if (failedCount > 0) append(" ($failedCount)")
         firstError?.let { append(": $it") }
     }
+    override val shareImportFailedToast = "Could not read the shared photos; share again or use the in-app picker"
+    override val safPermissionNotPersistedToast =
+        "File access could not be persisted; undo may fail for these documents after a restart"
     override fun photoPickerFailedToast(detail: String?): String = buildString {
         append("Couldn't open the photo picker")
         detail?.takeIf { it.isNotBlank() }?.let { append(": $it") }
@@ -360,10 +369,22 @@ object EnStrings : AppStrings {
         return "Some read-only or binary tags could not be restored ($preview$suffix)"
     }
     override val iosLivePhotoSaveAsNewWarning = "Saved Live Photo as a still frame; paired video was not included"
+    override fun rawTagWriteIgnoredWarning(tagNames: List<String>): String {
+        val preview = tagNames.take(3).joinToString(", ")
+        val suffix = if (tagNames.size > 3) " and ${tagNames.size - 3} more" else ""
+        return "These raw tags were not written because their type did not match: $preview$suffix"
+    }
     override fun refreshFailedWarning(count: Int) = "$count photo(s) failed to refresh; displayed values may be stale"
     override val mediaStoreTimestampSyncWarning =
         "Saved, but syncing the album capture time failed; gallery order may not update yet"
     override val nonAsciiFallbackWarning = "Saved, but some non-ASCII text (e.g. Chinese) may have been written as ?"
+    override fun xmpCleanupResidualWarning(propertyNames: List<String>): String {
+        val preview = propertyNames.take(3).joinToString(", ")
+        val suffix = if (propertyNames.size > 3) " and ${propertyNames.size - 3} more" else ""
+        return "Some XMP copies could not be removed ($preview$suffix); other apps may still show the original values"
+    }
+    override val xmpCleanupFailedWarning =
+        "Writing the XMP copy back failed; the original values may still be in the file"
     override fun saveCompletedStatus(
         successCount: Int,
         failCount: Int,
