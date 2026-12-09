@@ -3,15 +3,18 @@ package com.fmyron.exifbox.ui.home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fmyron.exifbox.i18n.strings
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
+import com.fmyron.exifbox.ui.components.MaxCompactCardWidth
 import com.fmyron.exifbox.ui.components.SelectPhotosCard
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.safeHorizontalPadding
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.theme.AppDropdownMenuItem
 import com.fmyron.exifbox.ui.theme.AppHistoryIcon
@@ -63,16 +66,24 @@ fun HomeScreen(
             }
         },
     ) { paddingValues ->
+        val (safeStart, safeEnd) = safeHorizontalPadding(paddingValues)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .applyTopBarBackdrop(backdrop)
-                .padding(paddingValues),
+                .padding(
+                    start = safeStart,
+                    end = safeEnd,
+                    top = paddingValues.calculateTopPadding(),
+                    bottom = paddingValues.calculateBottomPadding(),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             SelectPhotosCard(
                 onPickPhotos = onPickPhotos,
-                modifier = Modifier.padding(horizontal = appCardHorizontalPadding()),
+                modifier = Modifier
+                    .widthIn(max = MaxCompactCardWidth)
+                    .padding(horizontal = appCardHorizontalPadding()),
             )
         }
     }

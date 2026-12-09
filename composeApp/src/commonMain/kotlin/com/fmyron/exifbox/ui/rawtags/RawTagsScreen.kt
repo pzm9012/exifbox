@@ -2,6 +2,8 @@ package com.fmyron.exifbox.ui.rawtags
 
 import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,12 +23,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import com.fmyron.exifbox.domain.RawMetadataTag
 import com.fmyron.exifbox.ui.components.BackNavigationIcon
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.responsiveHorizontalContentPadding
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.theme.AppBasicComponent
 import com.fmyron.exifbox.ui.theme.AppCard
@@ -114,11 +117,12 @@ fun RawTagsScreen(
             }
         },
     ) { paddingValues ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .applyTopBarBackdrop(backdrop),
         ) {
+        val (contentStart, contentEnd) = responsiveHorizontalContentPadding(paddingValues, maxWidth)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -139,7 +143,12 @@ fun RawTagsScreen(
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                    .padding(
+                        start = contentStart + 12.dp,
+                        end = contentEnd + 12.dp,
+                        top = 8.dp,
+                        bottom = 4.dp,
+                    ),
             )
 
             LazyColumn(
@@ -149,6 +158,8 @@ fun RawTagsScreen(
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
+                    start = contentStart,
+                    end = contentEnd,
                     top = 4.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
                 ),
@@ -321,13 +332,19 @@ fun RawTagsScreen(
         },
     ) {
         if (currentTag != null) {
-            AppTextField(
-                value = editValueInput,
-                onValueChange = { editValueInput = it },
-                label = s.rawTagsInputLabel,
-                textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                AppTextField(
+                    value = editValueInput,
+                    onValueChange = { editValueInput = it },
+                    label = s.rawTagsInputLabel,
+                    textStyle = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

@@ -1,6 +1,8 @@
 package com.fmyron.exifbox.ui.sheets
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +51,9 @@ fun WelcomeDialog(
             style = MiuixTheme.textStyles.body1,
             color = MiuixTheme.colorScheme.onSurface,
             textAlign = TextAlign.Start,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
         )
     }
 }

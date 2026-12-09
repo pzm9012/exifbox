@@ -37,7 +37,7 @@
         android:theme="@style/Theme.ExifBox">
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>

@@ -4,6 +4,7 @@ import com.fmyron.exifbox.i18n.strings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import com.fmyron.exifbox.ui.components.BackNavigationIcon
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.responsiveHorizontalContentPadding
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.workbench.HistoryBatchFactory
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
@@ -99,11 +101,12 @@ fun HistoryScreen(
             }
         },
     ) { paddingValues ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .applyTopBarBackdrop(backdrop),
         ) {
+            val (contentStart, contentEnd) = responsiveHorizontalContentPadding(paddingValues, maxWidth)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -111,6 +114,8 @@ fun HistoryScreen(
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
+                    start = contentStart,
+                    end = contentEnd,
                     top = paddingValues.calculateTopPadding() + 8.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
                 ),

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -43,7 +44,11 @@ import com.fmyron.exifbox.domain.usecase.GalleryFolder
 import com.fmyron.exifbox.domain.usecase.GalleryPaging
 import com.fmyron.exifbox.ui.components.BackNavigationIcon
 import com.fmyron.exifbox.ui.components.BlurredTopBarBox
+import com.fmyron.exifbox.ui.components.GalleryGridMinTileSize
+import com.fmyron.exifbox.ui.components.MaxContentWidth
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
+import com.fmyron.exifbox.ui.components.horizontalDisplayCutoutPadding
+import com.fmyron.exifbox.ui.components.safeHorizontalPadding
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
 import com.fmyron.exifbox.ui.components.topBarContainerColor
@@ -341,6 +346,11 @@ fun GalleryPickerScreen(
             }
         },
     ) { paddingValues ->
+        val (gridStartPadding, gridEndPadding) = safeHorizontalPadding(
+            scaffoldPadding = paddingValues,
+            baseStart = 12.dp,
+            baseEnd = 12.dp,
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -349,15 +359,15 @@ fun GalleryPickerScreen(
             // 网格常驻：加载中/无权限/出错/空相册都只在它上面叠覆盖层，
             // 数据到位时不再销毁重建子树，也不会因为底部栏出现而整体重排。
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Adaptive(minSize = GalleryGridMinTileSize),
                 modifier = Modifier
                     .fillMaxSize()
                     .appOverScrollVertical(scrollBehavior)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
+                    start = gridStartPadding,
+                    end = gridEndPadding,
                     top = paddingValues.calculateTopPadding() + 8.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp + confirmBarSpace,
                 ),
@@ -441,35 +451,44 @@ fun GalleryPickerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = paddingValues.calculateTopPadding())
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .horizontalDisplayCutoutPadding(),
             )
 
             // 确认栏是浮层而不是 Scaffold bottomBar：出现时只多画一条，不改变内容区高度。
             if (hasPermission && photos.isNotEmpty()) {
-                Row(
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .background(MiuixTheme.colorScheme.background)
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .horizontalDisplayCutoutPadding(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (selectedAssets.isEmpty()) "" else s.gallerySelectedCount(selectedAssets.size),
-                        style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    AppButton(
-                        onClick = { onConfirmSelection(selectedAssets) },
-                        enabled = selectedAssets.isNotEmpty() && !isProcessing,
-                        primary = true,
-                        minWidth = 76.dp,
-                        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = MaxContentWidth)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(text = s.confirm)
+                        Text(
+                            text = if (selectedAssets.isEmpty()) "" else s.gallerySelectedCount(selectedAssets.size),
+                            style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppButton(
+                            onClick = { onConfirmSelection(selectedAssets) },
+                            enabled = selectedAssets.isNotEmpty() && !isProcessing,
+                            primary = true,
+                            minWidth = 76.dp,
+                            insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        ) {
+                            Text(text = s.confirm)
+                        }
                     }
                 }
             }

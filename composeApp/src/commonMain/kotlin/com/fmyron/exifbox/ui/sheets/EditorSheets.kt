@@ -597,7 +597,11 @@ fun PrivacyCleanDialog(
             },
         ),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
             AppCheckboxPreference(
                 title = strings().privacyLocationTitle,
                 summary = strings().privacyLocationSummary,
@@ -650,7 +654,12 @@ fun SaveModeBottomSheet(
         },
         onDismissRequest = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (!livePhotoSaveAsNewWarning.isNullOrBlank()) {
                 Text(
                     text = livePhotoSaveAsNewWarning,
@@ -753,7 +762,12 @@ fun LocationEditDialog(
             },
         ),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             AppTextField(
                 value = latInput,
                 onValueChange = {

@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -81,11 +82,16 @@ actual fun PhotoThumbnail(
     modifier: Modifier,
     contentScale: ContentScale,
     highResolution: Boolean,
+    onImageSizeLoaded: ((IntSize) -> Unit)?,
 ) {
     var bitmap by remember(asset.id, asset.uriOrPath, highResolution) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(asset.id, asset.uriOrPath, highResolution) {
-        bitmap = loadIosThumbnailBitmap(asset, highResolution)
+        val loaded = loadIosThumbnailBitmap(asset, highResolution)
+        bitmap = loaded
+        if (loaded != null && loaded.width > 0 && loaded.height > 0) {
+            onImageSizeLoaded?.invoke(IntSize(loaded.width, loaded.height))
+        }
     }
 
     val bgColor = if (highResolution) Color.Transparent else MiuixTheme.colorScheme.secondaryContainer

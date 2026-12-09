@@ -49,6 +49,8 @@ import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.PhotoThumbnail
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.horizontalDisplayCutoutPadding
+import com.fmyron.exifbox.ui.components.safeHorizontalPadding
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -134,6 +136,7 @@ fun PhotoViewerScreen(
                         .fillMaxWidth()
                         .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.92f))
                         .navigationBarsPadding()
+                        .horizontalDisplayCutoutPadding()
                         .padding(vertical = 10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,12 +177,26 @@ fun PhotoViewerScreen(
             targetValue = if (showChrome) paddingValues.calculateBottomPadding() else 0.dp,
             label = "viewerBottomPadding",
         )
+        val (safeStart, safeEnd) = safeHorizontalPadding(paddingValues)
+        val contentStartPadding by animateDpAsState(
+            targetValue = if (showChrome) safeStart else 0.dp,
+            label = "viewerStartPadding",
+        )
+        val contentEndPadding by animateDpAsState(
+            targetValue = if (showChrome) safeEnd else 0.dp,
+            label = "viewerEndPadding",
+        )
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .applyTopBarBackdrop(backdrop)
-                .padding(top = contentTopPadding, bottom = contentBottomPadding),
+                .padding(
+                    start = contentStartPadding,
+                    end = contentEndPadding,
+                    top = contentTopPadding,
+                    bottom = contentBottomPadding,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (assets.isEmpty()) {
@@ -220,6 +237,7 @@ private fun ZoomablePhotoPage(
     var scale by remember(asset.id) { mutableFloatStateOf(1f) }
     var offset by remember(asset.id) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageSize by remember(asset.id) { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage && (scale != 1f || offset != Offset.Zero)) {
@@ -234,12 +252,21 @@ private fun ZoomablePhotoPage(
 
     fun clampOffset(raw: Offset, currentScale: Float): Offset {
         if (currentScale <= 1f || containerSize == IntSize.Zero) return Offset.Zero
-        val maxX = (containerSize.width * (currentScale - 1f)) / 2f
-        val maxY = (containerSize.height * (currentScale - 1f)) / 2f
-        return Offset(
-            x = raw.x.coerceIn(-maxX, maxX),
-            y = raw.y.coerceIn(-maxY, maxY),
+        val bounds = calculateViewerPanBounds(
+            containerSize = containerSize,
+            imageSize = imageSize,
+            scale = currentScale,
         )
+        return Offset(
+            x = raw.x.coerceIn(-bounds.x, bounds.x),
+            y = raw.y.coerceIn(-bounds.y, bounds.y),
+        )
+    }
+
+    LaunchedEffect(containerSize, imageSize) {
+        if (scale > 1f) {
+            offset = clampOffset(offset, scale)
+        }
     }
 
     Box(
@@ -288,6 +315,7 @@ private fun ZoomablePhotoPage(
             asset = asset,
             contentScale = ContentScale.Fit,
             highResolution = true,
+            onImageSizeLoaded = { imageSize = it },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -298,4 +326,39 @@ private fun ZoomablePhotoPage(
                 },
         )
     }
+}
+
+/**
+ * 计算 ContentScale.Fit 下图片缩放后的最大平移边界（半幅）：
+ * 按图片实际拟合尺寸而非容器尺寸限幅，避免平板横屏看竖图或竖屏看宽图时拖出大块空白。
+ */
+internal fun calculateViewerPanBounds(
+    containerSize: IntSize,
+    imageSize: IntSize,
+    scale: Float,
+): Offset {
+    if (scale <= 1f || containerSize.width <= 0 || containerSize.height <= 0) {
+        return Offset.Zero
+    }
+    val containerWidth = containerSize.width.toFloat()
+    val containerHeight = containerSize.height.toFloat()
+    val fittedWidth: Float
+    val fittedHeight: Float
+    if (imageSize.width > 0 && imageSize.height > 0) {
+        val containerRatio = containerWidth / containerHeight
+        val imageRatio = imageSize.width.toFloat() / imageSize.height.toFloat()
+        if (imageRatio > containerRatio) {
+            fittedWidth = containerWidth
+            fittedHeight = containerWidth / imageRatio
+        } else {
+            fittedHeight = containerHeight
+            fittedWidth = containerHeight * imageRatio
+        }
+    } else {
+        fittedWidth = containerWidth
+        fittedHeight = containerHeight
+    }
+    val maxX = ((fittedWidth * scale - containerWidth) / 2f).coerceAtLeast(0f)
+    val maxY = ((fittedHeight * scale - containerHeight) / 2f).coerceAtLeast(0f)
+    return Offset(maxX, maxY)
 }

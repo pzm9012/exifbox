@@ -1,12 +1,12 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-08 的源码检查与本地构建验证：**单测 201/201 通过（27 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；本次新增的 iOS 持久化与后台保活代码尚待本地 `compileKotlinIosArm64` 与 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认；**真机写回与后台保活尚未验证**。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-09 的源码检查与本地构建验证：**单测 206/206 通过（28 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；本次新增的 iOS 持久化与后台保活代码尚待本地 `compileKotlinIosArm64` 与 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认；**真机写回与后台保活尚未验证**。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 27 个测试类、201 个用例全部通过（2026-12-08，JDK 21） |
+| `:composeApp:testAndroidHostTest` | 通过 | 28 个测试类、206 个用例全部通过（2026-12-09，JDK 21） |
 | `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk` |
 | `:composeApp:compileKotlinIosArm64` | 待复验 | 2026-12-07 通过；2026-12-08 新增 `IosHistoryStore` / `IosBackgroundTaskGuard` 后受容器离线限制未重跑，待本地复验 |
 | iOS 链接与真机 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW |
@@ -69,7 +69,7 @@
   - 失败项保持原 bundle、成功项移出选区，部分失败时不再整批 `readMetadata`，避免多余的磁盘/iCloud I/O。
   - `inPlaceDisableReason()` 统一给出「修改原图」被禁用的具体原因（只读来源/格式、动态照片全清、iOS 非时间定位编辑），保存弹窗直接展示。
 - **Android**：
-  - 自建 Miuix 三列相册网格（`MediaStore` 真实 URI + Coil 3 缩略图），三档读权限（`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`≤32 / `ACCESS_MEDIA_LOCATION`）。
+  - 自建自适应列数相册网格（`GridCells.Adaptive(112.dp)`，手机 3 列、平板/横屏自动增列；`MediaStore` 真实 URI + Coil 3 384px 缩略图），三档读权限（`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`≤32 / `ACCESS_MEDIA_LOCATION`）。
   - `ExifInterface` 结构化与原始 Tag 读取；`setRequireOriginal` 保留 GPS 原值。
   - 原地写：`openFileDescriptor("rw")`；API 30+ `createWriteRequest`、API 29 `RecoverableSecurityException` 重试；写后同步 `DATE_TAKEN` / `DATE_MODIFIED` / `lastModified`。
   - 另存新图：字节拷贝到临时文件 → 改元数据 → `IS_PENDING=1` 插入 → 写流 → `IS_PENDING=0`；失败删除占位记录。
@@ -80,7 +80,7 @@
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销、冲突拦截、右上角清除按钮与二次确认弹窗）、Android 分享意图与 iOS 分享事件接入。
-- **测试**：`AndroidExifUtf8Test`(6) / `AppearanceDefaultsTest`(3) / `AppStringsTest`(2) / `AppThemeBridgingTest`(9) / `BatchTimePlannerTest`(12) / `BatchWriteTest`(5) / `CoordTransformTest`(3) / `ExifClonePlannerTest`(5) / `ExifDateTimeUtilsTest`(8) / `ExifEditorControllerTest`(58) / `ExifTagCatalogAndroidParityTest`(3) / `ExifTagCatalogTest`(6) / `FilenameTimeParserTest`(4) / `FormatHelpersTest`(3) / `GalleryPagingTest`(9) / `HistoryBatchFactoryTest`(4) / `HistoryStoreTest`(3) / `ImageFormatCatalogTest`(5) / `MetadataPatchRestoreScopeTest`(5) / `MetadataPatchTest`(10) / `PhotoAssetRefTest`(2) / `PhotoPickerDefaultsTest`(3) / `RestoreTagSelectorTest`(6) / `SavePlannerTest`(8) / `SharedImportPathGuardTest`(2) / `WorkbenchStateTest`(13) / `XmpCleanerTest`(4)，共 201 例（27 类）。
+- **测试**：`AndroidExifUtf8Test`(6) / `AppearanceDefaultsTest`(3) / `AppStringsTest`(2) / `AppThemeBridgingTest`(9) / `BatchTimePlannerTest`(12) / `BatchWriteTest`(5) / `CoordTransformTest`(3) / `ExifClonePlannerTest`(5) / `ExifDateTimeUtilsTest`(8) / `ExifEditorControllerTest`(58) / `ExifTagCatalogAndroidParityTest`(3) / `ExifTagCatalogTest`(6) / `FilenameTimeParserTest`(4) / `FormatHelpersTest`(3) / `GalleryPagingTest`(9) / `HistoryBatchFactoryTest`(4) / `HistoryStoreTest`(3) / `ImageFormatCatalogTest`(5) / `MetadataPatchRestoreScopeTest`(5) / `MetadataPatchTest`(10) / `PhotoAssetRefTest`(2) / `PhotoPickerDefaultsTest`(3) / `PhotoViewerPanBoundsTest`(5) / `RestoreTagSelectorTest`(6) / `SavePlannerTest`(8) / `SharedImportPathGuardTest`(2) / `WorkbenchStateTest`(13) / `XmpCleanerTest`(4)，共 206 例（28 类）。
 - **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权（设置页可选；当前默认照片入口已切换为应用内置选择器）。
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
@@ -108,8 +108,7 @@
 4. **位置无地图**：只有经纬度文本输入与展示；`CoordTransform` 无调用方；迷你地图与全屏拖选未做，GCJ-02 展示/回写未接。
 5. **真机保活与大批量回归待验证**：Android `BatchProcessingService`（> 20 张）与 iOS `beginBackgroundTask` 代码已接入，尚需 100+ 张切后台真机验证。
 6. **iCloud 进度未上屏**：仓库层有 `onCloudDownloadProgress`，`WorkbenchUiState.cloudDownloadProgress` 有字段，但 UI 没有进度条与取消入口。
-7. **查看器平移边界按容器算**：`PhotoViewerScreen.clampOffset` 用容器尺寸而非 Fit 后的图片显示尺寸，竖图/长图放大后能把照片拖出留白；需要把图片宽高传进查看器才能修准。
-8. **工程化缺口**：无 release 签名/混淆/CI；无 iOS 自动化构建；`.gitignore` 已覆盖常见产物。
+7. **工程化缺口**：无 release 签名/混淆/CI；无 iOS 自动化构建；`.gitignore` 已覆盖常见产物。
 
 ## 5. 已知风险
 
@@ -220,3 +219,4 @@
 - 2026-12-08：**收尾低优先级审查项**——① `gradle-wrapper.properties` 增加 `distributionSha256Sum`（取 Gradle 官方 `gradle-9.9.3-bin.zip.sha256`），wrapper 下载分发包时做哈希校验。② 文档漂移修正：`WORKFLOW.md` 不再写「历史只在内存」；`PROGRESS.md` 的相册分页描述改为「API 30+ 服务端分页 + 不支持时回退游标切片」，并补记**已知边界**——OFFSET 按行位置跳过，翻页期间删除前面的照片会跳过一张（`distinctBy` 补不回），彻底解决需 `DATE_TAKEN + _ID` 键集分页。依据：`gradlew --version` 正常解析新属性；该项为文档/构建配置变更，无运行时行为改动。
 - 2026-12-08：**自查本轮修复引入的问题并修正**——① iOS 分享 ACK 之后原本会顺手 `scope.pruneDeliveredFiles()`：刚确认的文件若已超过 7 天 TTL 会被立刻删除，而编辑器还要读它另存/回读；改为 ACK 只补投下一批（不清理），并用进程内 `acknowledgedFileNames` 让 TTL 清理放过本进程正在用的副本。② Android 分享消费回调原本无条件清空事件槽：加载期间若又来了新分享，会把新事件一起吞掉；改为仅当状态槽里的那一批与刚处理完的是同一实例时才清空。③ `IosHistoryStore.saveBatches` 重写时删掉了目录创建、且忽略 `writeToFile` 的返回值（写失败被当成成功）；已补回 `createDirectoryAtPath` 并在写入失败时抛出，让控制器提示「历史未落盘」。④ 交叉验证 `distributionSha256Sum`：下载官方 `gradle-9.9.3-bin.zip` 实测 SHA-256 与写入值一致（4f21…e4b）。依据：`testAndroidHostTest` 201/201 + `assembleDebug` + `compileKotlinIosArm64`。
 - 2026-12-08：**再审查修复引入的问题**——① iOS 分享 ACK 之后原本会顺手 `pruneDeliveredFiles()`，刚确认的副本若已超 7 天 TTL 会被立刻删除，而编辑器还要读它另存/回读；改为 ACK 只补投下一批，并用进程内 `acknowledgedFileNames` 让 TTL 清理放过正在用的副本。② Android 分享消费回调原本无条件清空事件槽，加载期间到达的新分享会被一起吞掉；改为仅当状态槽里正是刚处理完的那一批（列表实例相同）时才清空。③ `IosHistoryStore.saveBatches` 重写时漏掉目录创建、且忽略 `writeToFile` 返回值（写失败被当成成功）；补回 `createDirectoryAtPath` 并在失败时抛出。④ **撤销保真**：分项隐私清理现在会删 XMP 副本，但 `touchedRawTags` 没有记录 `XMP`，撤销不会回写整块 XMP，原值永久丢失；已在 `MetadataPatch.touchedRawTags()` 补上 `XMP`（分项清理时），撤销按快照恢复整块 XMP。⑤ 交叉验证 `distributionSha256Sum`：下载官方 `gradle-9.9.3-bin.zip` 实测 SHA-256 与写入值一致。依据：`testAndroidHostTest` 201/201 + `assembleDebug` + `compileKotlinIosArm64`。
+- 2026-12-09：**平板、折叠屏与横屏大屏适配（含查看器平移边界修复）**——① `AndroidManifest.xml` 为 `MainActivity` 补齐 `smallestScreenSize|density`，避免折叠屏开合或分屏调整尺寸销毁 Activity 丢失当前编辑会话；② 新增 `ui/components/ResponsiveLayout.kt`（`responsiveHorizontalContentPadding` / `safeHorizontalPadding` / `horizontalDisplayCutoutPadding`），在手机竖屏零变化的前提下，平板/横屏将首页卡片限宽 `480.dp`、编辑/设置/历史/克隆/关于/原始标签列表及相册底栏居中限宽 `720.dp`，并补齐全部页面的横向安全区与仅横向挖孔避让（避免底栏被误加顶部挖孔留白）；③ 内置相册选择器由 `GridCells.Fixed(3)` 改为 `GridCells.Adaptive(112.dp)`，Android 网格缩略图上限提至 `384px`；④ `PrivacyCleanDialog` / `SaveModeBottomSheet` / `LocationEditDialog` / `WelcomeDialog` / `RawTagsScreen` 编辑弹窗补齐 `verticalScroll`，防止横屏或分屏矮窗口截断；⑤ `PhotoThumbnail` 双端新增 `onImageSizeLoaded` 回调，`PhotoViewerScreen` 改为按 `ContentScale.Fit` 拟合后的实际图片尺寸计算缩放平移上限（`calculateViewerPanBounds`）并在窗口尺寸变化时自动重夹（缺口 7 闭环）；⑥ `iosApp/iosApp/Info.plist` 补齐 `UISupportedInterfaceOrientations~ipad` 完整 4 方向，`iosApp/project.yml` 显式声明 `TARGETED_DEVICE_FAMILY: "1,2"`。依据：新增 `PhotoViewerPanBoundsTest`(5)，`:composeApp:testAndroidHostTest` **206/206**（28 类）+ `:androidApp:assembleDebug` 通过；iOS 改动（`PhotoThumbnail.ios.kt` / `Info.plist` / `project.yml`）待 macOS 编译与真机验收。

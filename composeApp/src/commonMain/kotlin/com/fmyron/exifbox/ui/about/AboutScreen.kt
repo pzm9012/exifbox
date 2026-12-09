@@ -1,7 +1,7 @@
 package com.fmyron.exifbox.ui.about
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +25,7 @@ import com.fmyron.exifbox.ui.components.BlurredTopBarBox
 import com.fmyron.exifbox.ui.components.ExifBoxAppIcon
 import com.fmyron.exifbox.ui.components.applyTopBarBackdrop
 import com.fmyron.exifbox.ui.components.rememberTopBarBackdrop
+import com.fmyron.exifbox.ui.components.responsiveHorizontalContentPadding
 import com.fmyron.exifbox.ui.components.topBarContainerColor
 import com.fmyron.exifbox.ui.theme.AppArrowPreference
 import com.fmyron.exifbox.ui.theme.AppCard
@@ -67,11 +68,12 @@ fun AboutScreen(
             }
         },
     ) { paddingValues ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .applyTopBarBackdrop(backdrop),
         ) {
+            val (contentStart, contentEnd) = responsiveHorizontalContentPadding(paddingValues, maxWidth)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -79,6 +81,8 @@ fun AboutScreen(
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 overscrollEffect = rememberAppOverscrollEffect(),
                 contentPadding = PaddingValues(
+                    start = contentStart,
+                    end = contentEnd,
                     top = paddingValues.calculateTopPadding() + 8.dp,
                     bottom = paddingValues.calculateBottomPadding() + 8.dp,
                 ),
