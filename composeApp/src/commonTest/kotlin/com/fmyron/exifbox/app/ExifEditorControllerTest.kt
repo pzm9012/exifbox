@@ -59,6 +59,7 @@ class ExifEditorControllerTest {
         var writePermissionCalls: Int = 0
         var applyPatchCalls: Int = 0
         var restoreCalls: Int = 0
+        var exportStaticCalls: Int = 0
 
         var pendingReadGate: CompletableDeferred<Unit>? = null
         var nextReadAction: ((PhotoAssetRef) -> Unit)? = null
@@ -70,6 +71,7 @@ class ExifEditorControllerTest {
         var nextReadBundle: ((PhotoAssetRef) -> PhotoMetadataBundle)? = null
         var nextRestoreAction: ((PhotoAssetRef) -> Unit)? = null
         var nextRestoreResult: ((PhotoAssetRef) -> SaveResult)? = null
+        var nextExportStaticResult: ((PhotoAssetRef) -> SaveResult)? = null
         val lastAppliedModes = mutableListOf<SaveMode>()
         val requestedPermissionModes = mutableListOf<SaveMode>()
         val lastRestoreScopes = mutableMapOf<String, Set<RestoreScope>?>()
@@ -123,6 +125,12 @@ class ExifEditorControllerTest {
             lastRestoreTags[asset.id] = touchedRawTags
             nextRestoreAction?.invoke(asset)
             return nextRestoreResult?.invoke(asset) ?: SaveResult(assetId = asset.id, success = true)
+        }
+
+        override suspend fun exportStaticPhoto(asset: PhotoAssetRef): SaveResult {
+            exportStaticCalls += 1
+            return nextExportStaticResult?.invoke(asset)
+                ?: SaveResult(assetId = asset.id, success = true, newAssetId = "static_${asset.id}")
         }
     }
 
@@ -1783,5 +1791,105 @@ class ExifEditorControllerTest {
         assertEquals(1, settledCount)
         assertFalse(loaded)
         assertTrue(controller.state.selectedBundles.isEmpty())
+    }
+
+    @Test
+    fun exportStaticPhotoOnlyAvailableForSingleMotionPhoto() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+
+        // 普通静态照片：不展示入口，弹窗不打开
+        controller.loadAssets(listOf(asset("normal")), onLoaded = {})
+        assertFalse(controller.state.canExportStaticPhoto)
+        controller.openExportStaticDialog()
+        assertFalse(controller.state.showExportStaticDialog)
+
+        // 单张动态照片：展示入口，弹窗可打开
+        val motionAsset = asset("motion").copy(isLiveOrMotionPhoto = true)
+        controller.loadAssets(listOf(motionAsset), onLoaded = {})
+        assertTrue(controller.state.canExportStaticPhoto)
+        controller.openExportStaticDialog()
+        assertTrue(controller.state.showExportStaticDialog)
+
+        // 多选模式（即使含动态照片）：不展示单图底部入口，且自动关闭已打开的导出弹窗
+        controller.loadAssets(listOf(motionAsset, asset("other")), onLoaded = {})
+        assertFalse(controller.state.canExportStaticPhoto)
+        assertFalse(controller.state.showExportStaticDialog)
+    }
+
+    @Test
+    fun confirmExportStaticPhotoSucceedsAndKeepsPendingEditsIntact() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            onShowToast = { toasts += it },
+        )
+        val motionAsset = asset("m1").copy(isLiveOrMotionPhoto = true)
+        controller.loadAssets(listOf(motionAsset), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.openExportStaticDialog()
+        assertTrue(controller.state.showExportStaticDialog)
+
+        controller.confirmExportStaticPhoto()
+
+        assertFalse(controller.state.showExportStaticDialog)
+        assertFalse(controller.state.isProcessing)
+        assertEquals(listOf(SaveMode.SAVE_AS_NEW), repo.requestedPermissionModes)
+        assertEquals(1, repo.exportStaticCalls)
+        // 独立导出静态图不清空用户当前未保存的 EXIF 草稿
+        assertEquals("Alice", controller.state.pendingPatch.newArtist)
+        assertTrue(controller.state.statusMessage?.contains("已导出为新的静态照片") == true)
+        assertEquals(listOf("已导出为新的静态照片"), toasts)
+    }
+
+    @Test
+    fun confirmExportStaticPhotoHandlesPermissionDeniedAndError() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            onShowToast = { toasts += it },
+        )
+        val motionAsset = asset("m2").copy(isLiveOrMotionPhoto = true)
+        controller.loadAssets(listOf(motionAsset), onLoaded = {})
+
+        // 1. 权限被拒
+        repo.grantWritePermission = false
+        controller.confirmExportStaticPhoto()
+        assertEquals(0, repo.exportStaticCalls)
+        assertFalse(controller.state.isProcessing)
+        assertTrue(toasts.last().contains("权限"))
+
+        // 2. 格式不支持或导出失败
+        repo.grantWritePermission = true
+        repo.nextExportStaticResult = {
+            SaveResult(
+                assetId = it.id,
+                success = false,
+                errorMessage = "当前动态照片封装格式暂不支持无损剥离",
+            )
+        }
+        controller.confirmExportStaticPhoto()
+        assertEquals(1, repo.exportStaticCalls)
+        assertFalse(controller.state.isProcessing)
+        assertTrue(controller.state.statusMessage?.contains("暂不支持无损剥离") == true)
+        assertTrue(toasts.last().contains("暂不支持无损剥离"))
+
+        // 3. 导出成功但带 XMP 清理警告时，Toast 同步透出警告
+        repo.nextExportStaticResult = {
+            SaveResult(
+                assetId = it.id,
+                success = true,
+                newAssetId = "static_${it.id}",
+                warningMessage = "静态图已导出，但动态照片 XMP 标记可能未完全清理",
+            )
+        }
+        controller.confirmExportStaticPhoto()
+        assertFalse(controller.state.isProcessing)
+        assertTrue(controller.state.statusMessage?.contains("XMP 标记可能未完全清理") == true)
+        assertTrue(toasts.last().contains("XMP 标记可能未完全清理"))
     }
 }

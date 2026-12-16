@@ -24,6 +24,12 @@ object SaveErrorCodes {
     /** Motion Photo 禁止原地全量清理（铁律 3）。 */
     const val MOTION_PHOTO_PROTECTED = "MOTION_PHOTO_PROTECTED"
 
+    /** 当前照片不是动态照片 / Live Photo 或未检测到内嵌视频。 */
+    const val NOT_MOTION_PHOTO = "NOT_MOTION_PHOTO"
+
+    /** 当前动态照片格式暂不支持无损导出为静态照片（如 Android HEIC 或无法校验 MP4 载荷）。 */
+    const val MOTION_PHOTO_EXPORT_UNSUPPORTED = "MOTION_PHOTO_EXPORT_UNSUPPORTED"
+
     /** 写权限被拒绝。 */
     const val PERMISSION_DENIED = "PERMISSION_DENIED"
 

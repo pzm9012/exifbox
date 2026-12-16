@@ -354,4 +354,9 @@ interface PlatformExifRepository {
         restoreScopes: Set<RestoreScope>?,
         touchedRawTags: Set<String>?,
     ): SaveResult
+
+    /**
+     * 将动态照片 / Live Photo 无损导出为一张新的静态照片（不修改原图）。
+     */
+    suspend fun exportStaticPhoto(asset: PhotoAssetRef): SaveResult
 }

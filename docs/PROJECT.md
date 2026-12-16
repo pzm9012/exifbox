@@ -73,6 +73,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 - **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。写权限按保存方式申请：Android 8/9 的「存为新图」同样需要 `WRITE_EXTERNAL_STORAGE`。
 - **存为新图**：字节拷贝 + 容器级元数据改写，`IS_PENDING` 原子入库（Android）/ `PHAssetCreationRequest` 入库（iOS）；可选「删除原图」二次确认（未实现）。
 - **撤销修改**：每次「修改原图」前保存完整原始元数据快照，同时记录本次补丁实际动到的字段分组（`restoreScopes`）、精确标签集（`restoreTags`）与「定位是否可读」（`locationReadable`）；撤销只恢复这些字段——只改时间不会改写相册日期，只改定位不会因为读不到 GPS 就清空原图定位。批量写入按张记录结果，中途取消或后台时间将尽时已完成的照片仍进历史并落盘，未写入的照片留在选区避免重复写。已通过 `HistoryStore` 原子 JSON 持久化（Android 私有目录 / iOS Application Support），保留最近 **100 批次或 30 天**（`HistoryRetentionPolicy`）。
+- **动态照片导出为静态照片**：单选动态照片（Android Motion Photo / iOS Live Photo）时，在照片编辑页底部提供独立操作入口，无损生成静态照片副本（`*_static.jpg` 或原始静态帧），不修改原图也不清空当前未保存的 EXIF 草稿；Android 支持 JPEG 容器（Google v1/v2、三星 SEFT，保留 Ultra HDR Gainmap），HEIC/RAW 返回明确错误码。
 
 ## 3. 架构
 
@@ -130,9 +131,9 @@ exifbox/
 │       ├── commonMain/kotlin/com/fmyron/exifbox/
 │       │   ├── app/ExifEditorApp.kt            # 主题、路由、保存/撤销编排（含 ExifEditorController / BatchWrite）
 │       │   ├── domain/                         # PlatformExifRepository / HistoryStore / BackgroundTaskGuard / SaveErrorCodes
-│       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser / BatchTimePlanner / SavePlanner
+│       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser / BatchTimePlanner / SavePlanner / MotionPhotoStripper
 │       │   └── ui/                             # components / home / picker / workbench / sheets / rawtags / history / settings / about
-│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 26 个测试类 / 188 用例（含 androidHostTest）
+│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 29 个测试类 / 219 用例（含 androidHostTest）
 │       ├── androidMain/kotlin/com/fmyron/exifbox/    # platform / picker / ui/components
 │       └── iosMain/kotlin/com/fmyron/exifbox/        # MainViewController / platform / picker / share
 ├── iosApp/
@@ -166,6 +167,7 @@ exifbox/
 | `requestWritePermission(assets)` | 批量一次授权：Android `MediaStore.createWriteRequest`（API 30+）/ `RecoverableSecurityException`（API 29，写回时再处理）；iOS `PHPhotoLibrary.requestAuthorization` |
 | `applyMetadataPatch(asset, patch, mode)` | 单张写回，**不抛业务异常**，失败用 `SaveResult.errorCode` 表达；批量由 UI 逐张调用并汇总 |
 | `restoreSnapshot(asset, beforeBundle)` | 用快照 bundle 构造回滚 patch 并写回 |
+| `exportStaticPhoto(asset)` | 无损导出动态/实况照片的静态副本（不修改原图；Android JPEG 剥离尾部视频与动态 XMP，iOS 仅导出静态帧） |
 | `PlatformGallerySource` | `hasReadPermission` / `requestReadPermission` / `loadGalleryPhotos(limit = 500)` |
 
 ### 3.4 两端实现要点
@@ -184,7 +186,7 @@ exifbox/
 | PNG / WebP | 支持 | 支持（PNG 依赖 `eXIf` chunk 兼容性） | 支持 | 支持 | 支持 |
 | RAW（DNG/ARW/CR2/CR3/NEF/RAF/ORF/RW2） | 只读 | 禁用（防损坏 MakerNote） | 禁用 | 禁用 | 禁用 |
 | iOS Live Photo | 完整 | — | — | 完整保留实况 | 仅导出静态帧（需提示） |
-| Android Motion Photo | 完整 | 仅分项清理；禁止原地 `ALL_METADATA` | 支持（字节拷贝，尾部视频流完整性待真机确认） | — | — |
+| Android Motion Photo | 完整 | 仅分项清理；禁止原地 `ALL_METADATA` | 支持（字节拷贝，尾部视频流完整性待真机确认；JPEG 支持独立无损导出静态图） | — | — |
 | 视频（MP4/MOV） | 一期过滤 | — | — | — | — |
 
 > 代码中 `isSaveAsNewSupportedFormat` 目前对 HEIC 放行，但随后 `ExifInterface` 对 HEIC 必然失败，这是已知缺口，处理方式见 PROGRESS。

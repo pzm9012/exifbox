@@ -62,6 +62,13 @@ interface AppStrings {
     val softwareTitle: String
     val rawTagsEntryTitle: String
     val privacyCleanTitle: String
+    val sectionMotionPhoto: String
+    val exportStaticPhotoTitle: String
+    val exportStaticPhotoSummary: String
+    val exportStaticDialogTitle: String
+    val exportStaticDialogSummary: String
+    val exportStaticDialogPendingChangesSummary: String
+    val exportStaticConfirmAction: String
 
     // --- 克隆 EXIF 页 ---
     val cloneExifTitle: String
@@ -304,6 +311,11 @@ interface AppStrings {
     val savingStatus: String
     val savePermissionDeniedToast: String
     val saveAsNewPermissionDeniedToast: String
+    val exportingStaticPhotoStatus: String
+    val exportStaticSuccessToast: String
+    fun exportStaticCompletedStatus(warning: String?): String
+    fun exportStaticFailedToast(reason: String): String
+    fun exportStaticFailedStatus(reason: String): String
     fun saveBatchHistoryTitle(count: Int): String
     val skippedNoTimeError: String
     fun saveCancelledStatus(successCount: Int): String
@@ -364,6 +376,10 @@ interface AppStrings {
     fun androidHeicIoError(detail: String?): String
     val readOnlyUriError: String
     val motionPhotoInPlaceAllClearError: String
+    val exportStaticNotMotionPhotoError: String
+    val exportStaticHeicUnsupportedError: String
+    val exportStaticUnsupportedFormatError: String
+    val exportStaticXmpWarning: String
     val writePermissionNotGrantedError: String
     val cannotOpenWriteDescriptorError: String
     val cannotReadOriginalBytesError: String

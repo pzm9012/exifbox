@@ -31,11 +31,14 @@ import com.fmyron.exifbox.domain.usecase.ExifTagCatalog
 import com.fmyron.exifbox.domain.usecase.XmpCleanCatalog
 import com.fmyron.exifbox.domain.usecase.XmpCleaner
 import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
+import com.fmyron.exifbox.domain.usecase.MotionPhotoStripResult
+import com.fmyron.exifbox.domain.usecase.MotionPhotoStripper
 import com.fmyron.exifbox.domain.usecase.RestoreTagSelector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -82,8 +85,10 @@ class AndroidExifRepository(
         val latLong = exif.latLong
         // XMP 是 UTF-8 XML，走字节解码，避免 getAttribute 的 ASCII 解码把中文打成 ??????
         val xmpString = readExifTextAttribute(exif, ExifInterface.TAG_XMP).orEmpty()
-        val isMotionPhoto = xmpString.contains("MotionPhoto", ignoreCase = true) ||
-            xmpString.contains("MicroVideo", ignoreCase = true)
+        val isMotionPhoto = MotionPhotoStripper.hasMotionPhotoXmp(xmpString) ||
+            (!ImageFormatCatalog.isHeicFormat(asset.mimeType, asset.fileName) &&
+                !ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName) &&
+                hasSamsungMotionPhotoTailMarker(readUri, uri))
 
         val mediaInfo = queryMediaStoreInfo(uri)
         val resolvedFileSize = mediaInfo.sizeBytes ?: queryAssetSizeFallback(uri)
@@ -284,6 +289,229 @@ class AndroidExifRepository(
                 errorMessage = msg,
             )
         }
+    }
+
+    override suspend fun exportStaticPhoto(asset: PhotoAssetRef): SaveResult = withContext(Dispatchers.IO) {
+        if (ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName)) {
+            return@withContext SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = SaveErrorCodes.RAW_READ_ONLY,
+                errorMessage = appStrings().rawReadOnlyError(asset.fileName),
+            )
+        }
+        if (ImageFormatCatalog.isHeicFormat(asset.mimeType, asset.fileName)) {
+            return@withContext SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = SaveErrorCodes.MOTION_PHOTO_EXPORT_UNSUPPORTED,
+                errorMessage = appStrings().exportStaticHeicUnsupportedError,
+            )
+        }
+
+        val sourceUri = Uri.parse(asset.uriOrPath)
+        val sourceTemp = File.createTempFile("motion_src_", ".tmp", context.cacheDir)
+        val outputTemp = File.createTempFile("motion_static_", ".jpg", context.cacheDir)
+        var insertedUri: Uri? = null
+        try {
+            val readUri = resolveOriginalReadUri(sourceUri)
+            (runCatching { contentResolver.openInputStream(readUri) }.getOrNull()
+                ?: contentResolver.openInputStream(sourceUri))
+                ?.use { input ->
+                    sourceTemp.outputStream().use { output -> input.copyTo(output) }
+                } ?: error(appStrings().cannotReadOriginalBytesError)
+
+            val sourceXmp = runCatching {
+                readExifTextAttribute(ExifInterface(sourceTemp), ExifInterface.TAG_XMP)
+            }.getOrNull()
+
+            // 按区间随机读取校验偏移与 MP4 头，避免高像素动态照片整份读入 JVM 堆引发 OOM
+            val inspected = RandomAccessFile(sourceTemp, "r").use { raf ->
+                val fileSize = raf.length()
+                MotionPhotoStripper.inspectJpeg(
+                    fileSize = fileSize,
+                    xmp = sourceXmp,
+                    readRange = { offset, length ->
+                        if (offset < 0L || offset >= fileSize || length <= 0) {
+                            ByteArray(0)
+                        } else {
+                            val toRead = minOf(length.toLong(), fileSize - offset).toInt()
+                            val buf = ByteArray(toRead)
+                            raf.seek(offset)
+                            var readTotal = 0
+                            while (readTotal < toRead) {
+                                val n = raf.read(buf, readTotal, toRead - readTotal)
+                                if (n <= 0) break
+                                readTotal += n
+                            }
+                            if (readTotal == toRead) buf else buf.copyOf(readTotal)
+                        }
+                    },
+                )
+            }
+
+            when (inspected) {
+                MotionPhotoStripResult.NotMotionPhoto -> {
+                    return@withContext SaveResult(
+                        assetId = asset.id,
+                        success = false,
+                        errorCode = SaveErrorCodes.NOT_MOTION_PHOTO,
+                        errorMessage = appStrings().exportStaticNotMotionPhotoError,
+                    )
+                }
+
+                MotionPhotoStripResult.NotJpeg,
+                MotionPhotoStripResult.InvalidPayload,
+                -> {
+                    return@withContext SaveResult(
+                        assetId = asset.id,
+                        success = false,
+                        errorCode = SaveErrorCodes.MOTION_PHOTO_EXPORT_UNSUPPORTED,
+                        errorMessage = appStrings().exportStaticUnsupportedFormatError,
+                    )
+                }
+
+                is MotionPhotoStripResult.Stripped -> {
+                    copyFilePrefix(sourceTemp, outputTemp, inspected.staticJpegLength)
+                }
+            }
+
+            var xmpWarning: String? = null
+            if (!sourceXmp.isNullOrBlank()) {
+                val cleaned = MotionPhotoStripper.cleanMotionPhotoXmp(sourceXmp)
+                if (cleaned.xmp != sourceXmp) {
+                    val outputExif = ExifInterface(outputTemp)
+                    val wroteXmp = setUtf8XmpAttribute(outputExif, cleaned.xmp)
+                    if (wroteXmp) {
+                        outputExif.saveAttributes()
+                    } else {
+                        xmpWarning = appStrings().exportStaticXmpWarning
+                    }
+                }
+                if (cleaned.unresolved.isNotEmpty()) {
+                    xmpWarning = appStrings().exportStaticXmpWarning
+                }
+            }
+
+            val sourceInfo = queryMediaStoreInfo(sourceUri)
+            val newDisplayName = MotionPhotoStripper.buildStaticFileName(asset.fileName)
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, newDisplayName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (sourceInfo.dateTakenMs != null) {
+                    put(MediaStore.Images.Media.DATE_TAKEN, sourceInfo.dateTakenMs)
+                    put(MediaStore.Images.Media.DATE_MODIFIED, sourceInfo.dateTakenMs / 1000L)
+                } else if (sourceInfo.dateModifiedMs != null) {
+                    put(MediaStore.Images.Media.DATE_MODIFIED, sourceInfo.dateModifiedMs / 1000L)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+
+            val createdUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: error(appStrings().mediaStoreInsertFailedError)
+            insertedUri = createdUri
+
+            contentResolver.openOutputStream(createdUri)?.use { out ->
+                outputTemp.inputStream().use { input -> input.copyTo(out) }
+            } ?: error(appStrings().cannotWriteNewPhotoStreamError)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                contentResolver.update(createdUri, publishValues, null, null)
+            }
+
+            SaveResult(
+                assetId = asset.id,
+                success = true,
+                newAssetId = createdUri.toString(),
+                warningMessage = xmpWarning,
+            )
+        } catch (ce: CancellationException) {
+            insertedUri?.let { uri ->
+                try {
+                    contentResolver.delete(uri, null, null)
+                } catch (_: Throwable) {
+                }
+            }
+            throw ce
+        } catch (throwable: Throwable) {
+            insertedUri?.let { uri ->
+                try {
+                    contentResolver.delete(uri, null, null)
+                } catch (_: Throwable) {
+                }
+            }
+            SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = if (throwable is SecurityException) {
+                    SaveErrorCodes.PERMISSION_DENIED
+                } else {
+                    SaveErrorCodes.ANDROID_WRITE_ERROR
+                },
+                errorMessage = if (throwable is SecurityException) {
+                    appStrings().writePermissionNotGrantedError
+                } else {
+                    throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                },
+            )
+        } finally {
+            sourceTemp.delete()
+            outputTemp.delete()
+        }
+    }
+
+    /** 分块拷贝文件前 [byteCount] 字节到目标文件，避免整文件读入内存。 */
+    private fun copyFilePrefix(source: File, target: File, byteCount: Long) {
+        source.inputStream().use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(8 * 1024)
+                var remaining = byteCount
+                while (remaining > 0L) {
+                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                    val n = input.read(buffer, 0, toRead)
+                    if (n <= 0) break
+                    output.write(buffer, 0, n)
+                    remaining -= n
+                }
+                if (remaining > 0L) {
+                    error(appStrings().cannotReadOriginalBytesError)
+                }
+            }
+        }
+    }
+
+    /** 读取文件尾部最多 2048 字节探测三星 `MotionPhoto_Data` SEFT 标记，避免把整张图读入内存。 */
+    private fun hasSamsungMotionPhotoTailMarker(primaryUri: Uri, fallbackUri: Uri): Boolean {
+        val uris = if (primaryUri == fallbackUri) listOf(primaryUri) else listOf(primaryUri, fallbackUri)
+        for (uri in uris) {
+            val matched = runCatching {
+                contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    val len = afd.length
+                    if (len <= 0L) return@use false
+                    val tailSize = minOf(len, 2048L).toInt()
+                    afd.createInputStream().use { fis ->
+                        fis.channel.position(afd.startOffset + len - tailSize)
+                        val buffer = ByteArray(tailSize)
+                        var readTotal = 0
+                        while (readTotal < tailSize) {
+                            val n = fis.read(buffer, readTotal, tailSize - readTotal)
+                            if (n <= 0) break
+                            readTotal += n
+                        }
+                        MotionPhotoStripper.hasSamsungMotionPhotoTail(
+                            if (readTotal == tailSize) buffer else buffer.copyOf(readTotal),
+                        )
+                    }
+                } ?: false
+            }.getOrDefault(false)
+            if (matched) return true
+        }
+        return false
     }
 
     private data class RestoredTimestamps(

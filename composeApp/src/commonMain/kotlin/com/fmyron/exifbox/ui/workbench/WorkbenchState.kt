@@ -62,6 +62,7 @@ data class WorkbenchUiState(
     val showSoftwareDialog: Boolean = false,
     val showPrivacySheet: Boolean = false,
     val showSaveSheet: Boolean = false,
+    val showExportStaticDialog: Boolean = false,
     val selectedPrivacyOptions: Set<PrivacyCleanOption> = DEFAULT_PRIVACY_OPTIONS,
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,
@@ -75,6 +76,9 @@ data class WorkbenchUiState(
 ) {
     val isBatchMode: Boolean get() = selectedBundles.size > 1
     val primaryBundle: PhotoMetadataBundle? get() = selectedBundles.firstOrNull()
+    /** 仅单图选中且为动态照片 / Live Photo 时，在编辑页底部展示「导出为静态照片」独立操作。 */
+    val canExportStaticPhoto: Boolean
+        get() = !isBatchMode && primaryBundle?.asset?.isLiveOrMotionPhoto == true
     val canModifyAllOriginals: Boolean
         get() = selectedBundles.isNotEmpty() && selectedBundles.all { it.asset.canModifyOriginal }
 

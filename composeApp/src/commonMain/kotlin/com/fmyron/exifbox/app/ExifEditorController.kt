@@ -345,6 +345,7 @@ class ExifEditorController(
                 } else {
                     DEFAULT_PRIVACY_OPTIONS
                 },
+                showExportStaticDialog = false,
                 isProcessing = false,
                 cloudDownloadProgress = null,
                 statusMessage = appStrings().loadedPhotosStatus(effectiveAppend, loaded.size, failedCount, firstError),
@@ -888,6 +889,74 @@ class ExifEditorController(
 
     fun dismissSaveSheet() {
         state = state.copy(showSaveSheet = false)
+    }
+
+    fun openExportStaticDialog() {
+        if (state.isProcessing || !state.canExportStaticPhoto) return
+        state = state.copy(showExportStaticDialog = true)
+    }
+
+    fun dismissExportStaticDialog() {
+        state = state.copy(showExportStaticDialog = false)
+    }
+
+    fun confirmExportStaticPhoto() {
+        if (state.isProcessing) return
+        val asset = state.primaryBundle?.asset?.takeIf { state.canExportStaticPhoto } ?: run {
+            state = state.copy(showExportStaticDialog = false)
+            return
+        }
+        state = state.copy(
+            showExportStaticDialog = false,
+            isProcessing = true,
+            statusMessage = appStrings().exportingStaticPhotoStatus,
+        )
+        scope.launch {
+            try {
+                val granted = repository.requestWritePermission(listOf(asset), SaveMode.SAVE_AS_NEW)
+                if (!granted) {
+                    state = state.copy(
+                        isProcessing = false,
+                        statusMessage = appStrings().userCancelledWritePermissionStatus,
+                    )
+                    onShowToast(appStrings().saveAsNewPermissionDeniedToast)
+                    drainPendingSharedImport()
+                    return@launch
+                }
+
+                val result = repository.exportStaticPhoto(asset)
+                if (result.success) {
+                    val completedMsg = appStrings().exportStaticCompletedStatus(result.warningMessage)
+                    state = state.copy(
+                        isProcessing = false,
+                        statusMessage = completedMsg,
+                    )
+                    // 存在 XMP 清理警告时 Toast 同步透出，避免降级提示被折叠在底部状态文字里（铁律 6）
+                    onShowToast(
+                        if (result.warningMessage != null) completedMsg else appStrings().exportStaticSuccessToast,
+                    )
+                } else {
+                    val reason = result.errorMessage?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                    state = state.copy(
+                        isProcessing = false,
+                        statusMessage = appStrings().exportStaticFailedStatus(reason),
+                    )
+                    onShowToast(appStrings().exportStaticFailedToast(reason))
+                }
+                drainPendingSharedImport()
+            } catch (ce: CancellationException) {
+                state = state.copy(isProcessing = false)
+                throw ce
+            } catch (throwable: Throwable) {
+                val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+                state = state.copy(
+                    isProcessing = false,
+                    statusMessage = appStrings().exportStaticFailedStatus(reason),
+                )
+                onShowToast(appStrings().exportStaticFailedToast(reason))
+                drainPendingSharedImport()
+            }
+        }
     }
 
     /**

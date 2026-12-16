@@ -86,6 +86,7 @@ fun PhotoEditorScreen(
     onOpenPhotoViewer: () -> Unit,
     onOpenCloneExif: () -> Unit,
     onOpenWithOtherApp: () -> Unit,
+    onRequestExportStaticPhoto: () -> Unit = {},
     onOpenSettings: () -> Unit,
 ) {
     val s = strings()
@@ -398,6 +399,28 @@ fun PhotoEditorScreen(
                             summary = "EXIF / TIFF / GPS / XMP",
                             onClick = onOpenRawTags,
                         )
+                    }
+                }
+            }
+
+            // 5. 底部独立操作：仅在选择动态照片时显示
+            if (state.canExportStaticPhoto) {
+                item {
+                    AppSmallTitle(text = s.sectionMotionPhoto)
+                    AppCardListGroup(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = appCardHorizontalPadding())
+                            .padding(bottom = 12.dp),
+                    ) {
+                        item {
+                            AppArrowPreference(
+                                title = s.exportStaticPhotoTitle,
+                                summary = s.exportStaticPhotoSummary,
+                                enabled = !state.isProcessing,
+                                onClick = onRequestExportStaticPhoto,
+                            )
+                        }
                     }
                 }
             }

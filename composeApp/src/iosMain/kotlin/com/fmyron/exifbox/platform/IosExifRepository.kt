@@ -352,6 +352,65 @@ class IosExifRepository : PlatformExifRepository {
         }
     }
 
+    override suspend fun exportStaticPhoto(asset: PhotoAssetRef): SaveResult = withContext(Dispatchers.IO) {
+        if (ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName)) {
+            return@withContext SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = SaveErrorCodes.RAW_READ_ONLY,
+                errorMessage = appStrings().rawReadOnlyError(asset.fileName),
+            )
+        }
+
+        try {
+            val phAsset = runCatching { fetchPhAsset(asset.id) }.getOrNull()
+            val isLivePhoto = if (phAsset != null) {
+                (phAsset.mediaSubtypes and PHAssetMediaSubtypePhotoLive) != 0uL
+            } else {
+                asset.isLiveOrMotionPhoto
+            }
+            if (!isLivePhoto) {
+                return@withContext SaveResult(
+                    assetId = asset.id,
+                    success = false,
+                    errorCode = SaveErrorCodes.NOT_MOTION_PHOTO,
+                    errorMessage = appStrings().exportStaticNotMotionPhotoError,
+                )
+            }
+
+            // requestOriginalImageData 仅返回实况照片的静态主帧原始数据（不含配对 .mov），
+            // 直接以 PHAssetResourceTypePhoto 写入新资产即可 100% 无损保留原画质、HDR 与全部 EXIF。
+            val sourceData = if (phAsset != null) {
+                requestOriginalImageData(phAsset, null)
+            } else {
+                NSData.dataWithContentsOfFile(asset.uriOrPath)
+            } ?: error(appStrings().cannotReadOriginalBytesError)
+
+            val (newLocalId, errorMessage) = createPhotoAssetFromData(
+                data = sourceData,
+                creationDate = phAsset?.creationDate,
+                location = phAsset?.location,
+            )
+            if (newLocalId == null) {
+                error(errorMessage ?: appStrings().iosPhotoKitSaveFailedError)
+            }
+            SaveResult(
+                assetId = asset.id,
+                success = true,
+                newAssetId = newLocalId,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (throwable: Throwable) {
+            SaveResult(
+                assetId = asset.id,
+                success = false,
+                errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
+                errorMessage = throwable.message ?: appStrings().iosSaveNewFailedError,
+            )
+        }
+    }
+
     override suspend fun restoreSnapshot(
         asset: PhotoAssetRef,
         beforeBundle: PhotoMetadataBundle,
