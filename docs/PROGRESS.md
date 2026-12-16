@@ -1,12 +1,12 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-09 的源码检查与本地构建验证：**单测 206/206 通过（28 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；本次新增的 iOS 持久化与后台保活代码尚待本地 `compileKotlinIosArm64` 与 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认；**真机写回与后台保活尚未验证**。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-16 的源码检查与本地构建验证：**单测 206/206 通过（28 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；本次新增的 iOS 持久化与后台保活代码尚待本地 `compileKotlinIosArm64` 与 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认；**真机写回与后台保活尚未验证**。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 28 个测试类、206 个用例全部通过（2026-12-09，JDK 21） |
+| `:composeApp:testAndroidHostTest` | 通过 | 28 个测试类、206 个用例全部通过（2026-12-16，JDK 21） |
 | `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk` |
 | `:composeApp:compileKotlinIosArm64` | 待复验 | 2026-12-07 通过；2026-12-08 新增 `IosHistoryStore` / `IosBackgroundTaskGuard` 后受容器离线限制未重跑，待本地复验 |
 | iOS 链接与真机 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW |
@@ -33,7 +33,7 @@
 
 ## 1.2 多引擎主题（Miuix / Material 3 Expressive / COUI，`feat/coui-theme`）
 
-- **三引擎**：`Miuix 0.9.5-rc04`（默认）+ `Material 3 Expressive`（`compose.material3:1.13.0` + `material-color-utilities:6.1.0`）+ `COUI 2.1.0`（`coui-ui`/`coui-preference`/`coui-blur`），`ExifBoxTheme` 为唯一入口并桥接语义 token。
+- **三引擎**：`Miuix 0.9.5-rc06`（默认）+ `Material 3 Expressive`（`compose.material3:1.13.0` + `material-color-utilities:6.1.0`）+ `COUI 2.2.0`（`coui-ui`/`coui-preference`/`coui-blur`），`ExifBoxTheme` 为唯一入口并桥接语义 token。
 - **组件层与 M3E 适配**：新增 `AppComponents.kt`、`MaterialExpressiveComponents.kt`、`MaterialIcons.kt`，9 个页面统一走 `App*` 封装；M3E 支持 `LargeFlexibleTopAppBar`/固定顶栏、Segmented List（外 16dp / 内 4dp / 2dp 间距）、点击位置锚定 `DropdownMenuGroup` + `SelectableDropdownMenuItem` 高亮、带 ✓/× 图标的 `Switch`、整行水波纹 + `VirtualKey` 触感反馈、原生边缘拉伸回弹、`LinearWavyProgressIndicator` / `LoadingIndicator`、大号形变首页选图按钮与内置 Material Rounded 图标。
 - **材质**：COUI 浅色与深色顶栏均接入 coui-blur `TopAppBarGlow`（捕获层先铺不透明 `backgroundWithCard` 消除着色器反预乘描边与深色灰带，交由 COUI 内置 `BarClipShape` 处理 24dp 渐隐溢出，编辑页已接滚动联动）；对话框开启 `materialStroke` 材质描边。窗口级毛玻璃未做（需要 OverlayDialog + `CouiScaffold` 宿主），对话框保持实心面板。
 - **守卫**：`coui-blur` AAR minSdk 33 → `tools:overrideLibrary` 放行 + `isCouiMaterialSupported()`（Android 13+/RuntimeShader）守卫，低版本与 iOS 自动回退纯色。
@@ -54,7 +54,7 @@
 
 ## 3. 已完成（代码层面）
 
-- **工程**：AGP 9.5.3 + KMP + Compose Multiplatform 1.13 + Miuix 0.9.5-rc04；`androidApp`（应用入口）与 `composeApp`（KMP 库、`withHostTest`）拆分；版本集中管理。
+- **工程**：AGP 9.5.3 + KMP + Compose Multiplatform 1.13 + Miuix 0.9.5-rc06；`androidApp`（应用入口）与 `composeApp`（KMP 库、`withHostTest`）拆分；版本集中管理。
 - **领域层**：`SaveMode` / `PrivacyCleanPreset` / `PhotoAssetRef` / `StructuredMetadata` / `RawMetadataTag` / `PhotoMetadataBundle` / `MetadataPatch` / `SaveResult` 与两个平台接口；`CoordTransform`（WGS-84 ↔ GCJ-02）、`ExifDateTimeUtils`（解析/闰年/时区偏移/epoch/墙钟秒偏移）、`FilenameTimeParser`（标准命名/截屏/微信）。
 - **批量时间（本次新增）**：
   - `BatchTimePlanner` 支持四种模式：统一设置、相对偏移（天/时/分/秒，可负向）、按序递增（基准 + 每张 N 秒）、按文件名逐张提取。
@@ -220,3 +220,4 @@
 - 2026-12-08：**自查本轮修复引入的问题并修正**——① iOS 分享 ACK 之后原本会顺手 `scope.pruneDeliveredFiles()`：刚确认的文件若已超过 7 天 TTL 会被立刻删除，而编辑器还要读它另存/回读；改为 ACK 只补投下一批（不清理），并用进程内 `acknowledgedFileNames` 让 TTL 清理放过本进程正在用的副本。② Android 分享消费回调原本无条件清空事件槽：加载期间若又来了新分享，会把新事件一起吞掉；改为仅当状态槽里的那一批与刚处理完的是同一实例时才清空。③ `IosHistoryStore.saveBatches` 重写时删掉了目录创建、且忽略 `writeToFile` 的返回值（写失败被当成成功）；已补回 `createDirectoryAtPath` 并在写入失败时抛出，让控制器提示「历史未落盘」。④ 交叉验证 `distributionSha256Sum`：下载官方 `gradle-9.9.3-bin.zip` 实测 SHA-256 与写入值一致（4f21…e4b）。依据：`testAndroidHostTest` 201/201 + `assembleDebug` + `compileKotlinIosArm64`。
 - 2026-12-08：**再审查修复引入的问题**——① iOS 分享 ACK 之后原本会顺手 `pruneDeliveredFiles()`，刚确认的副本若已超 7 天 TTL 会被立刻删除，而编辑器还要读它另存/回读；改为 ACK 只补投下一批，并用进程内 `acknowledgedFileNames` 让 TTL 清理放过正在用的副本。② Android 分享消费回调原本无条件清空事件槽，加载期间到达的新分享会被一起吞掉；改为仅当状态槽里正是刚处理完的那一批（列表实例相同）时才清空。③ `IosHistoryStore.saveBatches` 重写时漏掉目录创建、且忽略 `writeToFile` 返回值（写失败被当成成功）；补回 `createDirectoryAtPath` 并在失败时抛出。④ **撤销保真**：分项隐私清理现在会删 XMP 副本，但 `touchedRawTags` 没有记录 `XMP`，撤销不会回写整块 XMP，原值永久丢失；已在 `MetadataPatch.touchedRawTags()` 补上 `XMP`（分项清理时），撤销按快照恢复整块 XMP。⑤ 交叉验证 `distributionSha256Sum`：下载官方 `gradle-9.9.3-bin.zip` 实测 SHA-256 与写入值一致。依据：`testAndroidHostTest` 201/201 + `assembleDebug` + `compileKotlinIosArm64`。
 - 2026-12-09：**平板、折叠屏与横屏大屏适配（含查看器平移边界修复）**——① `AndroidManifest.xml` 为 `MainActivity` 补齐 `smallestScreenSize|density`，避免折叠屏开合或分屏调整尺寸销毁 Activity 丢失当前编辑会话；② 新增 `ui/components/ResponsiveLayout.kt`（`responsiveHorizontalContentPadding` / `safeHorizontalPadding` / `horizontalDisplayCutoutPadding`），在手机竖屏零变化的前提下，平板/横屏将首页卡片限宽 `480.dp`、编辑/设置/历史/克隆/关于/原始标签列表及相册底栏居中限宽 `720.dp`，并补齐全部页面的横向安全区与仅横向挖孔避让（避免底栏被误加顶部挖孔留白）；③ 内置相册选择器由 `GridCells.Fixed(3)` 改为 `GridCells.Adaptive(112.dp)`，Android 网格缩略图上限提至 `384px`；④ `PrivacyCleanDialog` / `SaveModeBottomSheet` / `LocationEditDialog` / `WelcomeDialog` / `RawTagsScreen` 编辑弹窗补齐 `verticalScroll`，防止横屏或分屏矮窗口截断；⑤ `PhotoThumbnail` 双端新增 `onImageSizeLoaded` 回调，`PhotoViewerScreen` 改为按 `ContentScale.Fit` 拟合后的实际图片尺寸计算缩放平移上限（`calculateViewerPanBounds`）并在窗口尺寸变化时自动重夹（缺口 7 闭环）；⑥ `iosApp/iosApp/Info.plist` 补齐 `UISupportedInterfaceOrientations~ipad` 完整 4 方向，`iosApp/project.yml` 显式声明 `TARGETED_DEVICE_FAMILY: "1,2"`。依据：新增 `PhotoViewerPanBoundsTest`(5)，`:composeApp:testAndroidHostTest` **206/206**（28 类）+ `:androidApp:assembleDebug` 通过；iOS 改动（`PhotoThumbnail.ios.kt` / `Info.plist` / `project.yml`）待 macOS 编译与真机验收。
+- 2026-12-16：**升级 Miuix 至 `0.9.5-rc06`、COUI 至 `2.2.0`**——`gradle/libs.versions.toml` 升级 `miuix = "0.9.5-rc06"` 与 `coui = "2.2.0"`，无代码破坏性改动（`BlurredBar.kt` 已使用 `rememberLayerBackdrop(backgroundColor = ...)`）；同步更新 `docs/{CONVENTIONS,PROJECT,PROGRESS}.md` 版本记录。依据：`:composeApp:testAndroidHostTest` **206/206**（28 类）+ `:androidApp:assembleDebug` 通过；COUI 2.2.0 深色风格（DarkStyle）底色衔接与滚动阴影外溢待真机复核。

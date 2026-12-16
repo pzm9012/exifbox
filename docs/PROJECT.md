@@ -106,7 +106,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 
 ### 3.1.1 主题与组件层（Miuix / Material 3 Expressive / COUI 三引擎）
 
-- 三套 UI 引擎共用同一套页面代码：`Miuix 0.9.5-rc04`（默认）、`Material 3 Expressive`（`org.jetbrains.compose.material3:material3:1.13.0` + `com.materialkolor:material-color-utilities:6.1.0`）与 `COUI 2.1.0`（`coui-ui` + `coui-preference` + `coui-blur`）。版本统一登记在 `libs.versions.toml`。
+- 三套 UI 引擎共用同一套页面代码：`Miuix 0.9.5-rc06`（默认）、`Material 3 Expressive`（`org.jetbrains.compose.material3:material3:1.13.0` + `com.materialkolor:material-color-utilities:6.1.0`）与 `COUI 2.2.0`（`coui-ui` + `coui-preference` + `coui-blur`）。版本统一登记在 `libs.versions.toml`。
 - `ExifBoxTheme(appearance)` 是唯一主题入口：Material 挂 `MaterialExpressiveTheme` + `MotionScheme.expressive()`，COUI 挂真实 `COUITheme`，两者均把 `colorScheme` / 排版 / `LocalIndication` / `LocalOverscrollFactory` 桥接给 `MiuixTheme`；三套引擎共享统一的 Monet 开关、动态颜色、9 档色彩风格与 2 档色彩规范（2021 / 2025）。
 - 所有页面只面向 `ui/theme/AppComponents.kt` 的 `App*` 组件；风格由 `LocalThemeStyle` 决定，不在页面里判断平台或 SDK 版本。
 - 材质：顶栏使用 coui-blur 的 `TopAppBarGlow`（凝光：backdrop 模糊 + 渐变底色）；对话框使用 `materialStroke` 材质描边。**窗口级毛玻璃需要 `OverlayDialog` + `CouiScaffold` 宿主，当前不做**——对话框保持实心面板，这是明确的产品边界。
