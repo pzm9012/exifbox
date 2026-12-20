@@ -22,7 +22,7 @@
 
 ## 开发与构建
 
-工具链版本见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 与 [`gradle/wrapper/gradle-wrapper.properties`](gradle/wrapper/gradle-wrapper.properties)（Gradle 9.9.3、AGP 9.5.3、Kotlin 2.5.0、Compose Multiplatform 1.13.0、Miuix 0.9.5-rc04）。
+工具链版本见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 与 [`gradle/wrapper/gradle-wrapper.properties`](gradle/wrapper/gradle-wrapper.properties)（Gradle 9.9.3、AGP 9.5.3、Kotlin 2.5.0、Compose Multiplatform 1.13.0、Miuix 0.9.5-rc06）。
 
 ```bash
 ./gradlew :composeApp:testAndroidHostTest --console=plain   # Android 单元测试

@@ -7,12 +7,16 @@ import com.fmyron.exifbox.domain.HistoryLoadResult
 import com.fmyron.exifbox.domain.HistoryStore
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSData
 import platform.Foundation.NSDate
+import platform.Foundation.dataWithBytes
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSString
@@ -57,8 +61,17 @@ class IosHistoryStore : HistoryStore {
             NSFileManager.defaultManager.createDirectoryAtPath(dir, true, null, null)
             excludeFromBackup(dir)
             val path = "$dir/$HISTORY_FILE_NAME"
-            val encoded = HistoryCodec.encode(batches) as NSString
-            val written = encoded.writeToFile(path, true, NSUTF8StringEncoding, null)
+            // Kotlin/Native 的 String 与 NSString 是两套类型，不能 as 强转；改为 UTF-8 字节写 NSData。
+            // dataWithBytes 会拷贝数据，usePinned 结束后不受影响。
+            val bytes = HistoryCodec.encode(batches).encodeToByteArray()
+            val data = if (bytes.isEmpty()) {
+                NSData.dataWithBytes(null, 0u)
+            } else {
+                bytes.usePinned { pinned ->
+                    NSData.dataWithBytes(pinned.addressOf(0), bytes.size.toULong())
+                }
+            }
+            val written = data.writeToFile(path, true)
             if (!written) {
                 error("writeToFile failed: $path")
             }
@@ -86,7 +99,7 @@ class IosHistoryStore : HistoryStore {
     }
 
     private fun excludeFromBackup(path: String) {
-        runCatching {
+        try {
             NSFileManager.defaultManager.createDirectoryAtPath(
                 path.substringBeforeLast('/', path),
                 true,
@@ -95,6 +108,8 @@ class IosHistoryStore : HistoryStore {
             )
             val url = NSURL.fileURLWithPath(path)
             url.setResourceValue(true, NSURLIsExcludedFromBackupKey, null)
+        } catch (_: Throwable) {
+            // 尽力而为：备份排除失败不影响历史本身的读写
         }
     }
 

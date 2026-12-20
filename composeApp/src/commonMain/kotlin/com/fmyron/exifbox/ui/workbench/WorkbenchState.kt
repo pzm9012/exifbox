@@ -9,8 +9,10 @@ import com.fmyron.exifbox.domain.RestoreScope
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.domain.usecase.BatchTimePlanner
 import com.fmyron.exifbox.domain.usecase.ExifDateTimeUtils
+import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
 import com.fmyron.exifbox.domain.usecase.LatLonFormat
 import com.fmyron.exifbox.domain.usecase.currentUtcOffsetMinutes
+import com.fmyron.exifbox.platform.isAndroidPlatform
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
@@ -76,9 +78,18 @@ data class WorkbenchUiState(
 ) {
     val isBatchMode: Boolean get() = selectedBundles.size > 1
     val primaryBundle: PhotoMetadataBundle? get() = selectedBundles.firstOrNull()
-    /** 仅单图选中且为动态照片 / Live Photo 时，在编辑页底部展示「导出为静态照片」独立操作。 */
+    /**
+     * 仅单图选中且为动态照片 / Live Photo 时，在编辑页底部展示「导出为静态照片」独立操作。
+     * 与平台仓储的拒绝条件一致：RAW 一律不可导出；Android 不能写 HEIC，故 HEIC 动态照片也不可导出；
+     * iOS 的 Live Photo 允许 HEIC，必须保留入口。
+     */
     val canExportStaticPhoto: Boolean
-        get() = !isBatchMode && primaryBundle?.asset?.isLiveOrMotionPhoto == true
+        get() {
+            val asset = primaryBundle?.asset ?: return false
+            if (isBatchMode || !asset.isLiveOrMotionPhoto) return false
+            if (ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName)) return false
+            return !(isAndroidPlatform && ImageFormatCatalog.isHeicFormat(asset.mimeType, asset.fileName))
+        }
     val canModifyAllOriginals: Boolean
         get() = selectedBundles.isNotEmpty() && selectedBundles.all { it.asset.canModifyOriginal }
 

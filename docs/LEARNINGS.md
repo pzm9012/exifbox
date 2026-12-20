@@ -7,7 +7,7 @@
 
 **A1. Miuix 处于 rc 阶段，API 会变**
 现象：升级 Miuix 后 `WindowBottomSheet` / `NavDisplay` / `NumberPicker` 可能编译不过或行为变化。
-原因：`0.9.5-rc04` 仍是预览版。
+原因：`0.9.5-rc06` 仍是预览版。
 做法：版本锁死在 `libs.versions.toml`；升级单独提交，逐屏回归（工作台/三个 sheet/历史/选图）。见 `composeApp/build.gradle.kts`。
 
 **A2. AGP 9 的 KMP 工程必须拆「入口」与「共享库」**
@@ -416,7 +416,7 @@
 做法：Android 用 `fullBackupContent`/`dataExtractionRules` 排除 `files/history/`；iOS 给历史目录与文件设置 `NSURLIsExcludedFromBackupKey`。新增持久化目录时先问一句「要不要进备份」。
 **I12. 平台写入提交后，取消不能让结果消失**
 现象：`runWriteBatch` 把 `apply()` 的 `CancellationException` 当作「这张没写」；但 Android 的 `withContext(Dispatchers.IO)` 与 iOS 的 `suspendCancellableCoroutine` 在写入已提交后仍可能因取消而丢弃返回值——原图改了、历史没记；另存则会多出一张重复照片。
-做法：单张写入放进 `withContext(NonCancellable)`，取消只在两张之间生效（循环开头 `ensureActive()`，循环结束再查一次）；`refreshBundles` 遇到取消立即停止继续读取。测试里不要用「fake apply 抛 CE」模拟取消，改成取消所在协程（`scope.children.cancel()`），否则测的是异常分支而不是取消语义。
+做法：单张写入放进 `withContext(NonCancellable)`，取消只在两张之间生效（循环开头 `ensureActive()`，循环结束再查一次）；`refreshBundles` 遇到取消立即停止继续读取。测试里不要用「fake apply 抛 CE」模拟取消，改成取消所在协程（`scope.children.cancel()`），否则测的是异常分支而不是取消语义。控制器里的独立提交型操作（如导出静态照片）同样要把「调用仓库 + 结果写回 state/提示」整体包进 `withContext(NonCancellable)`，否则平台已落库而结果在取消时被丢弃。
 **I13. ImageIO 写原始 Tag 的类型必须匹配**
 现象：`CGImageMetadataSetValueWithPath` 要求 value 类型与属性期望类型一致（数值属性给 `CFString` 会返回 false）；此前一律按字符串写且丢弃返回值，数值 Tag 看起来「保存成功」其实没写进去。
 做法：先按 `CFString` 写，失败再按 `CFNumber`（能解析成数字时）重试；两次都失败就把 Tag 名收集起来随保存结果给警告，不能静默。
@@ -424,3 +424,6 @@
 **I14. 分享/选择器入口要逐 URI 隔离异常并给事件排序**
 现象：`uris.map { uriToAssetRef(it) }` 外层没有 try/catch，`contentResolver.getType` 一抛就整批失败（异常进主线程还会崩）；`onCreate` 与 `onNewIntent` 各自 `launch`，后完成者直接覆盖状态槽，旧事件可能盖掉新事件。
 做法：逐 URI `runCatching`（坏一张只丢一张），一张都没成功就提示；状态槽用单调递增的事件序号判序，`eventId <= 已投递` 直接丢弃。
+**I15. Kotlin/Native 的 String 与 NSString 是两套类型，不能 as 强转**
+现象：`HistoryCodec.encode(...) as NSString` 只产生编译警告 `This cast can never succeed.`，运行时抛 `ClassCastException`（iOS 历史从未落盘）。`NSString.stringWithContentsOfFile` 返回的已是 Kotlin `String`，不需要也不能再转 `NSString`。
+做法：写 UTF-8 文本用 `encodeToByteArray()` + `usePinned { NSData.dataWithBytes(pinned.addressOf(0), size.toULong()) }`，空字节传 `NSData.dataWithBytes(null, 0u)`，再 `data.writeToFile(path, true)`；`dataWithBytes` 会拷贝，pin 结束后可安全释放。编译器对「必然失败的强转」只给警告，涉及 K/N 桥接类型转换时必看 iOS klib 编译警告。

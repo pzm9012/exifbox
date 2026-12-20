@@ -38,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
@@ -85,10 +86,10 @@ class AndroidExifRepository(
         val latLong = exif.latLong
         // XMP 是 UTF-8 XML，走字节解码，避免 getAttribute 的 ASCII 解码把中文打成 ??????
         val xmpString = readExifTextAttribute(exif, ExifInterface.TAG_XMP).orEmpty()
+        // 三星 SEFT 尾标只存在于 JPEG 动态照片；只对 JPEG 做一次读尾探测，避免 PNG/WebP 等
+        // 也额外打开描述符（云端 Provider 还可能因此再拉一轮数据）。
         val isMotionPhoto = MotionPhotoStripper.hasMotionPhotoXmp(xmpString) ||
-            (!ImageFormatCatalog.isHeicFormat(asset.mimeType, asset.fileName) &&
-                !ImageFormatCatalog.isRawFormat(asset.mimeType, asset.fileName) &&
-                hasSamsungMotionPhotoTailMarker(readUri, uri))
+            (isJpegAsset(asset) && hasSamsungMotionPhotoTailMarker(readUri, uri))
 
         val mediaInfo = queryMediaStoreInfo(uri)
         val resolvedFileSize = mediaInfo.sizeBytes ?: queryAssetSizeFallback(uri)
@@ -311,7 +312,6 @@ class AndroidExifRepository(
 
         val sourceUri = Uri.parse(asset.uriOrPath)
         val sourceTemp = File.createTempFile("motion_src_", ".tmp", context.cacheDir)
-        val outputTemp = File.createTempFile("motion_static_", ".jpg", context.cacheDir)
         var insertedUri: Uri? = null
         try {
             val readUri = resolveOriginalReadUri(sourceUri)
@@ -350,7 +350,7 @@ class AndroidExifRepository(
                 )
             }
 
-            when (inspected) {
+            val staticJpegLength = when (inspected) {
                 MotionPhotoStripResult.NotMotionPhoto -> {
                     return@withContext SaveResult(
                         assetId = asset.id,
@@ -371,26 +371,7 @@ class AndroidExifRepository(
                     )
                 }
 
-                is MotionPhotoStripResult.Stripped -> {
-                    copyFilePrefix(sourceTemp, outputTemp, inspected.staticJpegLength)
-                }
-            }
-
-            var xmpWarning: String? = null
-            if (!sourceXmp.isNullOrBlank()) {
-                val cleaned = MotionPhotoStripper.cleanMotionPhotoXmp(sourceXmp)
-                if (cleaned.xmp != sourceXmp) {
-                    val outputExif = ExifInterface(outputTemp)
-                    val wroteXmp = setUtf8XmpAttribute(outputExif, cleaned.xmp)
-                    if (wroteXmp) {
-                        outputExif.saveAttributes()
-                    } else {
-                        xmpWarning = appStrings().exportStaticXmpWarning
-                    }
-                }
-                if (cleaned.unresolved.isNotEmpty()) {
-                    xmpWarning = appStrings().exportStaticXmpWarning
-                }
+                is MotionPhotoStripResult.Stripped -> inspected.staticJpegLength
             }
 
             val sourceInfo = queryMediaStoreInfo(sourceUri)
@@ -413,9 +394,35 @@ class AndroidExifRepository(
                 ?: error(appStrings().mediaStoreInsertFailedError)
             insertedUri = createdUri
 
+            // 静态前缀直接写入 MediaStore 目标流，省掉 outputTemp 的一次临时落盘与再拷贝
             contentResolver.openOutputStream(createdUri)?.use { out ->
-                outputTemp.inputStream().use { input -> input.copyTo(out) }
+                copyFilePrefix(sourceTemp, out, staticJpegLength)
             } ?: error(appStrings().cannotWriteNewPhotoStreamError)
+
+            // 在已写入的 MediaStore 项上原位清 XMP（与原地写路径同为 fd 方式）；写不了则降级为警告
+            val cleanedXmp = sourceXmp?.takeIf { it.isNotBlank() }
+                ?.let { xmp -> MotionPhotoStripper.cleanMotionPhotoXmp(xmp) }
+            var xmpWarning: String? = null
+            if (cleanedXmp != null) {
+                if (cleanedXmp.xmp != sourceXmp) {
+                    val wroteXmp = runCatching {
+                        contentResolver.openFileDescriptor(createdUri, "rw")?.use { pfd ->
+                            val outputExif = ExifInterface(pfd.fileDescriptor)
+                            val ok = setUtf8XmpAttribute(outputExif, cleanedXmp.xmp)
+                            if (ok) {
+                                outputExif.saveAttributes()
+                            }
+                            ok
+                        } ?: false
+                    }.getOrDefault(false)
+                    if (!wroteXmp) {
+                        xmpWarning = appStrings().exportStaticXmpWarning
+                    }
+                }
+                if (cleanedXmp.unresolved.isNotEmpty()) {
+                    xmpWarning = appStrings().exportStaticXmpWarning
+                }
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val publishValues = ContentValues().apply {
@@ -461,28 +468,32 @@ class AndroidExifRepository(
             )
         } finally {
             sourceTemp.delete()
-            outputTemp.delete()
         }
     }
 
-    /** 分块拷贝文件前 [byteCount] 字节到目标文件，避免整文件读入内存。 */
-    private fun copyFilePrefix(source: File, target: File, byteCount: Long) {
+    /** 分块把文件前 [byteCount] 字节写入 [output]，避免整文件读入内存。 */
+    private fun copyFilePrefix(source: File, output: OutputStream, byteCount: Long) {
         source.inputStream().use { input ->
-            target.outputStream().use { output ->
-                val buffer = ByteArray(8 * 1024)
-                var remaining = byteCount
-                while (remaining > 0L) {
-                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
-                    val n = input.read(buffer, 0, toRead)
-                    if (n <= 0) break
-                    output.write(buffer, 0, n)
-                    remaining -= n
-                }
-                if (remaining > 0L) {
-                    error(appStrings().cannotReadOriginalBytesError)
-                }
+            val buffer = ByteArray(8 * 1024)
+            var remaining = byteCount
+            while (remaining > 0L) {
+                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                val n = input.read(buffer, 0, toRead)
+                if (n <= 0) break
+                output.write(buffer, 0, n)
+                remaining -= n
+            }
+            if (remaining > 0L) {
+                error(appStrings().cannotReadOriginalBytesError)
             }
         }
+    }
+
+    private fun isJpegAsset(asset: PhotoAssetRef): Boolean {
+        val mime = asset.mimeType.lowercase()
+        if (mime == "image/jpeg" || mime == "image/jpg") return true
+        val ext = asset.fileName.substringAfterLast('.', "").lowercase()
+        return ext == "jpg" || ext == "jpeg"
     }
 
     /** 读取文件尾部最多 2048 字节探测三星 `MotionPhoto_Data` SEFT 标记，避免把整张图读入内存。 */

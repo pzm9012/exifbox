@@ -924,24 +924,47 @@ class ExifEditorController(
                     return@launch
                 }
 
-                val result = repository.exportStaticPhoto(asset)
-                if (result.success) {
-                    val completedMsg = appStrings().exportStaticCompletedStatus(result.warningMessage)
-                    state = state.copy(
-                        isProcessing = false,
-                        statusMessage = completedMsg,
-                    )
-                    // 存在 XMP 清理警告时 Toast 同步透出，避免降级提示被折叠在底部状态文字里（铁律 6）
-                    onShowToast(
-                        if (result.warningMessage != null) completedMsg else appStrings().exportStaticSuccessToast,
-                    )
-                } else {
-                    val reason = result.errorMessage?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                    state = state.copy(
-                        isProcessing = false,
-                        statusMessage = appStrings().exportStaticFailedStatus(reason),
-                    )
-                    onShowToast(appStrings().exportStaticFailedToast(reason))
+                // 导出是提交型操作：一旦进入仓储导出阶段，源照片就可能已写入相册。
+                // 放进 NonCancellable，页面 scope 被取消时仍要等导出完成并把结果写回状态/提示，
+                // 否则用户以为没导出（或一直卡在导出中）而重试，留下重复副本（同 I12 / BatchWrite）。
+                withContext(NonCancellable) {
+                    try {
+                        val result = repository.exportStaticPhoto(asset)
+                        if (result.success) {
+                            val completedMsg = appStrings().exportStaticCompletedStatus(result.warningMessage)
+                            state = state.copy(
+                                isProcessing = false,
+                                statusMessage = completedMsg,
+                            )
+                            // 存在 XMP 清理警告时 Toast 同步透出，避免降级提示被折叠在底部状态文字里（铁律 6）
+                            onShowToast(
+                                if (result.warningMessage != null) {
+                                    completedMsg
+                                } else {
+                                    appStrings().exportStaticSuccessToast
+                                },
+                            )
+                        } else {
+                            val reason = result.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: appStrings().writeFailedDefault
+                            state = state.copy(
+                                isProcessing = false,
+                                statusMessage = appStrings().exportStaticFailedStatus(reason),
+                            )
+                            onShowToast(appStrings().exportStaticFailedToast(reason))
+                        }
+                    } catch (ce: CancellationException) {
+                        state = state.copy(isProcessing = false)
+                        throw ce
+                    } catch (throwable: Throwable) {
+                        val reason = throwable.message?.takeIf { it.isNotBlank() }
+                            ?: appStrings().writeFailedDefault
+                        state = state.copy(
+                            isProcessing = false,
+                            statusMessage = appStrings().exportStaticFailedStatus(reason),
+                        )
+                        onShowToast(appStrings().exportStaticFailedToast(reason))
+                    }
                 }
                 drainPendingSharedImport()
             } catch (ce: CancellationException) {

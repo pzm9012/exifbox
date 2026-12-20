@@ -65,6 +65,7 @@ class ExifEditorControllerTest {
         var nextReadAction: ((PhotoAssetRef) -> Unit)? = null
         var pendingApplyGate: CompletableDeferred<Unit>? = null
         var pendingPermissionGate: CompletableDeferred<Unit>? = null
+        var exportStaticGate: CompletableDeferred<Unit>? = null
         var permissionError: Throwable? = null
         var grantWritePermission: Boolean = true
         var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
@@ -129,6 +130,7 @@ class ExifEditorControllerTest {
 
         override suspend fun exportStaticPhoto(asset: PhotoAssetRef): SaveResult {
             exportStaticCalls += 1
+            exportStaticGate?.await()
             return nextExportStaticResult?.invoke(asset)
                 ?: SaveResult(assetId = asset.id, success = true, newAssetId = "static_${asset.id}")
         }
@@ -1891,5 +1893,33 @@ class ExifEditorControllerTest {
         assertFalse(controller.state.isProcessing)
         assertTrue(controller.state.statusMessage?.contains("XMP 标记可能未完全清理") == true)
         assertTrue(toasts.last().contains("XMP 标记可能未完全清理"))
+    }
+
+    @Test
+    fun cancelledScopeStillPublishesCommittedExportResult() {
+        val repo = FakeExifRepository()
+        val exportGate = CompletableDeferred<Unit>()
+        repo.exportStaticGate = exportGate
+        val toasts = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = ExifEditorController(
+            repository = repo,
+            scope = scope,
+            onShowToast = { toasts += it },
+        )
+        val motionAsset = asset("m4").copy(isLiveOrMotionPhoto = true)
+        controller.loadAssets(listOf(motionAsset), onLoaded = {})
+        controller.confirmExportStaticPhoto()
+        assertEquals(1, repo.exportStaticCalls)
+        assertTrue(controller.state.isProcessing)
+
+        // 导出已进入提交阶段（模拟 PhotoKit/MediaStore 已落库），此时页面销毁导致 scope 取消
+        cancelActiveChildren(scope)
+        exportGate.complete(Unit)
+
+        // 结果不能被取消吞掉：状态与提示必须落到「已导出」，避免用户重试产生重复副本
+        assertFalse(controller.state.isProcessing)
+        assertTrue(controller.state.statusMessage?.contains("已导出为新的静态照片") == true)
+        assertEquals(listOf("已导出为新的静态照片"), toasts)
     }
 }

@@ -9,6 +9,7 @@ import com.fmyron.exifbox.domain.usecase.BatchTimeMode
 import com.fmyron.exifbox.domain.usecase.BatchTimePlan
 import com.fmyron.exifbox.i18n.AppLanguage
 import com.fmyron.exifbox.i18n.AppStringsProvider
+import com.fmyron.exifbox.platform.isAndroidPlatform
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -407,5 +408,32 @@ class WorkbenchStateTest {
             ),
         )
         assertEquals("2026-05-01 10:00:00", androidLike.displayDateTime())
+    }
+
+    @Test
+    fun canExportStaticPhotoExcludesRawAndAndroidUnsupportedHeic() {
+        fun state(fileName: String, mimeType: String, motion: Boolean = true) = WorkbenchUiState(
+            selectedBundles = listOf(
+                PhotoMetadataBundle(
+                    asset = PhotoAssetRef(
+                        id = "1",
+                        uriOrPath = "content://media/external/images/media/1",
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        canModifyOriginal = true,
+                        isLiveOrMotionPhoto = motion,
+                    ),
+                    structured = StructuredMetadata(),
+                    rawTags = emptyList(),
+                ),
+            ),
+        )
+
+        assertTrue(state("IMG_1.jpg", "image/jpeg").canExportStaticPhoto)
+        assertFalse(state("IMG_1.jpg", "image/jpeg", motion = false).canExportStaticPhoto)
+        // RAW 在任何平台都不能无损导出静态图
+        assertFalse(state("IMG_1.dng", "image/x-adobe-dng").canExportStaticPhoto)
+        // HEIC 动态照片：Android 仓储不支持写 HEIC，入口必须收起；iOS 的 HEIC Live Photo 仍可导出
+        assertEquals(!isAndroidPlatform, state("IMG_1.heic", "image/heic").canExportStaticPhoto)
     }
 }
