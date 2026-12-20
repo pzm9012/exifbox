@@ -49,18 +49,13 @@ fun rememberTopBarBackdrop(enabled: Boolean = LocalEnableTopBarBlur.current): Ap
         if (!isCouiMaterialSupported()) {
             null
         } else {
-            // 先铺一层不透明页面底色，确保捕获层 alpha 恒为 1.0：
+            // 捕获层需铺一层不透明页面底色（只进捕获、不进屏幕），确保捕获层 alpha 恒为 1.0：
             // coui-blur 的渐进模糊着色器会对 alpha > 0.0039 的像素做 unpremul（color.rgb / color.a, 1.0），
             // 若背景是透明的，浅色下深色元素会被描粗黑边，深色下白字会被拉成浅灰带。
+            // COUI 2.3.0 起用 backgroundColor 参数绘制底色（默认 onDraw 只录制一次内容）；
+            // 若在 onDraw 里手动 drawRect + drawContent，整棵子树会被录制两次。
             val backdropBg = COUITheme.colorScheme.backgroundWithCard
-            AppBackdrop.Coui(
-                rememberCouiLayerBackdrop(
-                    onDraw = {
-                        drawRect(backdropBg)
-                        drawContent()
-                    },
-                ),
-            )
+            AppBackdrop.Coui(rememberCouiLayerBackdrop(backgroundColor = backdropBg))
         }
     } else {
         if (!isRuntimeShaderSupported()) {

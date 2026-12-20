@@ -46,7 +46,6 @@ import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator as CouiLinearProgr
 import io.github.suqi8.coui.kmp.basic.NumberPicker as CouiNumberPicker
 import io.github.suqi8.coui.kmp.basic.Surface as CouiSurface
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
-import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.Check as CouiCheckIcon
@@ -257,17 +256,16 @@ fun AppTopAppBar(
         // 而不是像 Miuix 那样在顶栏下面铺一层 textureBlur。
         // 捕获层已铺不透明页面底色，浅色与深色方案均可启用凝光。
         val isDark = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.isDark
-        val glowOffset = if (couiBehavior != null) {
-            couiBehavior.glowScrollOffsetPx()
-        } else {
-            with(LocalDensity.current) { 30.dp.toPx() }
-        }
+        // COUI 2.3.0 的 lambda 重载把滚动偏移的读取推迟到绘制阶段，滚动时不再触发顶栏重组；
+        // 注意 ScrollBehavior.glowScrollOffsetPx() 是 @Composable，lambda 里要读 state.glowScrollOffsetPx。
+        // 没有可用的 COUIScrollBehavior 时沿用 30dp 固定偏移。
+        val fallbackGlowOffsetPx = with(LocalDensity.current) { 30.dp.toPx() }
         val glow: (@Composable BoxScope.() -> Unit)? =
             if (couiBackdrop != null) {
                 {
                     TopAppBarGlow(
                         backdrop = couiBackdrop.delegate,
-                        scrollOffsetPx = glowOffset,
+                        scrollOffsetPx = { couiBehavior?.let { it.state.glowScrollOffsetPx } ?: fallbackGlowOffsetPx },
                         isDark = isDark,
                         // 底色必须取页面色（浅色 #F0F1F2 / 深色 #000）；取 surface 会在浅色下变成白条、与灰页面割裂。
                         baseColor = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.backgroundWithCard,
