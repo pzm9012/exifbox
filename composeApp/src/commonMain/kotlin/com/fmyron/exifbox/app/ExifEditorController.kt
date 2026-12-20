@@ -345,7 +345,6 @@ class ExifEditorController(
                 } else {
                     DEFAULT_PRIVACY_OPTIONS
                 },
-                showExportStaticDialog = false,
                 isProcessing = false,
                 cloudDownloadProgress = null,
                 statusMessage = appStrings().loadedPhotosStatus(effectiveAppend, loaded.size, failedCount, firstError),
@@ -891,23 +890,14 @@ class ExifEditorController(
         state = state.copy(showSaveSheet = false)
     }
 
-    fun openExportStaticDialog() {
-        if (state.isProcessing || !state.canExportStaticPhoto) return
-        state = state.copy(showExportStaticDialog = true)
-    }
-
-    fun dismissExportStaticDialog() {
-        state = state.copy(showExportStaticDialog = false)
-    }
-
-    fun confirmExportStaticPhoto() {
+    fun exportStaticPhoto() {
         if (state.isProcessing) return
-        val asset = state.primaryBundle?.asset?.takeIf { state.canExportStaticPhoto } ?: run {
-            state = state.copy(showExportStaticDialog = false)
-            return
+        val asset = state.primaryBundle?.asset?.takeIf { state.canExportStaticPhoto } ?: return
+        // 导出始终基于原图；有未保存草稿时先提示，避免用户以为当前编辑会被一并存下（保留一键导出）
+        if (state.hasPendingChanges) {
+            onShowToast(appStrings().exportStaticPendingChangesHint)
         }
         state = state.copy(
-            showExportStaticDialog = false,
             isProcessing = true,
             statusMessage = appStrings().exportingStaticPhotoStatus,
         )

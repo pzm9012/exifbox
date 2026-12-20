@@ -321,32 +321,35 @@ class AndroidExifRepository(
                     sourceTemp.outputStream().use { output -> input.copyTo(output) }
                 } ?: error(appStrings().cannotReadOriginalBytesError)
 
-            val sourceXmp = runCatching {
-                readExifTextAttribute(ExifInterface(sourceTemp), ExifInterface.TAG_XMP)
-            }.getOrNull()
-
-            // 按区间随机读取校验偏移与 MP4 头，避免高像素动态照片整份读入 JVM 堆引发 OOM
+            // 按区间随机读取定位标准 XMP APP1 段并校验 MP4 头，避免高像素动态照片整份读入 JVM 堆引发 OOM
+            var xmpSegment: com.fmyron.exifbox.domain.usecase.JpegXmpSegment? = null
+            var sourceXmp: String? = null
             val inspected = RandomAccessFile(sourceTemp, "r").use { raf ->
                 val fileSize = raf.length()
+                val readRange: (Long, Int) -> ByteArray = { offset, length ->
+                    if (offset < 0L || offset >= fileSize || length <= 0) {
+                        ByteArray(0)
+                    } else {
+                        val toRead = minOf(length.toLong(), fileSize - offset).toInt()
+                        val buf = ByteArray(toRead)
+                        raf.seek(offset)
+                        var readTotal = 0
+                        while (readTotal < toRead) {
+                            val n = raf.read(buf, readTotal, toRead - readTotal)
+                            if (n <= 0) break
+                            readTotal += n
+                        }
+                        if (readTotal == toRead) buf else buf.copyOf(readTotal)
+                    }
+                }
+                xmpSegment = MotionPhotoStripper.findJpegXmpSegment(fileSize, readRange)
+                sourceXmp = xmpSegment?.xmp ?: runCatching {
+                    readExifTextAttribute(ExifInterface(sourceTemp), ExifInterface.TAG_XMP)
+                }.getOrNull()
                 MotionPhotoStripper.inspectJpeg(
                     fileSize = fileSize,
                     xmp = sourceXmp,
-                    readRange = { offset, length ->
-                        if (offset < 0L || offset >= fileSize || length <= 0) {
-                            ByteArray(0)
-                        } else {
-                            val toRead = minOf(length.toLong(), fileSize - offset).toInt()
-                            val buf = ByteArray(toRead)
-                            raf.seek(offset)
-                            var readTotal = 0
-                            while (readTotal < toRead) {
-                                val n = raf.read(buf, readTotal, toRead - readTotal)
-                                if (n <= 0) break
-                                readTotal += n
-                            }
-                            if (readTotal == toRead) buf else buf.copyOf(readTotal)
-                        }
-                    },
+                    readRange = readRange,
                 )
             }
 
@@ -394,35 +397,57 @@ class AndroidExifRepository(
                 ?: error(appStrings().mediaStoreInsertFailedError)
             insertedUri = createdUri
 
-            // 静态前缀直接写入 MediaStore 目标流，省掉 outputTemp 的一次临时落盘与再拷贝
-            contentResolver.openOutputStream(createdUri)?.use { out ->
-                copyFilePrefix(sourceTemp, out, staticJpegLength)
-            } ?: error(appStrings().cannotWriteNewPhotoStreamError)
-
-            // 在已写入的 MediaStore 项上原位清 XMP（与原地写路径同为 fd 方式）；写不了则降级为警告
+            // 单次流式写出静态 JPEG：直接段级原地替换 XMP APP1（保持等长零位移），
+            // 全程不调用 ExifInterface.saveAttributes()，避免重写 EXIF APP1 丢弃厂商私有标签
+            // （如小米 0x9999 XiaomiSettings 徕卡经典/生动信息、0x9a00 XiaomiModel、MakerNote 等）。
             val cleanedXmp = sourceXmp?.takeIf { it.isNotBlank() }
                 ?.let { xmp -> MotionPhotoStripper.cleanMotionPhotoXmp(xmp) }
             var xmpWarning: String? = null
-            if (cleanedXmp != null) {
-                if (cleanedXmp.xmp != sourceXmp) {
-                    val wroteXmp = runCatching {
-                        contentResolver.openFileDescriptor(createdUri, "rw")?.use { pfd ->
-                            val outputExif = ExifInterface(pfd.fileDescriptor)
-                            val ok = setUtf8XmpAttribute(outputExif, cleanedXmp.xmp)
-                            if (ok) {
-                                outputExif.saveAttributes()
-                            }
-                            ok
-                        } ?: false
-                    }.getOrDefault(false)
-                    if (!wroteXmp) {
-                        xmpWarning = appStrings().exportStaticXmpWarning
-                    }
+            val activeXmpSeg = xmpSegment
+            val patchedXmpSegment: ByteArray? = if (
+                activeXmpSeg != null &&
+                cleanedXmp != null &&
+                cleanedXmp.xmp != activeXmpSeg.xmp
+            ) {
+                MotionPhotoStripper.buildPatchedXmpApp1Segment(
+                    cleanedXmp = cleanedXmp.xmp,
+                    targetXmpByteLength = activeXmpSeg.xmpByteLength,
+                ).also { built ->
+                    if (built == null) xmpWarning = appStrings().exportStaticXmpWarning
                 }
-                if (cleanedXmp.unresolved.isNotEmpty()) {
+            } else {
+                if (cleanedXmp != null && cleanedXmp.xmp != sourceXmp && activeXmpSeg == null) {
                     xmpWarning = appStrings().exportStaticXmpWarning
                 }
+                null
             }
+            if (cleanedXmp != null && cleanedXmp.unresolved.isNotEmpty()) {
+                xmpWarning = appStrings().exportStaticXmpWarning
+            }
+
+            val canPatchXmpSegment = activeXmpSeg != null &&
+                patchedXmpSegment != null &&
+                patchedXmpSegment.size == activeXmpSeg.segmentTotalLength &&
+                activeXmpSeg.segmentStart + activeXmpSeg.segmentTotalLength <= staticJpegLength
+            if (patchedXmpSegment != null && !canPatchXmpSegment) {
+                // 补丁不等长或 XMP 段超出静态图范围时只能原样复制，动态标记会留下，必须给出警告
+                xmpWarning = appStrings().exportStaticXmpWarning
+            }
+
+            contentResolver.openOutputStream(createdUri)?.use { out ->
+                if (canPatchXmpSegment) {
+                    writeStaticJpegWithPatchedXmp(
+                        source = sourceTemp,
+                        output = out,
+                        staticJpegLength = staticJpegLength,
+                        xmpSegmentStart = activeXmpSeg.segmentStart,
+                        xmpSegmentTotalLength = activeXmpSeg.segmentTotalLength,
+                        patchedXmpSegment = patchedXmpSegment,
+                    )
+                } else {
+                    copyFileRange(sourceTemp, startOffset = 0L, byteCount = staticJpegLength, output = out)
+                }
+            } ?: error(appStrings().cannotWriteNewPhotoStreamError)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val publishValues = ContentValues().apply {
@@ -472,29 +497,50 @@ class AndroidExifRepository(
     }
 
     /** 分块把文件前 [byteCount] 字节写入 [output]，避免整文件读入内存。 */
-    private fun copyFilePrefix(source: File, output: OutputStream, byteCount: Long) {
-        source.inputStream().use { input ->
-            val buffer = ByteArray(8 * 1024)
-            var remaining = byteCount
-            while (remaining > 0L) {
-                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
-                val n = input.read(buffer, 0, toRead)
-                if (n <= 0) break
-                output.write(buffer, 0, n)
-                remaining -= n
-            }
-            if (remaining > 0L) {
-                error(appStrings().cannotReadOriginalBytesError)
+    private fun writeStaticJpegWithPatchedXmp(
+        source: File,
+        output: OutputStream,
+        staticJpegLength: Long,
+        xmpSegmentStart: Long,
+        xmpSegmentTotalLength: Int,
+        patchedXmpSegment: ByteArray,
+    ) {
+        RandomAccessFile(source, "r").use { raf ->
+            copyRafRange(raf, startOffset = 0L, byteCount = xmpSegmentStart, output = output)
+            output.write(patchedXmpSegment)
+            val tailStart = xmpSegmentStart + xmpSegmentTotalLength
+            val tailLength = staticJpegLength - tailStart
+            if (tailLength > 0L) {
+                copyRafRange(raf, startOffset = tailStart, byteCount = tailLength, output = output)
             }
         }
     }
 
-    private fun isJpegAsset(asset: PhotoAssetRef): Boolean {
-        val mime = asset.mimeType.lowercase()
-        if (mime == "image/jpeg" || mime == "image/jpg") return true
-        val ext = asset.fileName.substringAfterLast('.', "").lowercase()
-        return ext == "jpg" || ext == "jpeg"
+    private fun copyFileRange(source: File, startOffset: Long, byteCount: Long, output: OutputStream) {
+        RandomAccessFile(source, "r").use { raf ->
+            copyRafRange(raf, startOffset = startOffset, byteCount = byteCount, output = output)
+        }
     }
+
+    private fun copyRafRange(raf: RandomAccessFile, startOffset: Long, byteCount: Long, output: OutputStream) {
+        if (byteCount <= 0L) return
+        raf.seek(startOffset)
+        val buffer = ByteArray(8 * 1024)
+        var remaining = byteCount
+        while (remaining > 0L) {
+            val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+            val n = raf.read(buffer, 0, toRead)
+            if (n <= 0) break
+            output.write(buffer, 0, n)
+            remaining -= n
+        }
+        if (remaining > 0L) {
+            error(appStrings().cannotReadOriginalBytesError)
+        }
+    }
+
+    private fun isJpegAsset(asset: PhotoAssetRef): Boolean =
+        ImageFormatCatalog.isJpegFormat(asset.mimeType, asset.fileName)
 
     /** 读取文件尾部最多 2048 字节探测三星 `MotionPhoto_Data` SEFT 标记，避免把整张图读入内存。 */
     private fun hasSamsungMotionPhotoTailMarker(primaryUri: Uri, fallbackUri: Uri): Boolean {

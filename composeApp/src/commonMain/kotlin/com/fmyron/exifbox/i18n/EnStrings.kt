@@ -54,11 +54,7 @@ object EnStrings : AppStrings {
     override val privacyCleanTitle = "Privacy Cleanup"
     override val sectionMotionPhoto = "Motion Photo"
     override val exportStaticPhotoTitle = "Export as Static Photo"
-    override val exportStaticPhotoSummary = "Strip motion video and save as a new still photo, keeping quality and EXIF"
-    override val exportStaticDialogTitle = "Export as Static Photo"
-    override val exportStaticDialogSummary = "Saves a new lossless static photo to your library. The original motion photo will not be modified."
-    override val exportStaticDialogPendingChangesSummary = "Saves a new lossless static photo from the original file (unsaved EXIF edits are not included). The original motion photo will not be modified."
-    override val exportStaticConfirmAction = "Export"
+    override val exportStaticPhotoSummary = "Save as new copy"
 
     override val cloneExifTitle = "Clone EXIF"
     override val cloneApplyContentDescription = "Apply Clone"
@@ -358,6 +354,7 @@ object EnStrings : AppStrings {
     override val saveAsNewPermissionDeniedToast = "Save failed: no permission to add to the gallery"
     override val exportingStaticPhotoStatus = "Exporting static photo..."
     override val exportStaticSuccessToast = "Exported as a new static photo"
+    override val exportStaticPendingChangesHint = "Note: exported from the original photo; unsaved EXIF edits are not included"
     override fun exportStaticCompletedStatus(warning: String?) = if (warning != null) {
         "Exported as a new static photo ($warning)"
     } else {

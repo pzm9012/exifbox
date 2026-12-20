@@ -65,10 +65,6 @@ interface AppStrings {
     val sectionMotionPhoto: String
     val exportStaticPhotoTitle: String
     val exportStaticPhotoSummary: String
-    val exportStaticDialogTitle: String
-    val exportStaticDialogSummary: String
-    val exportStaticDialogPendingChangesSummary: String
-    val exportStaticConfirmAction: String
 
     // --- 克隆 EXIF 页 ---
     val cloneExifTitle: String
@@ -313,6 +309,7 @@ interface AppStrings {
     val saveAsNewPermissionDeniedToast: String
     val exportingStaticPhotoStatus: String
     val exportStaticSuccessToast: String
+    val exportStaticPendingChangesHint: String
     fun exportStaticCompletedStatus(warning: String?): String
     fun exportStaticFailedToast(reason: String): String
     fun exportStaticFailedStatus(reason: String): String

@@ -138,7 +138,7 @@ fun PhotoEditorScreen(
                                 tint = if (state.canUndo && !state.isProcessing) {
                                     MiuixTheme.colorScheme.onSurface
                                 } else {
-                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    MiuixTheme.colorScheme.disabledOnSurface
                                 },
                             )
                         }
@@ -148,7 +148,7 @@ fun PhotoEditorScreen(
                                 tint = if (state.canRedo && !state.isProcessing) {
                                     MiuixTheme.colorScheme.onSurface
                                 } else {
-                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    MiuixTheme.colorScheme.disabledOnSurface
                                 },
                             )
                         }
@@ -161,10 +161,10 @@ fun PhotoEditorScreen(
                     ) {
                         AppClearIcon(
                             contentDescription = s.privacyCleanTitle,
-                            tint = if (state.hasPrivacyPending && !state.isProcessing) {
-                                MiuixTheme.colorScheme.primary
-                            } else {
-                                MiuixTheme.colorScheme.onSurface
+                            tint = when {
+                                state.isProcessing -> MiuixTheme.colorScheme.disabledOnSurface
+                                state.hasPrivacyPending -> MiuixTheme.colorScheme.primary
+                                else -> MiuixTheme.colorScheme.onSurface
                             },
                         )
                     }
@@ -183,7 +183,11 @@ fun PhotoEditorScreen(
                     ) {
                         AppMoreIcon(
                             contentDescription = s.more,
-                            tint = MiuixTheme.colorScheme.onSurface,
+                            tint = if (!state.isProcessing) {
+                                MiuixTheme.colorScheme.onSurface
+                            } else {
+                                MiuixTheme.colorScheme.disabledOnSurface
+                            },
                         )
                     }
                     AppIconButton(
@@ -195,7 +199,7 @@ fun PhotoEditorScreen(
                             tint = if (state.hasPendingChanges && !state.isProcessing) {
                                 MiuixTheme.colorScheme.primary
                             } else {
-                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                MiuixTheme.colorScheme.disabledOnSurface
                             },
                         )
                     }

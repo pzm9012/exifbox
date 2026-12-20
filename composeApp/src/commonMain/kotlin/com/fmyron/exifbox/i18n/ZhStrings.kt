@@ -54,11 +54,7 @@ object ZhStrings : AppStrings {
     override val privacyCleanTitle = "清理隐私项"
     override val sectionMotionPhoto = "动态照片"
     override val exportStaticPhotoTitle = "导出为静态照片"
-    override val exportStaticPhotoSummary = "剥离动态视频并另存为新图，保留原画质与 EXIF"
-    override val exportStaticDialogTitle = "导出为静态照片"
-    override val exportStaticDialogSummary = "将以无损方式另存为一张新的静态照片，原动态照片不受影响。"
-    override val exportStaticDialogPendingChangesSummary = "将以原图无损另存为一张新的静态照片（不含当前未保存的 EXIF 修改），原动态照片不受影响。"
-    override val exportStaticConfirmAction = "导出"
+    override val exportStaticPhotoSummary = "另存为新图"
 
     override val cloneExifTitle = "克隆 EXIF"
     override val cloneApplyContentDescription = "应用克隆"
@@ -351,6 +347,7 @@ object ZhStrings : AppStrings {
     override val saveAsNewPermissionDeniedToast = "保存失败，未获得写入相册的权限"
     override val exportingStaticPhotoStatus = "正在导出静态照片..."
     override val exportStaticSuccessToast = "已导出为新的静态照片"
+    override val exportStaticPendingChangesHint = "提示：导出基于原图，不含当前未保存的 EXIF 修改"
     override fun exportStaticCompletedStatus(warning: String?) = if (warning != null) {
         "已导出为新的静态照片（$warning）"
     } else {

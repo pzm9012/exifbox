@@ -305,6 +305,12 @@ interface PlatformGallerySource {
 
     /** 跳转系统「应用设置」页；不支持的平台为空实现。 */
     fun openAppSettings() = Unit
+
+    /**
+     * 按需异步探测单张照片是否为动态/实况照片，供内置选择器在可见缩略图上展示角标。
+     * 默认返回资产已有标记；Android 侧做轻量级 JPEG 头/尾探测并缓存，不阻塞相册分页。
+     */
+    suspend fun detectLiveOrMotionPhoto(asset: PhotoAssetRef): Boolean = asset.isLiveOrMotionPhoto
 }
 
 /**

@@ -21,8 +21,8 @@ val MaxContentWidth: Dp = 720.dp
 /** 首页居中入口卡片的最大宽度。 */
 val MaxCompactCardWidth: Dp = 480.dp
 
-/** 内置相册选择器自适应网格的最小单格边长（手机保持 3 列，平板/横屏自动增列）。 */
-val GalleryGridMinTileSize: Dp = 112.dp
+/** 内置相册选择器自适应网格的最小单格边长（360dp 手机起即可显示 3 列，平板/横屏自动增列）。 */
+val GalleryGridMinTileSize: Dp = 104.dp
 
 /**
  * 仅避让左右两侧异形屏/挖孔安全区：

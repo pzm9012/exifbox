@@ -14,9 +14,14 @@ import android.provider.Settings
 import com.fmyron.exifbox.domain.PhotoAssetRef
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.usecase.GalleryFolder
+import com.fmyron.exifbox.domain.usecase.ImageFormatCatalog
+import com.fmyron.exifbox.domain.usecase.MotionPhotoStripper
 import com.fmyron.exifbox.platform.AndroidExifRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
 interface AndroidReadPermissionHost {
@@ -32,6 +37,12 @@ class AndroidMediaStoreGallerySource(
     private val firstPageHeadIdByBucket = ConcurrentHashMap<String, String>()
     @Volatile
     private var serverPaginationBroken = false
+
+    /** 动态照片异步探测缓存（按资产 ID）；避免列表反复滚动触发重复文件 I/O。 */
+    private val motionPhotoCache = ConcurrentHashMap<String, Boolean>()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val motionProbeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     override suspend fun hasReadPermission(): Boolean {
         val hasPrimaryRead = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -148,6 +159,75 @@ class AndroidMediaStoreGallerySource(
             }
             results
         }
+
+    override suspend fun detectLiveOrMotionPhoto(asset: PhotoAssetRef): Boolean {
+        if (asset.isLiveOrMotionPhoto) return true
+        motionPhotoCache[asset.id]?.let { return it }
+        if (!ImageFormatCatalog.isJpegFormat(asset.mimeType, asset.fileName)) {
+            cacheMotionPhotoResult(asset.id, false)
+            return false
+        }
+        return withContext(motionProbeDispatcher) {
+            motionPhotoCache[asset.id]?.let { return@withContext it }
+            val detected = probeJpegMotionPhoto(Uri.parse(asset.uriOrPath))
+            cacheMotionPhotoResult(asset.id, detected)
+            detected
+        }
+    }
+
+    private fun cacheMotionPhotoResult(assetId: String, isMotion: Boolean) {
+        if (motionPhotoCache.size > 4096) {
+            motionPhotoCache.clear()
+        }
+        motionPhotoCache[assetId] = isMotion
+    }
+
+    private fun probeJpegMotionPhoto(uri: Uri): Boolean {
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                val baseOffset = afd.startOffset.coerceAtLeast(0L)
+                afd.createInputStream().use { fis ->
+                    val channel = fis.channel
+                    val fileSize = when {
+                        afd.declaredLength > 0L -> afd.declaredLength
+                        else -> (channel.size() - baseOffset).coerceAtLeast(0L)
+                    }
+                    if (fileSize < 4L) return false
+
+                    val readRange: (Long, Int) -> ByteArray = { offset, length ->
+                        if (offset < 0L || offset >= fileSize || length <= 0) {
+                            ByteArray(0)
+                        } else {
+                            val toRead = minOf(length.toLong(), fileSize - offset).toInt()
+                            val buf = ByteBuffer.allocate(toRead)
+                            var pos = baseOffset + offset
+                            while (buf.hasRemaining()) {
+                                val n = channel.read(buf, pos)
+                                if (n <= 0) break
+                                pos += n
+                            }
+                            val count = buf.position()
+                            if (count == toRead) buf.array() else buf.array().copyOf(count)
+                        }
+                    }
+
+                    // 1. 仅按 JPEG 段表定位 XMP APP1（跳过 EXIF/ICC，通常 < 1ms）
+                    val xmpSeg = MotionPhotoStripper.findJpegXmpSegment(fileSize, readRange)
+                    if (MotionPhotoStripper.hasMotionPhotoXmp(xmpSeg?.xmp)) {
+                        return true
+                    }
+                    // 2. O(1) 读取尾部 2048 字节兼容老款三星 SEFT 动态照片
+                    val tailSize = minOf(2048L, fileSize).toInt()
+                    val tailBytes = readRange(fileSize - tailSize, tailSize)
+                    MotionPhotoStripper.hasSamsungMotionPhotoTail(tailBytes)
+                }
+            } ?: false
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     override suspend fun loadGalleryFolders(): List<GalleryFolder> = withContext(Dispatchers.IO) {
         if (!hasReadPermission()) return@withContext emptyList()

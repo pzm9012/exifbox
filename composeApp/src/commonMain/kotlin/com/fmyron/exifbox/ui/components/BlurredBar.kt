@@ -16,9 +16,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop as MiuixLayerBackdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -28,7 +29,7 @@ val LocalEnableTopBarBlur = compositionLocalOf { true }
 /**
  * 顶栏背景捕获对象。
  *
- * 两套引擎的模糊实现与捕获层互不兼容：Miuix 用 `miuix-blur` 的 `LayerBackdrop` + `textureBlur`，
+ * 两套引擎的模糊实现与捕获层互不兼容：Miuix 用 `miuix-blur` 的 `LayerBackdrop` + `progressiveTextureBlur`，
  * COUI 用 `coui-blur` 的 `LayerBackdrop` + `TopAppBarGlow`。这里用 sealed 包装，
  * 让页面只持有「当前风格的 backdrop」，由组件层决定怎么画。
  */
@@ -72,7 +73,8 @@ fun rememberTopBarBackdrop(enabled: Boolean = LocalEnableTopBarBlur.current): Ap
 
 /**
  * 顶栏背景模糊容器。
- * - Miuix：在下层绘制 `textureBlur` 并用 `clipToBounds()` 限制模糊边界，`TopAppBar` 自身配合透明背景色；
+ * - Miuix：在下层绘制 `progressiveTextureBlur`（`ProgressiveBlur.Top` 顶强底弱渐进模糊）并用
+ *   `clipToBounds()` 限制模糊边界，`TopAppBar` 自身配合透明背景色；
  * - COUI：直接渲染 `content()`，由原生 `CouiTopAppBar`/`CouiSmallTopAppBar` 内置的 `BarClipShape`
  *   自行处理 24dp 凝光渐隐溢出，避免外层 `clipToBounds()` 与额外 `Spacer` 撑高 `topPadding`。
  */
@@ -87,10 +89,11 @@ fun BlurredTopBarBox(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .textureBlur(
+                    .progressiveTextureBlur(
                         backdrop = backdrop.delegate,
                         shape = RectangleShape,
                         blurRadius = 25f,
+                        gradient = ProgressiveBlur.Top,
                         colors = BlurDefaults.blurColors(
                             blendColors = listOf(
                                 BlendColorEntry(color = surfaceColor.copy(alpha = 0.8f)),

@@ -26,7 +26,7 @@
 
 | 入口 | Android | iOS | 写回能力 |
 | --- | --- | --- | --- |
-| 应用内相册 | 自建自适应列数相册网格（**默认**，`GridCells.Adaptive(112.dp)`，手机 3 列、平板/横屏自动增列，设置可切换），直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | —（iOS 仅 PHPicker） | 持有真实引用；能力取决于格式（见 4.1） |
+| 应用内相册 | 自建自适应列数相册网格（**默认**，`GridCells.Adaptive(104.dp)`，360dp 手机 3 列、平板/横屏自动增列，设置可切换；动态照片左上角显示光环角标（中心圆环 + 18 点外圈）），直接查 `MediaStore` 拿真实可写 URI（Coil 3 加载缩略图） | —（iOS 仅 PHPicker） | 持有真实引用；能力取决于格式（见 4.1） |
 | 系统文件选择器 | SAF `OpenMultipleDocuments`（设置可选） | 不支持 | `media.documents` URI 可还原为 MediaStore URI 按需授权原地写，否则仅存为新图 |
 | 系统照片选择器 | Android Photo Picker（设置可选） | 系统 `PHPickerViewController`，取 `assetIdentifier` | 只读 URI，**只允许存为新图** |
 | 系统照片分享菜单 | `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`image/*`），`MainActivity` 接收 URI 列表 | 轻量 Swift `Share Extension` 拷入 App Group，`exifbox://import` 拉起主 App | 来源无相册关联时 `canModifyOriginal=false`，**只允许存为新图** |
@@ -73,7 +73,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 - **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。写权限按保存方式申请：Android 8/9 的「存为新图」同样需要 `WRITE_EXTERNAL_STORAGE`。
 - **存为新图**：字节拷贝 + 容器级元数据改写，`IS_PENDING` 原子入库（Android）/ `PHAssetCreationRequest` 入库（iOS）；可选「删除原图」二次确认（未实现）。
 - **撤销修改**：每次「修改原图」前保存完整原始元数据快照，同时记录本次补丁实际动到的字段分组（`restoreScopes`）、精确标签集（`restoreTags`）与「定位是否可读」（`locationReadable`）；撤销只恢复这些字段——只改时间不会改写相册日期，只改定位不会因为读不到 GPS 就清空原图定位。批量写入按张记录结果，中途取消或后台时间将尽时已完成的照片仍进历史并落盘，未写入的照片留在选区避免重复写。已通过 `HistoryStore` 原子 JSON 持久化（Android 私有目录 / iOS Application Support），保留最近 **100 批次或 30 天**（`HistoryRetentionPolicy`）。
-- **动态照片导出为静态照片**：单选动态照片（Android Motion Photo / iOS Live Photo）时，在照片编辑页底部提供独立操作入口，无损生成静态照片副本（`*_static.jpg` 或原始静态帧），不修改原图也不清空当前未保存的 EXIF 草稿；Android 支持 JPEG 容器（Google v1/v2、三星 SEFT，保留 Ultra HDR Gainmap），HEIC/RAW 返回明确错误码。
+- **动态照片导出为静态照片**：单选动态照片（Android Motion Photo / iOS Live Photo）时，在照片编辑页底部提供独立操作入口（副标题「另存为新图」，点击直接导出；存在未保存的 EXIF 草稿时先 Toast 提示导出基于原图、不含未保存修改，不弹确认框），无损生成静态照片副本（`*_static.jpg` 或原始静态帧），不修改原图也不清空当前未保存的 EXIF 草稿；Android JPEG 直接修补 APP1 XMP 段（Google v1/v2、三星 SEFT），零重编码保留 EXIF 私有标签（如小米徕卡参数）、MakerNote、ICC 与 Ultra HDR Gainmap；HEIC/RAW 返回明确错误码。
 
 ## 3. 架构
 
@@ -110,7 +110,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 - 三套 UI 引擎共用同一套页面代码：`Miuix 0.9.5-rc06`（默认）、`Material 3 Expressive`（`org.jetbrains.compose.material3:material3:1.13.0` + `com.materialkolor:material-color-utilities:6.1.0`）与 `COUI 2.2.0`（`coui-ui` + `coui-preference` + `coui-blur`）。版本统一登记在 `libs.versions.toml`。
 - `ExifBoxTheme(appearance)` 是唯一主题入口：Material 挂 `MaterialExpressiveTheme` + `MotionScheme.expressive()`，COUI 挂真实 `COUITheme`，两者均把 `colorScheme` / 排版 / `LocalIndication` / `LocalOverscrollFactory` 桥接给 `MiuixTheme`；三套引擎共享统一的 Monet 开关、动态颜色、9 档色彩风格与 2 档色彩规范（2021 / 2025）。
 - 所有页面只面向 `ui/theme/AppComponents.kt` 的 `App*` 组件；风格由 `LocalThemeStyle` 决定，不在页面里判断平台或 SDK 版本。
-- 材质：顶栏使用 coui-blur 的 `TopAppBarGlow`（凝光：backdrop 模糊 + 渐变底色）；对话框使用 `materialStroke` 材质描边。**窗口级毛玻璃需要 `OverlayDialog` + `CouiScaffold` 宿主，当前不做**——对话框保持实心面板，这是明确的产品边界。
+- 材质：Miuix 顶栏使用 miuix-blur 的 `progressiveTextureBlur`（`ProgressiveBlur.Top` 渐进模糊）；COUI 顶栏使用 coui-blur 的 `TopAppBarGlow`（凝光：backdrop 模糊 + 渐变底色）；对话框使用 `materialStroke` 材质描边。**窗口级毛玻璃需要 `OverlayDialog` + `CouiScaffold` 宿主，当前不做**——对话框保持实心面板，这是明确的产品边界。
 - `coui-blur` 的 AAR minSdk 是 33，通过 `tools:overrideLibrary` 放行；能力由 `isCouiMaterialSupported()` 守卫（Android 13+ 且 RuntimeShader 可用），低版本/不支持时自动回退纯色顶栏与对话框。
 - 导航框架仍由 `miuix-nav` 提供（COUI / Material 都没有 nav 模块），但**转场按主题选择**：`rememberThemeRouteTransition()` 在 COUI 下用 `app/ThemeTransitions.kt` 的 `CouiRouteTransition`（新页整页滑入、不缩放；被覆盖页只做 1/4 宽度视差、不加 alpha；程序化转场 300ms `COUIMoveEaseEasing` tween），Material 下用 `MaterialRouteTransition`（fade-through：新页自下方 12dp 淡入 + 0.92→1 放大，被覆盖页不动；时长/曲线取自主题的 `MotionScheme.expressive().defaultSpatialSpec()`），Miuix 仍用 `NavTransitions.MiuixDefault`；预测性返回与返回手势仍走 miuix-nav。转场圆角由 `NavDisplayEffects` 统一处理：半径跟随设备屏幕圆角（`rememberNavSystemCornerRadius()`），集合按几何选择（滑入用 `Leading`、缩放卡片用 `All`），只在动画过程中裁剪。
 - 代价：三套 UI 库使 Debug APK 约为 21 MB；升级任一 UI 库都需双端真机回归。
@@ -133,7 +133,7 @@ exifbox/
 │       │   ├── domain/                         # PlatformExifRepository / HistoryStore / BackgroundTaskGuard / SaveErrorCodes
 │       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser / BatchTimePlanner / SavePlanner / MotionPhotoStripper
 │       │   └── ui/                             # components / home / picker / workbench / sheets / rawtags / history / settings / about
-│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 29 个测试类 / 219 用例（含 androidHostTest）
+│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 29 个测试类 / 224 用例（含 androidHostTest）
 │       ├── androidMain/kotlin/com/fmyron/exifbox/    # platform / picker / ui/components
 │       └── iosMain/kotlin/com/fmyron/exifbox/        # MainViewController / platform / picker / share
 ├── iosApp/

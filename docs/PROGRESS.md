@@ -1,12 +1,12 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-16 的源码检查与本地构建验证：**单测 221/221 通过（29 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；`compileKotlinIosArm64` / `compileTestKotlinIosArm64` 已在本地通过（仅 klib 编译，未链接）；iOS 链接、真机写回/动态照片导出/后台保活仍待 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-21 的源码检查与本地构建验证：**单测 224/224 通过（29 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；`compileKotlinIosArm64` / `compileTestKotlinIosArm64` 已在本地通过（仅 klib 编译，未链接）；iOS 链接、真机写回/动态照片导出/后台保活仍待 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 29 个测试类、221 个用例全部通过（2026-12-16，JDK 21） |
+| `:composeApp:testAndroidHostTest` | 通过 | 29 个测试类、224 个用例全部通过（2026-12-21，JDK 21） |
 | `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk` |
 | `:composeApp:compileKotlinIosArm64` | 通过 | 2026-12-16 本地通过（含 `compileTestKotlinIosArm64`，均为 klib 编译；未链接，iOS 链接/真机需 macOS） |
 | iOS 链接与真机 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW |
@@ -69,7 +69,7 @@
   - 失败项保持原 bundle、成功项移出选区，部分失败时不再整批 `readMetadata`，避免多余的磁盘/iCloud I/O。
   - `inPlaceDisableReason()` 统一给出「修改原图」被禁用的具体原因（只读来源/格式、动态照片全清、iOS 非时间定位编辑），保存弹窗直接展示。
 - **Android**：
-  - 自建自适应列数相册网格（`GridCells.Adaptive(112.dp)`，手机 3 列、平板/横屏自动增列；`MediaStore` 真实 URI + Coil 3 384px 缩略图），三档读权限（`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`≤32 / `ACCESS_MEDIA_LOCATION`）。
+  - 自建自适应列数相册网格（`GridCells.Adaptive(104.dp)`，360dp 手机 3 列、平板/横屏自动增列；动态/实况照片左上角带光环角标（中心圆环 + 18 点外圈）；`MediaStore` 真实 URI + Coil 3 384px 缩略图），三档读权限（`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`≤32 / `ACCESS_MEDIA_LOCATION`）。
   - `ExifInterface` 结构化与原始 Tag 读取；`setRequireOriginal` 保留 GPS 原值。
   - 原地写：`openFileDescriptor("rw")`；API 30+ `createWriteRequest`、API 29 `RecoverableSecurityException` 重试；写后同步 `DATE_TAKEN` / `DATE_MODIFIED` / `lastModified`。
   - 另存新图：字节拷贝到临时文件 → 改元数据 → `IS_PENDING=1` 插入 → 写流 → `IS_PENDING=0`；失败删除占位记录。
@@ -85,7 +85,7 @@
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
 - **中文 EXIF（2026-12-05）**：读路径按 `UTF-8 → UTF-16 → GB18030` 探测解码（XMP 同样走字节），`UserComment` 先剥 8 字节字符集头；写入时用反射把 STRING 条目替换为 UTF-8 字节。作者/软件/XMP 里的中文不再显示成 `??????`（见 LEARNINGS B8）。
-- **照片查看器与顶栏模糊（2026-12-05）**：全屏查看器支持双击/双指缩放与翻页，手机编辑页缩略图可点开；8 个页面顶栏统一 `BlurredTopBarBox` 毛玻璃（`isRuntimeShaderSupported()` 守卫，见 LEARNINGS A13）；设置页新增界面风格、主题明暗、模糊、预测性返回开关。
+- **照片查看器与顶栏模糊（2026-12-05，2026-12-20 升级）**：全屏查看器支持双击/双指缩放与翻页，手机编辑页缩略图可点开；8 个页面顶栏统一 `BlurredTopBarBox` 毛玻璃（Miuix 已切为 `progressiveTextureBlur` + `ProgressiveBlur.Top` 渐进模糊，`isRuntimeShaderSupported()` 守卫，见 LEARNINGS A13）；Miuix `AppToolbarTextButton` 改为透明紧凑样式，返回/编辑页/克隆页顶栏图标禁用态统一 `disabledOnSurface`；设置页新增界面风格、主题明暗、模糊、预测性返回开关。
 - **内置选择器分页与权限降级（2026-12-05）**：相册按页增量加载（`PlatformGallerySource.DEFAULT_PAGE_SIZE`，滚到底自动续页，没有总量上限），文件夹清单通过 `loadGalleryFolders()` 向 MediaStore 全量查询并显示张数，选中后按 `bucketId` 重新分页；分页/合并/文件夹拼接抽到 `GalleryPaging` 并有单测；支持 Android 14 部分授权（`READ_MEDIA_VISUAL_USER_SELECTED`）；权限被永久拒绝时给出「去设置」入口。
 - **移除时区编辑能力（2026-12-05）**：产品决定不提供时区修改，`MetadataPatch.newOffsetTime`、`BatchTimePlan.offsetTime`、`COMMON_OFFSETS`、时间弹窗偏移列与两端 `OffsetTime*` 写入全部删除；`OffsetTime*` 只读，换算统一用 `currentUtcOffsetMinutes()`（设备当前时区），文件名时间戳解析也用它。
 - **克隆 EXIF（2026-12-05）**：照片编辑页菜单首位新增「克隆 EXIF」二级页（`CloneExifScreen` + `ExifClonePlanner`），支持选择目标照片（校验不能与原照片相同，展示可读路径）、按项懒加载 EXIF 勾选列表（默认全选、勾选状态上提至 Controller 防丢失，自动排除方向/色彩空间/宽高/XMP/时区，位置项注明仅经纬度）、顶栏对勾应用；原图克隆前落盘快照进 `historyBatches` 并在历史页带「克隆」小字标签支持一键撤销；iOS 端仅时间/位置克隆放开原地快速写入。
@@ -114,7 +114,7 @@
 
 - **Miuix 处于 rc**：`WindowBottomSheet`、`NavDisplay`、`NumberPicker` 的 API 与行为可能在升级时变化，升级需逐屏回归。
 - **单测覆盖不到写回**：权限、MediaStore、PhotoKit 全部靠真机；模拟器结果不可信。
-- **Motion Photo**：已实现无损导出静态照片（Android JPEG 兼容 Google v1/v2 与三星 SEFT 并保留 Ultra HDR Gainmap；iOS Live Photo 仅导出原始静态帧，Android HEIC 暂不支持）；改写元数据另存时尾部视频流完整性与各厂商动态照片样本导出均待真机验证。
+- **Motion Photo**：已实现无损导出静态照片（编辑页底部副标题「另存为新图」，点击直接导出不弹确认框；Android JPEG 直接单遍修补 APP1 XMP 段并等长空格填充，保留 EXIF APP1 私有标签如小米 `0x9999 XiaomiSettings`/`0x9a00 XiaomiModel`、MakerNote、ICC 与 Ultra HDR Gainmap；内置选择器通过有界并发探测在左上角展示动态照片光环角标；iOS Live Photo 仅导出原始静态帧，Android HEIC 暂不支持）；改写元数据另存时尾部视频流完整性与各厂商动态照片样本导出均待真机验证。
 - **不提供时区编辑**：`OffsetTime*` 只读，改时间后相册排序按设备当前时区换算；跨时区照片仍可能有偏移，用户只能通过改「拍摄时间」本身来补偿（产品决定，见变更记录）。
 - **相册分页**：API 30+ 走 `queryArgs` 的 `QUERY_ARG_LIMIT/OFFSET` 服务端分页（不支持时自动回退游标切片，见 LEARNINGS C10）；两条路径都按「行位置」跳过，`GalleryPaging.nextOffset` 以原始页大小推进而不是去重后的张数。**已知边界**：翻页期间如果前面已加载的照片被删除，后续行整体上移，下一页会跳过一张（`distinctBy` 只能去重、补不回被跳过的照片）；彻底解决要做 `DATE_TAKEN + _ID` 键集分页，作为后续优化项。真机（HyperOS / AOSP 各一）需确认翻页不重复、不跳张。
 - **iOS 能力落差**：非时间/定位编辑已在保存方式里前置禁用「修改原图」，但写入历史仍只能撤销时间与定位（PhotoKit 能力所限）。
@@ -223,3 +223,5 @@
 - 2026-12-16：**升级 Miuix 至 `0.9.5-rc06`、COUI 至 `2.2.0`**——`gradle/libs.versions.toml` 升级 `miuix = "0.9.5-rc06"` 与 `coui = "2.2.0"`，无代码破坏性改动（`BlurredBar.kt` 已使用 `rememberLayerBackdrop(backgroundColor = ...)`）；同步更新 `docs/{CONVENTIONS,PROJECT,PROGRESS}.md` 版本记录。依据：`:composeApp:testAndroidHostTest` **206/206**（28 类）+ `:androidApp:assembleDebug` 通过；COUI 2.2.0 深色风格（DarkStyle）底色衔接与滚动阴影外溢待真机复核。
 - 2026-12-16：**新增「动态照片导出为静态照片」无损独立操作**——① 领域层新增纯 Kotlin `MotionPhotoStripper`（流式随机访问 + 64 KiB 分块扫描，兼容 Google Motion Photo v2 `Container:Directory`、Google MicroVideo v1 `GCamera:MicroVideoOffset` 与三星 `MotionPhoto_Data`+`SEFT`，校验 MP4 `ftyp` 与 JPEG EOI，剥离尾部视频与动态照片 XMP 属性/条目同时保留 Ultra HDR Gainmap；排除 `MotionPhoto="0"`/`MicroVideo="0"` 误判）；② `PlatformExifRepository` 新增 `exportStaticPhoto(asset)`，`SaveErrorCodes` 新增 `NOT_MOTION_PHOTO` / `MOTION_PHOTO_EXPORT_UNSUPPORTED`；③ Android 侧 `readMetadata` 补 O(1) 尾部 2048 字节三星标记探测，`exportStaticPhoto` 拒绝 RAW/HEIC、流式拷贝静态前缀并清理 XMP 后经 MediaStore `IS_PENDING` 写入 `*_static.jpg`（保留 `DATE_TAKEN`/`DATE_MODIFIED`，不修改原图）；④ iOS 侧 `exportStaticPhoto` 实时校验 `PHAssetMediaSubtypePhotoLive` 并提取原始静态帧字节写入相册（保留 HEIC/JPEG、HDR、EXIF、拍摄时间与位置，不含配对 `.mov`）；⑤ 编辑页 `PhotoEditorScreen` 底部新增独立操作卡片与 `ExportStaticPhotoDialog`（仅单选动态/实况照片时展示，导出走 `SaveMode.SAVE_AS_NEW` 权限申请、保留未保存 EXIF 草稿并透传警告 Toast），中英文文案同步补齐。依据：新增 `MotionPhotoStripperTest`(10) 与 `ExifEditorControllerTest`(3)，`:composeApp:testAndroidHostTest` **219/219**（29 类）+ `:androidApp:assembleDebug` 通过；iOS 编译与多厂商动态照片真机样本导出待验证。
 - 2026-12-16：**修复历史落盘与静态导出的审查遗留**——① iOS `IosHistoryStore.saveBatches` 不再把 `HistoryCodec.encode` 的结果 `as NSString`（K/N 上会报「This cast can never succeed」并在运行时 CCE，历史从未写成功）：改用 UTF-8 字节经 `NSData.dataWithBytes` + `writeToFile`（空内容传 null/0），`excludeFromBackup` 的 `runCatching` 改 try/catch。② 导出静态照片的提交段收进 `withContext(NonCancellable)`：仓储调用与成功/失败状态、Toast 写回整体不可取消，避免已落库却显示失败/卡在进行中而重试产生重复副本；新增 `cancelledScopeStillPublishesCommittedExportResult`。③ `WorkbenchUiState.canExportStaticPhoto` 与平台能力对齐：RAW 一律隐藏，Android 隐藏 HEIC 动态照片（iOS HEIC Live Photo 保留）；新增 `platform/PlatformInfo`（common expect + 双端 actual `isAndroidPlatform`）与 `WorkbenchStateTest` 用例。④ Android 优化：三星 SEFT 尾部探测只对 JPEG 做（不再为 PNG/WebP 打开描述符）；静态导出直接写 MediaStore 目标流，并在已写入项的文件描述符上原位清 XMP，去掉 `outputTemp` 临时文件与一次整段缓存拷贝。⑤ 文档同步：AGENTS.md / README.md 版本改为 Miuix 0.9.5-rc06、COUI 2.2.0；PROGRESS 顶部状态与验证表更新。依据：`:composeApp:testAndroidHostTest` **221/221**（29 类）+ `:androidApp:assembleDebug` + `:composeApp:compileKotlinIosArm64` + `:composeApp:compileTestKotlinIosArm64` 通过；iOS 运行时（历史写入）与 Android 真机导出待验证。
+- 2026-12-21：**补齐静态导出 XMP 等长替换边界并恢复未保存提示**——① `MotionPhotoStripper.buildPatchedXmpApp1Segment` 增加等长上界：清理后 UTF-8 字节数超过原 XMP（例如原 XMP 含非法 UTF-8，解码后替换成 3 字节 U+FFFD）时返回 null，不再产出会移动后续段偏移的更长段；补单测 `rejectsPatchedXmpSegmentWhenCleanedTextWouldGrowBeyondOriginalLength`。② `AndroidExifRepository.exportStaticPhoto` 写出前校验补丁段与 `segmentTotalLength` 等长且位于 `staticJpegLength` 内，不满足（含 XMP 段超出静态图范围）时回退原样复制并置 `exportStaticXmpWarning`，不再静默保留动态 XMP 标记。③ 恢复未保存修改提示：新增 `exportStaticPendingChangesHint` 中/英文案，`exportStaticPhoto()` 在 `hasPendingChanges` 时先 Toast「提示：导出基于原图，不含当前未保存的 EXIF 修改」，仍保持单击直接导出；控制器测试更新并新增无草稿不提示用例。④ 文档同步 PROJECT 导出说明与计数。依据：`:composeApp:testAndroidHostTest` **224/224**（29 类）+ `:androidApp:assembleDebug` + `:composeApp:compileKotlinIosArm64` + `:composeApp:compileTestKotlinIosArm64` 通过；iOS 运行时与 Android 真机导出仍待验证。
+- 2026-12-21：**相册动态照片角标图标重设计**——`MaterialRoundedIcons.MotionPhoto` 由「外环 + 内环 + 中心实心点」改为「中心圆环 + 18 点外圈」光环（24dp 标准网格：圆环中线半径 5.8、线宽 2.0，外圈 18 点半径 1.0、圆心圆半径 10.4，90° 起每 20° 一个），比例对齐 MIUI 相册动态照片标识；网格角标底板仍为 22dp 黑色 58% 圆形、图标 14dp 白色 tint。同步更新 PROGRESS/PROJECT 的「圆环角标」措辞为「光环角标（中心圆环 + 18 点外圈）」。依据：`:composeApp:testAndroidHostTest` **224/224**（29 类）+ `:androidApp:assembleDebug` 通过；真机视觉待确认。

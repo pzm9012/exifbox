@@ -35,7 +35,6 @@ import com.fmyron.exifbox.ui.settings.PhotoPickerOptions
 import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
 import com.fmyron.exifbox.ui.settings.SettingsScreen
 import com.fmyron.exifbox.ui.sheets.DiscardChangesDialog
-import com.fmyron.exifbox.ui.sheets.ExportStaticPhotoDialog
 import com.fmyron.exifbox.ui.sheets.WelcomeDialog
 import com.fmyron.exifbox.ui.sheets.LocationEditDialog
 import com.fmyron.exifbox.ui.sheets.PrivacyCleanDialog
@@ -334,7 +333,7 @@ fun ExifEditorApp(
                                     photoPicker?.openWithOtherApp(asset)
                                 }
                             },
-                            onRequestExportStaticPhoto = controller::openExportStaticDialog,
+                            onRequestExportStaticPhoto = controller::exportStaticPhoto,
                             onOpenSettings = { pushUnique(EditorRoute.Settings) },
                         )
                     }
@@ -612,13 +611,6 @@ fun ExifEditorApp(
                 } else {
                     null
                 },
-            )
-
-            ExportStaticPhotoDialog(
-                show = state.showExportStaticDialog,
-                hasPendingChanges = state.hasPendingChanges,
-                onCancel = controller::dismissExportStaticDialog,
-                onConfirm = controller::confirmExportStaticPhoto,
             )
 
             DiscardChangesDialog(

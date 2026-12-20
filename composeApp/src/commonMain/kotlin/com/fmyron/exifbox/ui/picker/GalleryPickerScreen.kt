@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -63,6 +64,8 @@ import com.fmyron.exifbox.ui.theme.AppTextButton
 import com.fmyron.exifbox.ui.theme.AppToolbarTextButton
 import com.fmyron.exifbox.ui.theme.AppOverlayDropdownPreference
 import com.fmyron.exifbox.ui.theme.AppScaffold
+import com.fmyron.exifbox.ui.theme.MaterialRoundedIcons
+import top.yukonga.miuix.kmp.basic.Icon
 import com.fmyron.exifbox.ui.theme.AppTopAppBar
 import com.fmyron.exifbox.ui.theme.appOverScrollVertical
 import com.fmyron.exifbox.ui.theme.rememberAppOverscrollEffect
@@ -413,6 +416,7 @@ fun GalleryPickerScreen(
                     GalleryGridTile(
                         asset = asset,
                         selectionOrder = if (isSelected) selectionIndex + 1 else null,
+                        detectLiveOrMotionPhoto = gallerySource::detectLiveOrMotionPhoto,
                         onToggleSelect = {
                             selectedAssets = if (isSelected) {
                                 selectedAssets.filterNot { it.id == asset.id }
@@ -711,12 +715,21 @@ private fun PermissionPromptAppCard(
 private fun GalleryGridTile(
     asset: PhotoAssetRef,
     selectionOrder: Int?,
+    detectLiveOrMotionPhoto: suspend (PhotoAssetRef) -> Boolean,
     onToggleSelect: () -> Unit,
     onPreview: () -> Unit,
 ) {
     val isSelected = selectionOrder != null
     val extBadge = asset.fileName.substringAfterLast('.', "").uppercase()
         .takeIf { it in setOf("HEIC", "HEIF", "DNG", "ARW", "CR2", "CR3", "NEF", "PNG", "WEBP") }
+    val isMotionPhoto by produceState(
+        initialValue = asset.isLiveOrMotionPhoto,
+        key1 = asset.id,
+    ) {
+        if (!asset.isLiveOrMotionPhoto) {
+            value = detectLiveOrMotionPhoto(asset)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -739,6 +752,25 @@ private fun GalleryGridTile(
             asset = asset,
             modifier = Modifier.fillMaxSize(),
         )
+
+        if (isMotionPhoto) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.58f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MaterialRoundedIcons.MotionPhoto,
+                    contentDescription = strings().sectionMotionPhoto,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
 
         if (extBadge != null) {
             Box(

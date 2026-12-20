@@ -72,6 +72,13 @@ object ImageFormatCatalog {
         return mime in HEIC_MIME_TYPES || ext in HEIC_EXTENSIONS
     }
 
+    fun isJpegFormat(mimeType: String, fileName: String): Boolean {
+        val mime = mimeType.lowercase()
+        if (mime == "image/jpeg" || mime == "image/jpg") return true
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return ext == "jpg" || ext == "jpeg"
+    }
+
     fun isInPlaceWritableFormat(mimeType: String, fileName: String): Boolean {
         if (isRawFormat(mimeType, fileName) || isHeicFormat(mimeType, fileName)) return false
         return mimeType.lowercase() in INPLACE_WRITABLE_MIMES

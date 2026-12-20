@@ -30,6 +30,18 @@ sealed interface MotionPhotoStripResult {
     data object InvalidPayload : MotionPhotoStripResult
 }
 
+/** JPEG 文件内定位到的标准 XMP APP1 段（`http://ns.adobe.com/xap/1.0/\u0000`）。 */
+data class JpegXmpSegment(
+    /** 该 APP1 段在文件中的起始偏移（指向 `0xFF 0xE1`）。 */
+    val segmentStart: Long,
+    /** 该 APP1 段总字节数（含 2 字节标记 + 2 字节长度 + 29 字节命名空间头 + XMP 载荷）。 */
+    val segmentTotalLength: Int,
+    /** 段内 XMP 原始字节数（不含 29 字节 XMP 命名空间头）。 */
+    val xmpByteLength: Int,
+    /** 解码后的 UTF-8 XMP 文本。 */
+    val xmp: String,
+)
+
 /**
  * Android JPEG 动态照片无损静态化工具（纯 Kotlin，commonMain 跨平台可测）。
  *
@@ -43,8 +55,10 @@ sealed interface MotionPhotoStripResult {
 object MotionPhotoStripper {
 
     private val SAMSUNG_MARKER = "MotionPhoto_Data".encodeToByteArray()
+    private val XMP_APP1_HEADER = "http://ns.adobe.com/xap/1.0/\u0000".encodeToByteArray()
     private const val MAX_PADDING_BEFORE_MP4 = 64
     private const val DEFAULT_SCAN_CHUNK_BYTES = 64 * 1024
+    private const val MAX_JPEG_HEADER_SEGMENTS = 256
 
     private val MOTION_PHOTO_XMP_PROPERTIES: Set<String> = setOf(
         "MotionPhoto",
@@ -93,6 +107,139 @@ object MotionPhotoStripper {
         } else {
             "${originalName}_static.jpg"
         }
+    }
+
+    /** 内存字节数组便捷入口：定位 JPEG 标准 XMP APP1 段。 */
+    fun findJpegXmpSegment(bytes: ByteArray): JpegXmpSegment? =
+        findJpegXmpSegment(
+            fileSize = bytes.size.toLong(),
+            readRange = { offset, length ->
+                val start = offset.toInt().coerceIn(0, bytes.size)
+                val end = (start + length).coerceIn(start, bytes.size)
+                bytes.copyOfRange(start, end)
+            },
+        )
+
+    /**
+     * 按 JPEG 段表顺序遍历至 SOS (`0xFF 0xDA`)，定位标准 XMP APP1 段（`http://ns.adobe.com/xap/1.0/\0`）。
+     *
+     * 用途：
+     * 1. 内置相册选择器异步探测动态照片时，仅按段跳过 EXIF/ICC，O(段数) 极速读取 XMP；
+     * 2. 静态导出时直接段级原地替换 XMP，完全不经过 `ExifInterface.saveAttributes()`，
+     *    避免重写 EXIF APP1 导致厂商私有标签（如小米 `0x9999` XiaomiSettings 徕卡经典/生动信息）丢失。
+     */
+    fun findJpegXmpSegment(
+        fileSize: Long,
+        readRange: (offset: Long, length: Int) -> ByteArray,
+    ): JpegXmpSegment? {
+        if (fileSize < 4L) return null
+        val soi = readRange(0L, 2)
+        if (soi.size < 2 || soi[0] != 0xFF.toByte() || soi[1] != 0xD8.toByte()) return null
+
+        var offset = 2L
+        var segmentsVisited = 0
+        while (offset + 2L <= fileSize && segmentsVisited < MAX_JPEG_HEADER_SEGMENTS) {
+            segmentsVisited += 1
+            // 跳过可能的 0xFF 填充字节
+            var markerOffset = offset
+            var markerByte = 0
+            while (markerOffset < fileSize) {
+                val b = readRange(markerOffset, 1)
+                if (b.isEmpty()) return null
+                val v = b[0].toInt() and 0xFF
+                if (v != 0xFF) return null
+                // 连续 0xFF 之后跟非 0xFF 即为标记字节
+                var nextPos = markerOffset + 1L
+                while (nextPos < fileSize) {
+                    val nb = readRange(nextPos, 1)
+                    if (nb.isEmpty()) return null
+                    val nv = nb[0].toInt() and 0xFF
+                    if (nv != 0xFF) {
+                        markerOffset = nextPos - 1L
+                        markerByte = nv
+                        break
+                    }
+                    nextPos += 1L
+                }
+                break
+            }
+            if (markerByte == 0) return null
+            // 到达扫描数据 (SOS) 或图像结束 (EOI) 即停止
+            if (markerByte == 0xDA || markerByte == 0xD9) return null
+            // 无长度字段的独立标记（RST0..7, SOI, TEM）
+            if (markerByte == 0x01 || markerByte == 0xD8 || markerByte in 0xD0..0xD7) {
+                offset = markerOffset + 2L
+                continue
+            }
+
+            val lenBytes = readRange(markerOffset + 2L, 2)
+            if (lenBytes.size < 2) return null
+            val segLen = ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
+            if (segLen < 2) return null
+            val totalLen = 2 + segLen
+            if (markerOffset + totalLen > fileSize) return null
+
+            if (markerByte == 0xE1 && segLen >= 2 + XMP_APP1_HEADER.size) {
+                val sig = readRange(markerOffset + 4L, XMP_APP1_HEADER.size)
+                if (sig.contentEquals(XMP_APP1_HEADER)) {
+                    val xmpLen = segLen - 2 - XMP_APP1_HEADER.size
+                    val xmpBytes = readRange(markerOffset + 4L + XMP_APP1_HEADER.size, xmpLen)
+                    if (xmpBytes.size == xmpLen) {
+                        return JpegXmpSegment(
+                            segmentStart = markerOffset,
+                            segmentTotalLength = totalLen,
+                            xmpByteLength = xmpLen,
+                            xmp = xmpBytes.decodeToString(),
+                        )
+                    }
+                    return null
+                }
+            }
+            offset = markerOffset + totalLen
+        }
+        return null
+    }
+
+    /**
+     * 将清理后的 XMP 打包为标准 JPEG APP1 段字节。
+     *
+     * 若提供 [targetXmpByteLength]：清理后更短时按 Adobe XMP 规范补空格保持与原段完全等长，
+     * 这样文件内所有后续段偏移（如 Ultra HDR MPF `APP2`、厂商私有段）零位移；
+     * 清理后反而更长（如原 XMP 含非法 UTF-8 被替换成 3 字节 U+FFFD）则返回 null，
+     * 由调用方告警并降级为原样复制，绝不写出会移动后续段偏移的更长段。
+     */
+    fun buildPatchedXmpApp1Segment(
+        cleanedXmp: String,
+        targetXmpByteLength: Int? = null,
+    ): ByteArray? {
+        var xmpBytes = cleanedXmp.encodeToByteArray()
+        if (targetXmpByteLength != null) {
+            // 清理后反而变长（典型：原 XMP 含非法 UTF-8，decodeToString 替换为 3 字节 U+FFFD）：
+            // 无法等长替换，返回 null 让调用方降级告警，绝不能写出移动后续段偏移的更长段。
+            if (xmpBytes.size > targetXmpByteLength) return null
+            if (xmpBytes.size < targetXmpByteLength) {
+                val padCount = targetXmpByteLength - xmpBytes.size
+                val padding = " ".repeat(padCount)
+                val endPacketIdx = cleanedXmp.lastIndexOf("<?xpacket end=", ignoreCase = true)
+                val paddedText = if (endPacketIdx >= 0) {
+                    cleanedXmp.substring(0, endPacketIdx) + padding + cleanedXmp.substring(endPacketIdx)
+                } else {
+                    cleanedXmp + padding
+                }
+                xmpBytes = paddedText.encodeToByteArray()
+            }
+        }
+        val segLen = 2 + XMP_APP1_HEADER.size + xmpBytes.size
+        if (segLen > 0xFFFF) return null
+
+        val out = ByteArray(2 + segLen)
+        out[0] = 0xFF.toByte()
+        out[1] = 0xE1.toByte()
+        out[2] = ((segLen ushr 8) and 0xFF).toByte()
+        out[3] = (segLen and 0xFF).toByte()
+        XMP_APP1_HEADER.copyInto(out, destinationOffset = 4)
+        xmpBytes.copyInto(out, destinationOffset = 4 + XMP_APP1_HEADER.size)
+        return out
     }
 
     /** 内存字节数组便捷入口（供单元测试与小文件调用）。 */

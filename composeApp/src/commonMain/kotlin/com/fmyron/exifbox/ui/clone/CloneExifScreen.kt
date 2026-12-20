@@ -122,7 +122,7 @@ fun CloneExifScreen(
                                 tint = if (canApply) {
                                     MiuixTheme.colorScheme.onSurface
                                 } else {
-                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    MiuixTheme.colorScheme.disabledOnSurface
                                 },
                             )
                         }

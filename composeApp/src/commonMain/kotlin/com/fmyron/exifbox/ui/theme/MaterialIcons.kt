@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Material Icons Rounded（24dp 标准网格）轻量内置矢量集。
@@ -420,6 +423,35 @@ internal object MaterialRoundedIcons {
                 lineToRelative(4.89f, -4.89f)
                 curveToRelative(0.38f, -0.38f, 0.38f, -1.02f, 0f, -1.4f)
                 close()
+            }
+        }
+    }
+
+    /** 动态/实况照片光环角标图标（24dp 标准网格，参考 MIUI 相册：中心圆环 + 18 点外圈）。 */
+    val MotionPhoto: ImageVector by lazy {
+        materialIcon("Rounded.MotionPhoto") {
+            // 中心圆环（中线 r=5.8, 线宽 2.0, 外 6.8 / 内 4.8）
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.0f,
+            ) {
+                moveTo(17.8f, 12f)
+                arcTo(5.8f, 5.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 6.2f, 12f)
+                arcTo(5.8f, 5.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 17.8f, 12f)
+                close()
+            }
+            // 外圈 18 个圆点（点半径 1.0, 圆心圆半径 10.4, 90° 起每 20° 一个）
+            path(fill = SolidColor(Color.Black)) {
+                val dotRadius = 1.0f
+                for (index in 0 until 18) {
+                    val angle = PI / 2.0 + index * (2.0 * PI / 18.0)
+                    val centerX = 12f + 10.4f * cos(angle).toFloat()
+                    val centerY = 12f + 10.4f * sin(angle).toFloat()
+                    moveTo(centerX + dotRadius, centerY)
+                    arcTo(dotRadius, dotRadius, 0f, isMoreThanHalf = false, isPositiveArc = true, centerX - dotRadius, centerY)
+                    arcTo(dotRadius, dotRadius, 0f, isMoreThanHalf = false, isPositiveArc = true, centerX + dotRadius, centerY)
+                    close()
+                }
             }
         }
     }

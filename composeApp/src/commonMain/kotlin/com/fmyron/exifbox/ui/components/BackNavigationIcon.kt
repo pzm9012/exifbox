@@ -34,7 +34,11 @@ fun BackNavigationIcon(
             Icon(
                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
                 contentDescription = contentDescription,
-                tint = MiuixTheme.colorScheme.onSurface,
+                tint = if (enabled) {
+                    MiuixTheme.colorScheme.onSurface
+                } else {
+                    MiuixTheme.colorScheme.disabledOnSurface
+                },
             )
         }
     }

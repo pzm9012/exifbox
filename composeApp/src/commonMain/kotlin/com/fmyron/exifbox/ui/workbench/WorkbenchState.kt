@@ -64,7 +64,6 @@ data class WorkbenchUiState(
     val showSoftwareDialog: Boolean = false,
     val showPrivacySheet: Boolean = false,
     val showSaveSheet: Boolean = false,
-    val showExportStaticDialog: Boolean = false,
     val selectedPrivacyOptions: Set<PrivacyCleanOption> = DEFAULT_PRIVACY_OPTIONS,
     val isProcessing: Boolean = false,
     val cloudDownloadProgress: Float? = null,

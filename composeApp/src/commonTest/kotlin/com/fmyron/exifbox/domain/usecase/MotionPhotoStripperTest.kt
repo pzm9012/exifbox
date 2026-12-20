@@ -5,6 +5,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MotionPhotoStripperTest {
@@ -264,6 +265,80 @@ class MotionPhotoStripperTest {
 
         val fakeHeic = byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte())
         assertIs<MotionPhotoStripResult.NotJpeg>(MotionPhotoStripper.inspectJpeg(fakeHeic, null))
+    }
+
+    @Test
+    fun findsAndPatchesJpegXmpApp1WithoutTouchingVendorExifOrShiftingOffsets() {
+        // 模拟小米徕卡照片：EXIF APP1 含 0x9999 XiaomiSettings 私有数据 + XMP APP1 + APP2 MPF + SOS 图像流 + EOI
+        val fakeXiaomiExifPayload = "Exif\u0000\u0000MM\u0000*{\"leica\":\"authentic\",\"0x9999\":\"XiaomiSettings\"}".encodeToByteArray()
+        val exifApp1 = jpegSegment(0xE1, fakeXiaomiExifPayload)
+
+        val xmpText = """<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description GCamera:MotionPhoto="1" GCamera:MotionPhotoVersion="1"><Container:Directory><rdf:Seq><rdf:li Container:Item="Primary" Item:Semantic="Primary" Item:Mime="image/jpeg"/><rdf:li Container:Item="MotionPhoto" Item:Semantic="MotionPhoto" Item:Mime="video/mp4" Item:Length="64"/></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"""
+        val xmpApp1Header = "http://ns.adobe.com/xap/1.0/\u0000".encodeToByteArray()
+        val xmpApp1 = jpegSegment(0xE1, xmpApp1Header + xmpText.encodeToByteArray())
+
+        val fakeMpfApp2 = jpegSegment(0xE2, "MPF\u0000\u0001\u0002\u0003\u0004".encodeToByteArray())
+        val scanAndEoi = byteArrayOf(0xFF.toByte(), 0xDA.toByte(), 0x00, 0x04, 0x11, 0x22, 0xFF.toByte(), 0xD9.toByte())
+        val mp4 = fakeMp4(64)
+
+        val fullMotionJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) +
+            exifApp1 + xmpApp1 + fakeMpfApp2 + scanAndEoi + mp4
+
+        val found = MotionPhotoStripper.findJpegXmpSegment(fullMotionJpeg)
+        assertTrue(found != null)
+        assertEquals(2L + exifApp1.size, found.segmentStart)
+        assertEquals(xmpApp1.size, found.segmentTotalLength)
+        assertTrue(MotionPhotoStripper.hasMotionPhotoXmp(found.xmp))
+
+        val cleaned = MotionPhotoStripper.cleanMotionPhotoXmp(found.xmp)
+        assertTrue(cleaned.unresolved.isEmpty())
+        val patchedSeg = MotionPhotoStripper.buildPatchedXmpApp1Segment(
+            cleanedXmp = cleaned.xmp,
+            targetXmpByteLength = found.xmpByteLength,
+        )
+        assertTrue(patchedSeg != null)
+        // 等长替换：后续 APP2 MPF 与图像流偏移零位移
+        assertEquals(xmpApp1.size, patchedSeg.size)
+
+        // 拼出最终静态图：EXIF APP1 与 APP2 MPF 逐字节原封不动保留
+        val staticEnd = (fullMotionJpeg.size - mp4.size)
+        val output = fullMotionJpeg.copyOfRange(0, found.segmentStart.toInt()) +
+            patchedSeg +
+            fullMotionJpeg.copyOfRange(found.segmentStart.toInt() + found.segmentTotalLength, staticEnd)
+
+        assertEquals(staticEnd, output.size)
+        // 校验小米 EXIF APP1 段逐字节未改动
+        assertTrue(
+            output.copyOfRange(2, 2 + exifApp1.size).contentEquals(exifApp1),
+            "EXIF APP1 (含小米 0x9999 徕卡信息) 必须逐字节保留",
+        )
+        // 校验重新解析输出文件的 XMP：不再是动态照片，且仍符合 <?xpacket end="w"?> 结尾
+        val reRead = MotionPhotoStripper.findJpegXmpSegment(output)
+        assertTrue(reRead != null)
+        assertFalse(MotionPhotoStripper.hasMotionPhotoXmp(reRead.xmp))
+        assertTrue(reRead.xmp.trimEnd().endsWith("""<?xpacket end="w"?>"""))
+    }
+
+    @Test
+    fun rejectsPatchedXmpSegmentWhenCleanedTextWouldGrowBeyondOriginalLength() {
+        val cleaned = """<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><!-- 中文注释 --></rdf:RDF></x:xmpmeta>"""
+        val targetByteLength = cleaned.encodeToByteArray().size - 1
+        assertNull(
+            MotionPhotoStripper.buildPatchedXmpApp1Segment(
+                cleanedXmp = cleaned,
+                targetXmpByteLength = targetByteLength,
+            ),
+        )
+    }
+
+    private fun jpegSegment(marker: Int, payload: ByteArray): ByteArray {
+        val segLen = payload.size + 2
+        return byteArrayOf(
+            0xFF.toByte(),
+            marker.toByte(),
+            ((segLen ushr 8) and 0xFF).toByte(),
+            (segLen and 0xFF).toByte(),
+        ) + payload
     }
 
     @Test

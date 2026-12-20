@@ -383,6 +383,15 @@ fun AppToolbarTextButton(
             onClick = onClick,
             modifier = modifier,
             enabled = enabled,
+            minWidth = 40.dp,
+            minHeight = 40.dp,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = MiuixButtonDefaults.textButtonColors(
+                color = Color.Transparent,
+                disabledColor = Color.Transparent,
+                textColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
+                disabledTextColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.disabledOnSurface,
+            ),
         )
     }
 }
