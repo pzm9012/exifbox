@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -135,21 +136,13 @@ fun PhotoEditorScreen(
                         AppIconButton(onClick = onUndo, enabled = state.canUndo && !state.isProcessing) {
                             AppUndoIcon(
                                 contentDescription = s.undo,
-                                tint = if (state.canUndo && !state.isProcessing) {
-                                    MiuixTheme.colorScheme.onSurface
-                                } else {
-                                    MiuixTheme.colorScheme.disabledOnSurface
-                                },
+                                tint = toolbarIconTint(enabled = state.canUndo && !state.isProcessing),
                             )
                         }
                         AppIconButton(onClick = onRedo, enabled = state.canRedo && !state.isProcessing) {
                             AppRedoIcon(
                                 contentDescription = s.redo,
-                                tint = if (state.canRedo && !state.isProcessing) {
-                                    MiuixTheme.colorScheme.onSurface
-                                } else {
-                                    MiuixTheme.colorScheme.disabledOnSurface
-                                },
+                                tint = toolbarIconTint(enabled = state.canRedo && !state.isProcessing),
                             )
                         }
                     }
@@ -161,11 +154,10 @@ fun PhotoEditorScreen(
                     ) {
                         AppClearIcon(
                             contentDescription = s.privacyCleanTitle,
-                            tint = when {
-                                state.isProcessing -> MiuixTheme.colorScheme.disabledOnSurface
-                                state.hasPrivacyPending -> MiuixTheme.colorScheme.primary
-                                else -> MiuixTheme.colorScheme.onSurface
-                            },
+                            tint = toolbarIconTint(
+                                enabled = !state.isProcessing,
+                                highlighted = state.hasPrivacyPending,
+                            ),
                         )
                     }
                     AppOverlayIconDropdownMenu(
@@ -183,11 +175,7 @@ fun PhotoEditorScreen(
                     ) {
                         AppMoreIcon(
                             contentDescription = s.more,
-                            tint = if (!state.isProcessing) {
-                                MiuixTheme.colorScheme.onSurface
-                            } else {
-                                MiuixTheme.colorScheme.disabledOnSurface
-                            },
+                            tint = toolbarIconTint(enabled = !state.isProcessing),
                         )
                     }
                     AppIconButton(
@@ -196,11 +184,10 @@ fun PhotoEditorScreen(
                     ) {
                         AppSaveIcon(
                             contentDescription = s.save,
-                            tint = if (state.hasPendingChanges && !state.isProcessing) {
-                                MiuixTheme.colorScheme.primary
-                            } else {
-                                MiuixTheme.colorScheme.disabledOnSurface
-                            },
+                            tint = toolbarIconTint(
+                                enabled = state.hasPendingChanges && !state.isProcessing,
+                                highlighted = true,
+                            ),
                         )
                     }
                 },
@@ -538,4 +525,14 @@ private fun CompactAssetHeaderCard(
             }
         }
     }
+}
+
+@Composable
+private fun toolbarIconTint(
+    enabled: Boolean,
+    highlighted: Boolean = false,
+): Color = when {
+    !enabled -> MiuixTheme.colorScheme.disabledOnSurface
+    highlighted -> MiuixTheme.colorScheme.primary
+    else -> MiuixTheme.colorScheme.onSurface
 }

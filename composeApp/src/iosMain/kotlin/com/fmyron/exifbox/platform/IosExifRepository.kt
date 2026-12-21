@@ -284,12 +284,7 @@ class IosExifRepository : PlatformExifRepository {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (throwable: Throwable) {
-                SaveResult(
-                    assetId = asset.id,
-                    success = false,
-                    errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
-                    errorMessage = throwable.message ?: appStrings().iosInPlaceWriteFailedError,
-                )
+                throwable.toIosSaveFailure(asset, appStrings().iosInPlaceWriteFailedError)
             }
         }
 
@@ -343,12 +338,7 @@ class IosExifRepository : PlatformExifRepository {
         } catch (ce: CancellationException) {
             throw ce
         } catch (throwable: Throwable) {
-            SaveResult(
-                assetId = asset.id,
-                success = false,
-                errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
-                errorMessage = throwable.message ?: appStrings().iosSaveNewFailedError,
-            )
+            throwable.toIosSaveFailure(asset, appStrings().iosSaveNewFailedError)
         }
     }
 
@@ -402,12 +392,7 @@ class IosExifRepository : PlatformExifRepository {
         } catch (ce: CancellationException) {
             throw ce
         } catch (throwable: Throwable) {
-            SaveResult(
-                assetId = asset.id,
-                success = false,
-                errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
-                errorMessage = throwable.message ?: appStrings().iosSaveNewFailedError,
-            )
+            throwable.toIosSaveFailure(asset, appStrings().iosSaveNewFailedError)
         }
     }
 
@@ -985,6 +970,13 @@ class IosExifRepository : PlatformExifRepository {
         }
         return formatter.dateFromString(exifDate)
     }
+
+    private fun Throwable.toIosSaveFailure(asset: PhotoAssetRef, fallbackMessage: String): SaveResult = SaveResult(
+        assetId = asset.id,
+        success = false,
+        errorCode = SaveErrorCodes.IOS_WRITE_ERROR,
+        errorMessage = message ?: fallbackMessage,
+    )
 
     private fun CFStringRef?.toKotlinString(): String? {
         val ref = this ?: return null

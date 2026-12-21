@@ -271,23 +271,13 @@ class AndroidExifRepository(
         } catch (ce: CancellationException) {
             throw ce
         } catch (throwable: Throwable) {
-            val msg = when {
-                ImageFormatCatalog.isHeicFormat(asset.mimeType, asset.fileName) ->
+            throwable.toAndroidSaveFailure(
+                asset = asset,
+                messageOverride = if (ImageFormatCatalog.isHeicFormat(asset.mimeType, asset.fileName)) {
                     appStrings().androidHeicIoError(throwable.message)
-                throwable is SecurityException ->
-                    appStrings().writePermissionNotGrantedError
-                else ->
-                    throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-            }
-            SaveResult(
-                assetId = asset.id,
-                success = false,
-                errorCode = if (throwable is SecurityException) {
-                    SaveErrorCodes.PERMISSION_DENIED
                 } else {
-                    SaveErrorCodes.ANDROID_WRITE_ERROR
+                    null
                 },
-                errorMessage = msg,
             )
         }
     }
@@ -313,6 +303,14 @@ class AndroidExifRepository(
         val sourceUri = Uri.parse(asset.uriOrPath)
         val sourceTemp = File.createTempFile("motion_src_", ".tmp", context.cacheDir)
         var insertedUri: Uri? = null
+        fun cleanupInserted() {
+            insertedUri?.let { uri ->
+                try {
+                    contentResolver.delete(uri, null, null)
+                } catch (_: Throwable) {
+                }
+            }
+        }
         try {
             val readUri = resolveOriginalReadUri(sourceUri)
             (runCatching { contentResolver.openInputStream(readUri) }.getOrNull()
@@ -402,36 +400,28 @@ class AndroidExifRepository(
             // （如小米 0x9999 XiaomiSettings 徕卡经典/生动信息、0x9a00 XiaomiModel、MakerNote 等）。
             val cleanedXmp = sourceXmp?.takeIf { it.isNotBlank() }
                 ?.let { xmp -> MotionPhotoStripper.cleanMotionPhotoXmp(xmp) }
-            var xmpWarning: String? = null
             val activeXmpSeg = xmpSegment
-            val patchedXmpSegment: ByteArray? = if (
-                activeXmpSeg != null &&
-                cleanedXmp != null &&
-                cleanedXmp.xmp != activeXmpSeg.xmp
-            ) {
+            val needsXmpClean = cleanedXmp != null && cleanedXmp.xmp != sourceXmp
+            val patchedXmpSegment: ByteArray? = if (needsXmpClean && activeXmpSeg != null) {
                 MotionPhotoStripper.buildPatchedXmpApp1Segment(
                     cleanedXmp = cleanedXmp.xmp,
                     targetXmpByteLength = activeXmpSeg.xmpByteLength,
-                ).also { built ->
-                    if (built == null) xmpWarning = appStrings().exportStaticXmpWarning
-                }
+                )
             } else {
-                if (cleanedXmp != null && cleanedXmp.xmp != sourceXmp && activeXmpSeg == null) {
-                    xmpWarning = appStrings().exportStaticXmpWarning
-                }
                 null
             }
-            if (cleanedXmp != null && cleanedXmp.unresolved.isNotEmpty()) {
-                xmpWarning = appStrings().exportStaticXmpWarning
-            }
-
             val canPatchXmpSegment = activeXmpSeg != null &&
                 patchedXmpSegment != null &&
                 patchedXmpSegment.size == activeXmpSeg.segmentTotalLength &&
                 activeXmpSeg.segmentStart + activeXmpSeg.segmentTotalLength <= staticJpegLength
-            if (patchedXmpSegment != null && !canPatchXmpSegment) {
-                // 补丁不等长或 XMP 段超出静态图范围时只能原样复制，动态标记会留下，必须给出警告
-                xmpWarning = appStrings().exportStaticXmpWarning
+            // 需要清理但无法等长原地替换（缺段/超长/越界）或存在未解析动态标签时，必须给出警告
+            val xmpWarning: String? = if (
+                (needsXmpClean && !canPatchXmpSegment) ||
+                cleanedXmp?.unresolved?.isNotEmpty() == true
+            ) {
+                appStrings().exportStaticXmpWarning
+            } else {
+                null
             }
 
             contentResolver.openOutputStream(createdUri)?.use { out ->
@@ -463,34 +453,11 @@ class AndroidExifRepository(
                 warningMessage = xmpWarning,
             )
         } catch (ce: CancellationException) {
-            insertedUri?.let { uri ->
-                try {
-                    contentResolver.delete(uri, null, null)
-                } catch (_: Throwable) {
-                }
-            }
+            cleanupInserted()
             throw ce
         } catch (throwable: Throwable) {
-            insertedUri?.let { uri ->
-                try {
-                    contentResolver.delete(uri, null, null)
-                } catch (_: Throwable) {
-                }
-            }
-            SaveResult(
-                assetId = asset.id,
-                success = false,
-                errorCode = if (throwable is SecurityException) {
-                    SaveErrorCodes.PERMISSION_DENIED
-                } else {
-                    SaveErrorCodes.ANDROID_WRITE_ERROR
-                },
-                errorMessage = if (throwable is SecurityException) {
-                    appStrings().writePermissionNotGrantedError
-                } else {
-                    throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                },
-            )
+            cleanupInserted()
+            throwable.toAndroidSaveFailure(asset)
         } finally {
             sourceTemp.delete()
         }
@@ -525,7 +492,7 @@ class AndroidExifRepository(
     private fun copyRafRange(raf: RandomAccessFile, startOffset: Long, byteCount: Long, output: OutputStream) {
         if (byteCount <= 0L) return
         raf.seek(startOffset)
-        val buffer = ByteArray(8 * 1024)
+        val buffer = ByteArray(64 * 1024)
         var remaining = byteCount
         while (remaining > 0L) {
             val toRead = minOf(buffer.size.toLong(), remaining).toInt()
@@ -542,27 +509,45 @@ class AndroidExifRepository(
     private fun isJpegAsset(asset: PhotoAssetRef): Boolean =
         ImageFormatCatalog.isJpegFormat(asset.mimeType, asset.fileName)
 
+    private fun permissionDeniedSaveResult(asset: PhotoAssetRef): SaveResult = SaveResult(
+        assetId = asset.id,
+        success = false,
+        errorCode = SaveErrorCodes.PERMISSION_DENIED,
+        errorMessage = appStrings().writePermissionNotGrantedError,
+    )
+
+    /** 把写入/撤销路径抛出的异常收敛为统一的本地化失败结果（权限失败不透传系统英文原文）。 */
+    private fun Throwable.toAndroidSaveFailure(
+        asset: PhotoAssetRef,
+        messageOverride: String? = null,
+    ): SaveResult {
+        val permissionDenied = this is SecurityException
+        return SaveResult(
+            assetId = asset.id,
+            success = false,
+            errorCode = if (permissionDenied) {
+                SaveErrorCodes.PERMISSION_DENIED
+            } else {
+                SaveErrorCodes.ANDROID_WRITE_ERROR
+            },
+            errorMessage = messageOverride ?: if (permissionDenied) {
+                appStrings().writePermissionNotGrantedError
+            } else {
+                message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
+            },
+        )
+    }
+
     /** 读取文件尾部最多 2048 字节探测三星 `MotionPhoto_Data` SEFT 标记，避免把整张图读入内存。 */
     private fun hasSamsungMotionPhotoTailMarker(primaryUri: Uri, fallbackUri: Uri): Boolean {
         val uris = if (primaryUri == fallbackUri) listOf(primaryUri) else listOf(primaryUri, fallbackUri)
         for (uri in uris) {
             val matched = runCatching {
-                contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-                    val len = afd.length
-                    if (len <= 0L) return@use false
-                    val tailSize = minOf(len, 2048L).toInt()
-                    afd.createInputStream().use { fis ->
-                        fis.channel.position(afd.startOffset + len - tailSize)
-                        val buffer = ByteArray(tailSize)
-                        var readTotal = 0
-                        while (readTotal < tailSize) {
-                            val n = fis.read(buffer, readTotal, tailSize - readTotal)
-                            if (n <= 0) break
-                            readTotal += n
-                        }
-                        MotionPhotoStripper.hasSamsungMotionPhotoTail(
-                            if (readTotal == tailSize) buffer else buffer.copyOf(readTotal),
-                        )
+                ContentFileRangeReader.open(contentResolver, uri)?.use { reader ->
+                    if (reader.fileSize <= 0L) {
+                        false
+                    } else {
+                        MotionPhotoStripper.hasSamsungMotionPhotoTail(reader.readTail(2048))
                     }
                 } ?: false
             }.getOrDefault(false)
@@ -665,21 +650,7 @@ class AndroidExifRepository(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (throwable: Throwable) {
-                SaveResult(
-                    assetId = asset.id,
-                    success = false,
-                    errorCode = if (throwable is SecurityException) {
-                        SaveErrorCodes.PERMISSION_DENIED
-                    } else {
-                        SaveErrorCodes.ANDROID_WRITE_ERROR
-                    },
-                    errorMessage = if (throwable is SecurityException) {
-                        // 与 applyMetadataPatch 对齐：权限失败给本地化文案，不透传系统英文原文
-                        appStrings().writePermissionNotGrantedError
-                    } else {
-                        throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
-                    },
-                )
+                throwable.toAndroidSaveFailure(asset)
             }
         }
 
@@ -751,24 +722,14 @@ class AndroidExifRepository(
                         val pendingIntent = MediaStore.createWriteRequest(contentResolver, listOf(targetUri))
                         val granted = permissionHost.launchIntentSenderForResult(pendingIntent)
                         if (!granted) {
-                            return SaveResult(
-                                assetId = asset.id,
-                                success = false,
-                                errorCode = SaveErrorCodes.PERMISSION_DENIED,
-                                errorMessage = appStrings().writePermissionNotGrantedError,
-                            )
+                            return permissionDeniedSaveResult(asset)
                         }
                         writeWarning = writeAttributesToUri(targetUri, patch)
                     }
                     Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && securityEx is RecoverableSecurityException -> {
                         val granted = permissionHost.launchIntentSenderForResult(securityEx.userAction.actionIntent)
                         if (!granted) {
-                            return SaveResult(
-                                assetId = asset.id,
-                                success = false,
-                                errorCode = SaveErrorCodes.PERMISSION_DENIED,
-                                errorMessage = appStrings().writePermissionNotGrantedError,
-                            )
+                            return permissionDeniedSaveResult(asset)
                         }
                         writeWarning = writeAttributesToUri(targetUri, patch)
                     }

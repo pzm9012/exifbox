@@ -84,4 +84,20 @@ class XmpCleanerTest {
         assertTrue(result.unresolved.isEmpty())
         assertFalse(XmpCleaner.hasProperty(xmp, "GPSLatitude"))
     }
+
+    @Test
+    fun cleansPropertyNamesOutsideCatalogViaFallbackPatterns() {
+        // 表外名字不走上游预编译 Map，但必须仍保持原有的属性/元素定点清理能力
+        val xmp = """
+            <rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/"
+              exif:CustomField="value">
+            <exif:AnotherField>text</exif:AnotherField>
+            </rdf:Description>
+        """.trimIndent()
+        val result = XmpCleaner.clean(xmp, setOf("CustomField", "AnotherField"))
+        assertFalse(result.xmp.contains("CustomField"))
+        assertFalse(result.xmp.contains("AnotherField"))
+        assertTrue(result.xmp.contains("rdf:Description"))
+        assertTrue(result.unresolved.isEmpty())
+    }
 }

@@ -133,7 +133,7 @@ exifbox/
 │       │   ├── domain/                         # PlatformExifRepository / HistoryStore / BackgroundTaskGuard / SaveErrorCodes
 │       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser / BatchTimePlanner / SavePlanner / MotionPhotoStripper
 │       │   └── ui/                             # components / home / picker / workbench / sheets / rawtags / history / settings / about
-│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 29 个测试类 / 224 用例（含 androidHostTest）
+│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 29 个测试类 / 225 用例（含 androidHostTest）
 │       ├── androidMain/kotlin/com/fmyron/exifbox/    # platform / picker / ui/components
 │       └── iosMain/kotlin/com/fmyron/exifbox/        # MainViewController / platform / picker / share
 ├── iosApp/

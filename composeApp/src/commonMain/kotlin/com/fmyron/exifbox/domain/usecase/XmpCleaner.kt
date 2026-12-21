@@ -18,6 +18,49 @@ data class XmpCleanResult(
  */
 object XmpCleaner {
 
+    /** 单个属性名对应的一组已编译正则，避免在每次清理时按属性名重新构造 Regex。 */
+    private class PropertyPatterns(
+        val attribute: Regex,
+        val element: Regex,
+        val emptyElement: Regex,
+        val residual: Regex,
+    )
+
+    // 常用清理分组（位置/时间/设备/动态照片）的属性名在首次访问时一次编译完成；
+    // 调用方传入表外名字时仍回退到即时编译，保持 clean()/hasProperty() 对任意属性名通用。
+    private val catalogPatterns: Map<String, PropertyPatterns> =
+        (XmpCleanCatalog.LOCATION + XmpCleanCatalog.TIME + XmpCleanCatalog.DEVICE + XmpCleanCatalog.MOTION_PHOTO)
+            .associateWith(::compilePatterns)
+
+    private fun patternsFor(name: String): PropertyPatterns = catalogPatterns[name] ?: compilePatterns(name)
+
+    private fun compilePatterns(name: String): PropertyPatterns {
+        val escaped = Regex.escape(name)
+        val options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        return PropertyPatterns(
+            // 属性写法：`prefix:name="..."` / `prefix:name='...'`
+            attribute = Regex(
+                """\s+(?:[A-Za-z0-9_.-]+:)?$escaped\s*=\s*(?:"[^"]*"|'[^']*')""",
+                RegexOption.IGNORE_CASE,
+            ),
+            // 元素写法：`<prefix:name ...>...</prefix:name>`（rdf:Seq/Bag/Alt 作为内容一并删除）
+            element = Regex(
+                """<((?:[A-Za-z0-9_.-]+:)?)$escaped(?:\s[^>]*)?>.*?</\1$escaped\s*>""",
+                options,
+            ),
+            // 空元素：`<prefix:name .../>`
+            emptyElement = Regex(
+                """<(?:[A-Za-z0-9_.-]+:)?$escaped(?:\s[^>]*)?/>""",
+                RegexOption.IGNORE_CASE,
+            ),
+            // 只认 XML 语法位（标签名或属性名）上的出现，避免正文里恰好写到同名单词造成误报
+            residual = Regex(
+                """(?:<|[\s"'])(?:[A-Za-z0-9_.-]+:)?$escaped(?:\s*=|/>|\s+[A-Za-z0-9_.-]+=|[\s>])""",
+                RegexOption.IGNORE_CASE,
+            ),
+        )
+    }
+
     /**
      * 删除 [propertyNames] 对应的 XMP 属性/元素（属性名不带命名空间前缀，如 `GPSLatitude`）。
      *
@@ -28,32 +71,19 @@ object XmpCleaner {
         if (xmp.isBlank() || propertyNames.isEmpty()) return XmpCleanResult(xmp, emptySet())
         var text = xmp
         for (name in propertyNames) {
-            val escaped = Regex.escape(name)
+            val patterns = patternsFor(name)
             // XMP 属性名大小写并不统一（`dc:creator` 是小写，`tiff:Artist` 是首字母大写），统一按忽略大小写匹配
-            val options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-            // 属性写法：`prefix:name="..."` / `prefix:name='...'`
-            text = Regex("""\s+(?:[A-Za-z0-9_.-]+:)?$escaped\s*=\s*("[^"]*"|'[^']*')""", RegexOption.IGNORE_CASE)
-                .replace(text, "")
-            // 元素写法：`<prefix:name ...>...</prefix:name>`（rdf:Seq/Bag/Alt 作为内容一并删除）
-            text = Regex("""<((?:[A-Za-z0-9_.-]+:)?)$escaped(?:\s[^>]*)?>.*?</\1$escaped\s*>""", options)
-                .replace(text, "")
-            // 空元素：`<prefix:name .../>`
-            text = Regex("""<((?:[A-Za-z0-9_.-]+:)?)$escaped(?:\s[^>]*)?/>""", RegexOption.IGNORE_CASE)
-                .replace(text, "")
+            text = patterns.attribute.replace(text, "")
+            text = patterns.element.replace(text, "")
+            text = patterns.emptyElement.replace(text, "")
         }
         val unresolved = propertyNames.filterTo(mutableSetOf()) { hasProperty(text, it) }
         return XmpCleanResult(text, unresolved)
     }
 
     /** 文本里是否还存在该属性（属性名或元素名形式），用于回报「删不干净」的残留。 */
-    fun hasProperty(xmp: String, propertyName: String): Boolean {
-        val escaped = Regex.escape(propertyName)
-        // 只认 XML 语法位（标签名或属性名）上的出现，避免正文里恰好写到同名单词造成误报
-        return Regex(
-            """(?:<|[\s"'])(?:[A-Za-z0-9_.-]+:)?$escaped(?:\s*=|/>|\s+[A-Za-z0-9_.-]+=|[\s>])""",
-            RegexOption.IGNORE_CASE,
-        ).containsMatchIn(xmp)
-    }
+    fun hasProperty(xmp: String, propertyName: String): Boolean =
+        patternsFor(propertyName).residual.containsMatchIn(xmp)
 }
 
 /**
@@ -134,5 +164,16 @@ object XmpCleanCatalog {
         "CameraOwnerName",
         "ImageUniqueID",
         "UserComment",
+    )
+
+    /** 动态照片标记组：静态导出时清除 XMP 副本中的 Motion Photo / MicroVideo 声明。 */
+    val MOTION_PHOTO: Set<String> = setOf(
+        "MotionPhoto",
+        "MotionPhotoVersion",
+        "MotionPhotoPresentationTimestampUs",
+        "MicroVideo",
+        "MicroVideoVersion",
+        "MicroVideoOffset",
+        "MicroVideoPresentationTimestampUs",
     )
 }

@@ -60,14 +60,55 @@ object MotionPhotoStripper {
     private const val DEFAULT_SCAN_CHUNK_BYTES = 64 * 1024
     private const val MAX_JPEG_HEADER_SEGMENTS = 256
 
-    private val MOTION_PHOTO_XMP_PROPERTIES: Set<String> = setOf(
-        "MotionPhoto",
-        "MotionPhotoVersion",
-        "MotionPhotoPresentationTimestampUs",
-        "MicroVideo",
-        "MicroVideoVersion",
-        "MicroVideoOffset",
-        "MicroVideoPresentationTimestampUs",
+    // 热点路径（相册逐张探测、批量清理 XMP）中反复调用：全部在对象初始化时编译一次，
+    // 避免每次调用都为同一个模式重新构造 Regex（JVM/Native 都要重新编译 Pattern）。
+    private val MOTION_PHOTO_ENABLED_XMP_REGEX = Regex(
+        """(?:[A-Za-z0-9_.-]+:)?MotionPhoto\s*=\s*["']1["']|<(?:[A-Za-z0-9_.-]+:)?MotionPhoto(?:\s[^>]*)?>\s*1\s*</(?:[A-Za-z0-9_.-]+:)?MotionPhoto\s*>|(?:[A-Za-z0-9_.-]+:)?MicroVideo\s*=\s*["']1["']|<(?:[A-Za-z0-9_.-]+:)?MicroVideo(?:\s[^>]*)?>\s*1\s*</(?:[A-Za-z0-9_.-]+:)?MicroVideo\s*>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RDF_LI_REGEX = Regex(
+        """<rdf:li\b[^>]*/>|<rdf:li\b[^>]*>.*?</rdf:li\s*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val BARE_ITEM_REGEX = Regex(
+        """<(?:[A-Za-z0-9_.-]+:)?Item\b[^>]*/>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DIRECTORY_REGEX = Regex(
+        """<((?:[A-Za-z0-9_.-]+:)?Directory)(?:\s[^>]*)?>.*?</\1\s*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val MOTION_PHOTO_SEMANTIC_ATTR_REGEX = Regex(
+        """(?:[A-Za-z0-9_.-]+:)?Semantic\s*=\s*["']MotionPhoto["']""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MOTION_PHOTO_SEMANTIC_ELEMENT_REGEX = Regex(
+        """<(?:[A-Za-z0-9_.-]+:)?Semantic(?:\s[^>]*)?>\s*MotionPhoto\s*</(?:[A-Za-z0-9_.-]+:)?Semantic\s*>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SEMANTIC_VALUE_ATTR_REGEX = Regex(
+        """(?:[A-Za-z0-9_.-]+:)?Semantic\s*=\s*["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SEMANTIC_VALUE_ELEMENT_REGEX = Regex(
+        """<(?:[A-Za-z0-9_.-]+:)?Semantic(?:\s[^>]*)?>\s*([^<]+?)\s*</(?:[A-Za-z0-9_.-]+:)?Semantic\s*>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val LENGTH_ATTR_REGEX = Regex(
+        """(?:[A-Za-z0-9_.-]+:)?Length\s*=\s*["'](\d+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val LENGTH_ELEMENT_REGEX = Regex(
+        """<(?:[A-Za-z0-9_.-]+:)?Length(?:\s[^>]*)?>\s*(\d+)\s*</(?:[A-Za-z0-9_.-]+:)?Length\s*>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MICRO_VIDEO_OFFSET_ATTR_REGEX = Regex(
+        """(?:[A-Za-z0-9_.-]+:)?MicroVideoOffset\s*=\s*["'](\d+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MICRO_VIDEO_OFFSET_ELEMENT_REGEX = Regex(
+        """<(?:[A-Za-z0-9_.-]+:)?MicroVideoOffset(?:\s[^>]*)?>\s*(\d+)\s*</(?:[A-Za-z0-9_.-]+:)?MicroVideoOffset\s*>""",
+        RegexOption.IGNORE_CASE,
     )
 
     /**
@@ -76,18 +117,7 @@ object MotionPhotoStripper {
      */
     fun hasMotionPhotoXmp(xmp: String?): Boolean {
         if (xmp.isNullOrBlank()) return false
-        val motionPhotoEnabled = Regex(
-            """(?:[A-Za-z0-9_.-]+:)?MotionPhoto\s*=\s*["']1["']|<(?:[A-Za-z0-9_.-]+:)?MotionPhoto(?:\s[^>]*)?>\s*1\s*</(?:[A-Za-z0-9_.-]+:)?MotionPhoto\s*>""",
-            RegexOption.IGNORE_CASE,
-        ).containsMatchIn(xmp)
-        if (motionPhotoEnabled) return true
-
-        val microVideoEnabled = Regex(
-            """(?:[A-Za-z0-9_.-]+:)?MicroVideo\s*=\s*["']1["']|<(?:[A-Za-z0-9_.-]+:)?MicroVideo(?:\s[^>]*)?>\s*1\s*</(?:[A-Za-z0-9_.-]+:)?MicroVideo\s*>""",
-            RegexOption.IGNORE_CASE,
-        ).containsMatchIn(xmp)
-        if (microVideoEnabled) return true
-
+        if (MOTION_PHOTO_ENABLED_XMP_REGEX.containsMatchIn(xmp)) return true
         if (isMotionPhotoSemanticBlock(xmp)) return true
         return parseMicroVideoV1Offset(xmp) != null
     }
@@ -140,16 +170,16 @@ object MotionPhotoStripper {
         var segmentsVisited = 0
         while (offset + 2L <= fileSize && segmentsVisited < MAX_JPEG_HEADER_SEGMENTS) {
             segmentsVisited += 1
-            // 跳过可能的 0xFF 填充字节
+            // 常规路径一次读取 4 字节（0xFF <marker> <lenHi> <lenLo>），减少每段的随机读 syscall
+            val head = readRange(offset, 4)
+            if (head.size < 2 || (head[0].toInt() and 0xFF) != 0xFF) return null
+
             var markerOffset = offset
-            var markerByte = 0
-            while (markerOffset < fileSize) {
-                val b = readRange(markerOffset, 1)
-                if (b.isEmpty()) return null
-                val v = b[0].toInt() and 0xFF
-                if (v != 0xFF) return null
-                // 连续 0xFF 之后跟非 0xFF 即为标记字节
-                var nextPos = markerOffset + 1L
+            var markerByte = head[1].toInt() and 0xFF
+            if (markerByte == 0xFF) {
+                // 慢路径：跳过连续 0xFF 填充字节
+                markerByte = 0
+                var nextPos = offset + 2L
                 while (nextPos < fileSize) {
                     val nb = readRange(nextPos, 1)
                     if (nb.isEmpty()) return null
@@ -161,7 +191,6 @@ object MotionPhotoStripper {
                     }
                     nextPos += 1L
                 }
-                break
             }
             if (markerByte == 0) return null
             // 到达扫描数据 (SOS) 或图像结束 (EOI) 即停止
@@ -172,9 +201,13 @@ object MotionPhotoStripper {
                 continue
             }
 
-            val lenBytes = readRange(markerOffset + 2L, 2)
-            if (lenBytes.size < 2) return null
-            val segLen = ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
+            val segLen = if (markerOffset == offset && head.size >= 4) {
+                ((head[2].toInt() and 0xFF) shl 8) or (head[3].toInt() and 0xFF)
+            } else {
+                val lenBytes = readRange(markerOffset + 2L, 2)
+                if (lenBytes.size < 2) return null
+                ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
+            }
             if (segLen < 2) return null
             val totalLen = 2 + segLen
             if (markerOffset + totalLen > fileSize) return null
@@ -328,36 +361,24 @@ object MotionPhotoStripper {
         var text = xmp
 
         // 1. 删除 Container:Directory 中 Semantic="MotionPhoto" 的 <rdf:li .../> 与 <rdf:li>...</rdf:li>
-        val rdfLiRegex = Regex(
-            """<rdf:li\b[^>]*/>|<rdf:li\b[^>]*>.*?</rdf:li\s*>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        text = rdfLiRegex.replace(text) { match ->
+        text = RDF_LI_REGEX.replace(text) { match ->
             val block = match.value
             if (isMotionPhotoSemanticBlock(block)) "" else block
         }
         // 与 parseMotionPhotoV2Length 兜底对齐：清理未包裹在 rdf:li 内的自闭合 <Container:Item .../>
-        val bareItemRegex = Regex(
-            """<(?:[A-Za-z0-9_.-]+:)?Item\b[^>]*/>""",
-            RegexOption.IGNORE_CASE,
-        )
-        text = bareItemRegex.replace(text) { match ->
+        text = BARE_ITEM_REGEX.replace(text) { match ->
             val tag = match.value
             if (isMotionPhotoSemanticBlock(tag)) "" else tag
         }
 
         // 2. 若 Container:Directory 里不再包含 GainMap 等其他辅助项，整块删除目录避免残留孤立 Primary
-        val directoryRegex = Regex(
-            """<((?:[A-Za-z0-9_.-]+:)?Directory)(?:\s[^>]*)?>.*?</\1\s*>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        text = directoryRegex.replace(text) { match ->
+        text = DIRECTORY_REGEX.replace(text) { match ->
             val block = match.value
             if (hasNonPrimarySemantic(block)) block else ""
         }
 
         // 3. 清理 GCamera MotionPhoto / MicroVideo 属性与元素
-        val cleaned = XmpCleaner.clean(text, MOTION_PHOTO_XMP_PROPERTIES)
+        val cleaned = XmpCleaner.clean(text, XmpCleanCatalog.MOTION_PHOTO)
         val unresolved = cleaned.unresolved.toMutableSet()
         if (isMotionPhotoSemanticBlock(cleaned.xmp)) {
             unresolved += "MotionPhoto"
@@ -420,38 +441,21 @@ object MotionPhotoStripper {
         if (xmp.isNullOrBlank()) return null
 
         // 在每个 <rdf:li .../> 或 <rdf:li>...</rdf:li> 块内匹配 Semantic="MotionPhoto" 与对应的 Length
-        val rdfLiRegex = Regex(
-            """<rdf:li\b[^>]*/>|<rdf:li\b[^>]*>.*?</rdf:li\s*>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        for (match in rdfLiRegex.findAll(xmp)) {
+        for (match in RDF_LI_REGEX.findAll(xmp)) {
             val block = match.value
             if (!isMotionPhotoSemanticBlock(block)) continue
-            val attrLength = Regex(
-                """(?:[A-Za-z0-9_.-]+:)?Length\s*=\s*["'](\d+)["']""",
-                RegexOption.IGNORE_CASE,
-            ).find(block)?.groupValues?.get(1)?.toLongOrNull()
+            val attrLength = LENGTH_ATTR_REGEX.find(block)?.groupValues?.get(1)?.toLongOrNull()
             if (attrLength != null && attrLength > 0L) return attrLength
 
-            val elemLength = Regex(
-                """<(?:[A-Za-z0-9_.-]+:)?Length(?:\s[^>]*)?>\s*(\d+)\s*</(?:[A-Za-z0-9_.-]+:)?Length\s*>""",
-                RegexOption.IGNORE_CASE,
-            ).find(block)?.groupValues?.get(1)?.toLongOrNull()
+            val elemLength = LENGTH_ELEMENT_REGEX.find(block)?.groupValues?.get(1)?.toLongOrNull()
             if (elemLength != null && elemLength > 0L) return elemLength
         }
 
         // 兜底：部分厂商直接用自闭合 <Container:Item .../> 未包在 rdf:li 内
-        val itemRegex = Regex(
-            """<(?:[A-Za-z0-9_.-]+:)?Item\b[^>]*/>""",
-            RegexOption.IGNORE_CASE,
-        )
-        for (match in itemRegex.findAll(xmp)) {
+        for (match in BARE_ITEM_REGEX.findAll(xmp)) {
             val tag = match.value
             if (!isMotionPhotoSemanticBlock(tag)) continue
-            val attrLength = Regex(
-                """(?:[A-Za-z0-9_.-]+:)?Length\s*=\s*["'](\d+)["']""",
-                RegexOption.IGNORE_CASE,
-            ).find(tag)?.groupValues?.get(1)?.toLongOrNull()
+            val attrLength = LENGTH_ATTR_REGEX.find(tag)?.groupValues?.get(1)?.toLongOrNull()
             if (attrLength != null && attrLength > 0L) return attrLength
         }
         return null
@@ -459,16 +463,11 @@ object MotionPhotoStripper {
 
     private fun parseMicroVideoV1Offset(xmp: String?): Long? {
         if (xmp.isNullOrBlank()) return null
-        val attr = Regex(
-            """(?:[A-Za-z0-9_.-]+:)?MicroVideoOffset\s*=\s*["'](\d+)["']""",
-            RegexOption.IGNORE_CASE,
-        ).find(xmp)?.groupValues?.get(1)?.toLongOrNull()
+        val attr = MICRO_VIDEO_OFFSET_ATTR_REGEX.find(xmp)?.groupValues?.get(1)?.toLongOrNull()
         if (attr != null && attr > 0L) return attr
 
-        return Regex(
-            """<(?:[A-Za-z0-9_.-]+:)?MicroVideoOffset(?:\s[^>]*)?>\s*(\d+)\s*</(?:[A-Za-z0-9_.-]+:)?MicroVideoOffset\s*>""",
-            RegexOption.IGNORE_CASE,
-        ).find(xmp)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0L }
+        return MICRO_VIDEO_OFFSET_ELEMENT_REGEX.find(xmp)?.groupValues?.get(1)?.toLongOrNull()
+            ?.takeIf { it > 0L }
     }
 
     /**
@@ -520,27 +519,13 @@ object MotionPhotoStripper {
             bytes[offset + 7] == 'p'.code.toByte()
     }
 
-    private fun isMotionPhotoSemanticBlock(block: String): Boolean {
-        val attrMatch = Regex(
-            """(?:[A-Za-z0-9_.-]+:)?Semantic\s*=\s*["']MotionPhoto["']""",
-            RegexOption.IGNORE_CASE,
-        ).containsMatchIn(block)
-        if (attrMatch) return true
-        return Regex(
-            """<(?:[A-Za-z0-9_.-]+:)?Semantic(?:\s[^>]*)?>\s*MotionPhoto\s*</(?:[A-Za-z0-9_.-]+:)?Semantic\s*>""",
-            RegexOption.IGNORE_CASE,
-        ).containsMatchIn(block)
-    }
+    private fun isMotionPhotoSemanticBlock(block: String): Boolean =
+        MOTION_PHOTO_SEMANTIC_ATTR_REGEX.containsMatchIn(block) ||
+            MOTION_PHOTO_SEMANTIC_ELEMENT_REGEX.containsMatchIn(block)
 
     private fun hasNonPrimarySemantic(block: String): Boolean {
-        val attrValues = Regex(
-            """(?:[A-Za-z0-9_.-]+:)?Semantic\s*=\s*["']([^"']+)["']""",
-            RegexOption.IGNORE_CASE,
-        ).findAll(block).map { it.groupValues[1].trim() }
-        val elemValues = Regex(
-            """<(?:[A-Za-z0-9_.-]+:)?Semantic(?:\s[^>]*)?>\s*([^<]+?)\s*</(?:[A-Za-z0-9_.-]+:)?Semantic\s*>""",
-            RegexOption.IGNORE_CASE,
-        ).findAll(block).map { it.groupValues[1].trim() }
+        val attrValues = SEMANTIC_VALUE_ATTR_REGEX.findAll(block).map { it.groupValues[1].trim() }
+        val elemValues = SEMANTIC_VALUE_ELEMENT_REGEX.findAll(block).map { it.groupValues[1].trim() }
         return (attrValues + elemValues).any { value ->
             value.isNotEmpty() && !value.equals("Primary", ignoreCase = true)
         }

@@ -711,6 +711,8 @@ private fun PermissionPromptAppCard(
     }
 }
 
+private val BADGED_EXTENSIONS = setOf("HEIC", "HEIF", "DNG", "ARW", "CR2", "CR3", "NEF", "PNG", "WEBP")
+
 @Composable
 private fun GalleryGridTile(
     asset: PhotoAssetRef,
@@ -721,7 +723,7 @@ private fun GalleryGridTile(
 ) {
     val isSelected = selectionOrder != null
     val extBadge = asset.fileName.substringAfterLast('.', "").uppercase()
-        .takeIf { it in setOf("HEIC", "HEIF", "DNG", "ARW", "CR2", "CR3", "NEF", "PNG", "WEBP") }
+        .takeIf { it in BADGED_EXTENSIONS }
     val isMotionPhoto by produceState(
         initialValue = asset.isLiveOrMotionPhoto,
         key1 = asset.id,

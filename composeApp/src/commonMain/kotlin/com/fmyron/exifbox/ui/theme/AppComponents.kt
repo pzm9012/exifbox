@@ -253,7 +253,7 @@ fun AppTopAppBar(
         val couiBehavior = (scrollBehavior as? AppScrollBehavior.Coui)?.delegate
         val couiBackdrop = backdrop as? AppBackdrop.Coui
         // COUI 17 的「凝光」材质：顶栏内部自绘 backdrop 模糊 + 渐变底色，
-        // 而不是像 Miuix 那样在顶栏下面铺一层 textureBlur。
+        // 而不是像 Miuix 那样在顶栏下面铺一层 progressiveTextureBlur。
         // 捕获层已铺不透明页面底色，浅色与深色方案均可启用凝光。
         val isDark = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.isDark
         // COUI 2.3.0 的 lambda 重载把滚动偏移的读取推迟到绘制阶段，滚动时不再触发顶栏重组；

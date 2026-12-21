@@ -62,7 +62,7 @@
 **A13. `miuix-blur` 的 minSdk 是 33，必须靠 `tools:overrideLibrary` 放行**
 现象：加 `libs.miuix.blur` 后清单合并报错（库 minSdk 33 > 应用 minSdk 26）；加 `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"` 后能编过。
 原因：该 AAR 的 `AndroidManifest` 声明 `minSdkVersion=33`，而 `isRuntimeShaderSupported()` 实际就是 `Build.VERSION.SDK_INT >= 33`。
-做法：模糊只在 `rememberTopBarBackdrop()`（判断 `isRuntimeShaderSupported()`）之后才调用，全站 8 个页面都走这一入口；**不要在别处直接调 `textureBlur` / `rememberLayerBackdrop`**，overrideLibrary 让构建期不再拦 minSdk 冲突。API 26 / 31 真机需各回归一次（待验证）。
+做法：模糊只在 `rememberTopBarBackdrop()`（判断 `isRuntimeShaderSupported()`）之后才调用，全站 8 个页面都走这一入口；**不要在别处直接调 `textureBlur` / `progressiveTextureBlur` / `rememberLayerBackdrop`**，overrideLibrary 让构建期不再拦 minSdk 冲突。API 26 / 31 真机需各回归一次（待验证）。
 
 **A14. 非 macOS 主机的 `git fetch` / Gradle 可能因沙箱与 TLS 环境失败**
 现象：`git fetch` 报 `ssh.exe: couldn't create signal pipe, Win32 error 5`；`gradlew` 报无法写 `~/.gradle/...zip.lck`；首次拉取 `miuix-blur` 时 `Could not resolve` 并伴随 TLS handshake 报错。
