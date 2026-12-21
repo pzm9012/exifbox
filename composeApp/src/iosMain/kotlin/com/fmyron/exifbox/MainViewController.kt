@@ -1,12 +1,21 @@
 package com.fmyron.exifbox
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import com.fmyron.exifbox.app.ExifEditorApp
+import com.fmyron.exifbox.domain.SaveModePreferenceDefaults
 import com.fmyron.exifbox.picker.IosPhotoPicker
 import com.fmyron.exifbox.platform.IosBackgroundTaskGuard
 import com.fmyron.exifbox.platform.IosExifRepository
@@ -15,7 +24,11 @@ import com.fmyron.exifbox.share.IosSharedImportBridge
 import com.fmyron.exifbox.ui.settings.AppearanceConfig
 import com.fmyron.exifbox.ui.settings.AppearanceDefaults
 import com.fmyron.exifbox.ui.settings.AppearanceOptions
+import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
+import com.fmyron.exifbox.ui.theme.AppToast
+import com.fmyron.exifbox.ui.theme.ExifBoxTheme
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
+import kotlinx.coroutines.delay
 import platform.Foundation.NSBundle
 import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIViewController
@@ -29,6 +42,7 @@ private const val KEY_PALETTE_STYLE = "palette_style"
 private const val KEY_COLOR_SPEC = "color_spec"
 private const val KEY_ENABLE_BLUR = "enable_blur"
 private const val KEY_ENABLE_PREDICTIVE_BACK = "enable_predictive_back"
+private const val KEY_SAVE_MODE_PREFERENCE = "save_mode_preference"
 
 /**
  * 读取 iOS 侧外观配置。
@@ -101,29 +115,77 @@ fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIV
         var appearance by remember {
             mutableStateOf(loadAppearanceConfig(userDefaults))
         }
-        ExifEditorApp(
-            repository = repository,
-            photoPicker = photoPicker,
-            historyStore = historyStore,
-            backgroundTaskGuard = backgroundTaskGuard,
-            sharedImportEvent = incomingEvent,
-            // 真正加载完才确认：进程在加载前退出时文件不会被写进去重名单，下次启动还能补收
-            onSharedImportHandled = { assets ->
-                IosSharedImportBridge.acknowledgeHandled(assets.map { it.uriOrPath })
-            },
-            appearanceOptions = AppearanceOptions(
-                config = appearance,
-                onConfigChange = { next ->
-                    appearance = next
-                    saveAppearanceConfig(userDefaults, next)
+        var saveModePreference by remember {
+            mutableStateOf(
+                SaveModePreferenceDefaults.decode(userDefaults.stringForKey(KEY_SAVE_MODE_PREFERENCE)),
+            )
+        }
+        val toastMessage = remember { mutableStateOf<String?>(null) }
+        val toastSequence = remember { mutableStateOf(0) }
+        // 稳定回调：每次重组不换 lambda，避免 ExifEditorApp 因参数变化被跳过失效
+        val showToast = remember {
+            { message: String ->
+                toastMessage.value = message
+                toastSequence.value += 1
+            }
+        }
+        LaunchedEffect(toastSequence.value) {
+            if (toastMessage.value != null) {
+                delay(2200L)
+                toastMessage.value = null
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            ExifEditorApp(
+                repository = repository,
+                photoPicker = photoPicker,
+                historyStore = historyStore,
+                backgroundTaskGuard = backgroundTaskGuard,
+                sharedImportEvent = incomingEvent,
+                // 真正加载完才确认：进程在加载前退出时文件不会被写进去重名单，下次启动还能补收
+                onSharedImportHandled = { assets ->
+                    IosSharedImportBridge.acknowledgeHandled(assets.map { it.uriOrPath })
                 },
-            ),
-            showWelcomeDialog = showWelcome,
-            onDismissWelcomeDialog = {
-                showWelcome = false
-                userDefaults.setBool(true, forKey = "welcome_dialog_shown")
-            },
-            appVersion = appVersion,
-        )
+                saveModePreferenceOptions = SaveModePreferenceOptions(
+                    preference = saveModePreference,
+                    onPreferenceChange = { pref ->
+                        saveModePreference = pref
+                        userDefaults.setObject(
+                            SaveModePreferenceDefaults.encode(pref),
+                            forKey = KEY_SAVE_MODE_PREFERENCE,
+                        )
+                    },
+                ),
+                appearanceOptions = AppearanceOptions(
+                    config = appearance,
+                    onConfigChange = { next ->
+                        appearance = next
+                        saveAppearanceConfig(userDefaults, next)
+                    },
+                ),
+                onShowToast = showToast,
+                showWelcomeDialog = showWelcome,
+                onDismissWelcomeDialog = {
+                    showWelcome = false
+                    userDefaults.setBool(true, forKey = "welcome_dialog_shown")
+                },
+                appVersion = appVersion,
+            )
+            toastMessage.value?.let { msg ->
+                ExifBoxTheme(appearance = appearance) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        AppToast(
+                            message = msg,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }

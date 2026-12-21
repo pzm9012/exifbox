@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.fmyron.exifbox.domain.PhotoPickerMode
@@ -119,6 +120,8 @@ fun ExifEditorApp(
     val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
     var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
     var viewerInitialPage by remember { mutableStateOf(0) }
+    // 宿主回调可能随重组更新（如 iOS 重建 toast 宿主），控制器只创建一次，需经 State 读取最新值
+    val onShowToastState = rememberUpdatedState(onShowToast)
     val controller = remember(repository, scope, historyStore, backgroundTaskGuard) {
         ExifEditorController(
             repository = repository,
@@ -127,7 +130,7 @@ fun ExifEditorApp(
             initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
             historyStore = historyStore,
             backgroundTaskGuard = backgroundTaskGuard,
-            onShowToast = { message -> onShowToast?.invoke(message) },
+            onShowToast = { message -> onShowToastState.value?.invoke(message) },
         )
     }
 

@@ -76,6 +76,7 @@ class AndroidExifUtf8Test {
             javaClass.classLoader,
         )
         assertNotNull(exifClass.getDeclaredField("mAttributes"))
+        assertNotNull(exifClass.getDeclaredField("mXmpFromSeparateMarker"))
     }
 
     @Test

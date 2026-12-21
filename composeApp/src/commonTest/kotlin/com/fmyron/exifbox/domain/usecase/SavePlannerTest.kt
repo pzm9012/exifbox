@@ -11,6 +11,33 @@ import kotlin.test.assertTrue
 
 class SavePlannerTest {
 
+    @Test
+    fun cleanupMatchesMixedCaseTagNamesAndKeepsUnrelatedKeysIntact() {
+        val patch = MetadataPatch(
+            privacyOptions = setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.DEVICE),
+            rawTagOverrides = mapOf(
+                "exif:gPsLatitude" to "31", "aRTist" to "Alice", "xMp" to "<metadata/>",
+                "xmp:cReatorTool" to "Editor", "exif:DateTimeOriginal" to "2026:05:01 12:00:00",
+            ),
+        )
+        val photos = listOf(bundle("1"), bundle("2"))
+        val times = mapOf("1" to "2026:05:01 12:00:00", "2" to "2026:05:01 12:01:00")
+        val plan = SavePlanner.buildPlan(photos, patch, null, null, times)
+        assertEquals(2, plan.writes.size)
+        for (write in plan.writes) {
+            assertEquals(times[write.bundle.asset.id], write.patch.newDateTimeOriginal)
+            assertEquals(mapOf("exif:DateTimeOriginal" to "2026:05:01 12:00:00"), write.patch.rawTagOverrides)
+        }
+
+        val cleanTimes = patch.copy(privacyOptions = patch.privacyOptions + PrivacyCleanOption.TIME)
+        val timePlan = BatchTimePlan(mode = BatchTimeMode.SEQUENTIAL, baseDateTime = "2026:05:01 12:00:00")
+        val cleaned = SavePlanner.buildPlan(
+            photos, cleanTimes, timePlan, BatchTimePlanner.compute(timePlan, photos), times.filterKeys { it == "1" },
+        )
+        assertEquals(2, cleaned.writes.size)
+        assertTrue(cleaned.writes.all { it.patch.newDateTimeOriginal == null && it.patch.rawTagOverrides.isEmpty() })
+    }
+
     private fun bundle(
         id: String,
         fileName: String = "IMG_$id.jpg",
@@ -72,6 +99,39 @@ class SavePlannerTest {
 
         assertTrue(savePlan.writes.isEmpty())
         assertEquals(listOf("1"), savePlan.skipped.map { it.asset.id })
+    }
+
+    @Test
+    fun privacyCleanupSuppressesConflictingEditsIncludingFrozenTimes() {
+        val photo = bundle("1")
+        val patch = MetadataPatch(
+            renameToShootingTime = true,
+            newLatitudeWgs84 = 30.0,
+            newLongitudeWgs84 = 120.0,
+            rawTagOverrides = mapOf(
+                "exif:GPSAltitude" to "30",
+                "xmp:CreateDate" to "2026-05-01",
+                "Xmp" to "<metadata/>",
+                "Artist" to "Alice",
+            ),
+            privacyOptions = setOf(PrivacyCleanOption.LOCATION, PrivacyCleanOption.TIME),
+        )
+        val cleaned = SavePlanner.buildPlan(
+            listOf(photo), patch, null, null, mapOf("1" to "2026:05:01 12:00:00"),
+        ).writes.single().patch
+
+        assertEquals(null, cleaned.newDateTimeOriginal)
+        assertEquals(null, cleaned.newLatitudeWgs84)
+        assertEquals(null, cleaned.newLongitudeWgs84)
+        assertTrue(!cleaned.renameToShootingTime)
+        assertEquals(mapOf("Artist" to "Alice"), cleaned.rawTagOverrides)
+        assertEquals(patch.privacyOptions, cleaned.privacyOptions)
+
+        val fullCleanup = SavePlanner.buildPlan(
+            listOf(photo), patch.copy(privacyOptions = setOf(PrivacyCleanOption.ALL_METADATA)),
+            null, null, emptyMap(),
+        ).writes.single().patch
+        assertTrue(fullCleanup.rawTagOverrides.isEmpty())
     }
 
     @Test

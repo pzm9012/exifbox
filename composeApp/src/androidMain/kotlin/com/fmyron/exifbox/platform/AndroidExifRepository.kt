@@ -439,12 +439,7 @@ class AndroidExifRepository(
                 }
             } ?: error(appStrings().cannotWriteNewPhotoStreamError)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val publishValues = ContentValues().apply {
-                    put(MediaStore.Images.Media.IS_PENDING, 0)
-                }
-                contentResolver.update(createdUri, publishValues, null, null)
-            }
+            publishNewPhoto(createdUri)
 
             SaveResult(
                 assetId = asset.id,
@@ -742,7 +737,8 @@ class AndroidExifRepository(
                 timestampWarning = if (restoredTimestamps != null) {
                     restoreMediaStoreTimestamps(targetUri, restoredTimestamps)
                 } else {
-                    syncMediaStoreTimestamps(targetUri, patch, readOffsetTimeOriginal(targetUri))
+                    // 换算统一使用设备当前时区，与 iOS 及 AGENTS.md 约定一致
+                    syncMediaStoreTimestamps(targetUri, patch, offsetTime = null)
                 }
             }
         } else if (restoredTimestamps != null && isWritableMediaStoreUri(targetUri)) {
@@ -776,12 +772,6 @@ class AndroidExifRepository(
         } ?: error(appStrings().cannotOpenWriteDescriptorError)
     }
 
-    /** 读取照片自带的时区标签，仅用于时间戳换算，不参与写入。 */
-    private fun readOffsetTimeOriginal(uri: Uri): String? = runCatching {
-        contentResolver.openInputStream(uri)?.use { stream ->
-            ExifInterface(stream).getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
-        }
-    }.getOrNull()
 
     private fun saveAsNewCopy(
         asset: PhotoAssetRef,
@@ -807,10 +797,10 @@ class AndroidExifRepository(
             // 3. 通过 MediaStore IS_PENDING 原子写入新图
             val sourceInfo = queryMediaStoreInfo(sourceUri)
             val isTimeCleared = patch.clearsTimeMetadata() && patch.newDateTimeOriginal == null
-            val existingOffset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
             val epochMs = when {
                 patch.newDateTimeOriginal != null ->
-                    parseExifDateToEpochMs(patch.newDateTimeOriginal, existingOffset)
+                    // 换算统一使用设备当前时区，与 iOS 及 AGENTS.md 约定一致
+                    parseExifDateToEpochMs(patch.newDateTimeOriginal, offsetTime = null)
                 isTimeCleared -> null
                 else -> sourceInfo.dateTakenMs
             }
@@ -847,12 +837,7 @@ class AndroidExifRepository(
                 tempFile.inputStream().use { input -> input.copyTo(out) }
             } ?: error(appStrings().cannotWriteNewPhotoStreamError)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val publishValues = ContentValues().apply {
-                    put(MediaStore.Images.Media.IS_PENDING, 0)
-                }
-                contentResolver.update(createdUri, publishValues, null, null)
-            }
+            publishNewPhoto(createdUri)
 
             return SaveResult(
                 assetId = asset.id,
@@ -964,7 +949,7 @@ class AndroidExifRepository(
             if (patch.clearsDeviceMetadata()) addAll(XmpCleanCatalog.DEVICE)
         }
         if (properties.isEmpty()) return null
-        val raw = exif.getAttribute(ExifInterface.TAG_XMP)?.takeIf { it.isNotBlank() } ?: return null
+        val raw = readExifTextAttribute(exif, ExifInterface.TAG_XMP)?.takeIf { it.isNotBlank() } ?: return null
         val result = XmpCleaner.clean(raw, properties)
         if (result.xmp == raw) {
             // 一个都没删掉却仍能匹配到属性名：结构超出定点删除能力，必须提示可能残留
@@ -986,18 +971,22 @@ class AndroidExifRepository(
      * 同步 MediaStore 拍摄时间与文件 mtime（EXIF 本体已写成功后的补充动作）。
      * 失败返回可解释警告，不再静默吞掉——否则「写入成功但相册排序没变」无从解释（铁律 6）。
      */
+    private fun publishNewPhoto(uri: Uri) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val values = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        check(contentResolver.update(uri, values, null, null) > 0) {
+            appStrings().mediaStorePublishFailedError
+        }
+    }
+
     private fun syncMediaStoreTimestamps(uri: Uri, patch: MetadataPatch, offsetTime: String?): String? {
         val epochMs = parseExifDateToEpochMs(patch.newDateTimeOriginal, offsetTime) ?: return null
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DATE_TAKEN, epochMs)
             put(MediaStore.Images.Media.DATE_MODIFIED, epochMs / 1000L)
         }
-        var updateFailed = false
-        try {
-            contentResolver.update(uri, values, null, null)
-        } catch (_: Throwable) {
-            updateFailed = true
-        }
+        val updateFailed = runCatching { contentResolver.update(uri, values, null, null) }
+            .getOrDefault(0) <= 0
 
         var fileFailed = false
         val filePath = queryMediaStoreDataPath(uri)
@@ -1026,12 +1015,8 @@ class AndroidExifRepository(
                 put(MediaStore.Images.Media.DATE_MODIFIED, timestamps.dateModifiedMs / 1000L)
             }
         }
-        var updateFailed = false
-        try {
-            contentResolver.update(uri, values, null, null)
-        } catch (_: Throwable) {
-            updateFailed = true
-        }
+        val updateFailed = runCatching { contentResolver.update(uri, values, null, null) }
+            .getOrDefault(0) <= 0
 
         var fileFailed = false
         val modifiedMs = timestamps.dateModifiedMs
@@ -1519,13 +1504,18 @@ class AndroidExifRepository(
                 val ctor = exifAttributeCtor ?: return false
                 val utf8Bytes = value.toByteArray(Charsets.UTF_8)
                 val utf8Attr = ctor.newInstance(IFD_FORMAT_BYTE, utf8Bytes.size, utf8Bytes)
+                var replaced = false
                 exifSeparateXmpField?.let { sepField ->
                     if (sepField.get(exif) != null) {
                         sepField.set(exif, utf8Attr)
+                        replaced = true
                     }
                 }
-                val field = exifAttributesField ?: return false
-                replaceExifAttribute(exif, ExifInterface.TAG_XMP, utf8Attr, field)
+                val field = exifAttributesField
+                if (field != null) {
+                    replaced = replaceExifAttribute(exif, ExifInterface.TAG_XMP, utf8Attr, field) || replaced
+                }
+                replaced
             } catch (_: Throwable) {
                 false
             }

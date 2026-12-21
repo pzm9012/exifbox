@@ -93,7 +93,13 @@ fun PhotoEditorScreen(
     val s = strings()
     val scrollBehavior = rememberAppScrollBehavior(expandable = false)
     val backdrop = rememberTopBarBackdrop()
-    val displayDateTime = remember(state.selectedBundles, state.pendingPatch, state.batchTimePlan, s) {
+    val displayDateTime = remember(
+        state.selectedBundles,
+        state.pendingPatch,
+        state.batchTimePlan,
+        state.batchTimeRetryTargets,
+        s,
+    ) {
         state.displayDateTime()
     }
     val displayTimeDetails = remember(state.selectedBundles, state.pendingPatch, s) {

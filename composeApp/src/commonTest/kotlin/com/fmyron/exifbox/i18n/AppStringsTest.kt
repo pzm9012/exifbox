@@ -18,6 +18,20 @@ import kotlin.test.assertTrue
 
 class AppStringsTest {
 
+    @Test
+    fun historySummaryShowsProgressSeparatelyFromIncompleteFieldRestoration() {
+        assertEquals("已撤销 2/5 张 · 今天", ZhStrings.historyBatchSummary("今天", 5, false, restoredCount = 2))
+        assertEquals("Reverted 2/5 photos · Today", EnStrings.historyBatchSummary("Today", 5, false, restoredCount = 2))
+        assertEquals("今天 · 共 5 张", ZhStrings.historyBatchSummary("今天", 5, false))
+        assertEquals("今天 · 共 5 张 · 已撤销", ZhStrings.historyBatchSummary("今天", 5, true, restoredCount = 5))
+        assertEquals("今天 · 共 5 张 · 部分字段未恢复", ZhStrings.historyBatchSummary("今天", 5, true, true, 5))
+        assertEquals("已撤销 2/5 张 · 今天 · 部分字段未恢复", ZhStrings.historyBatchSummary("今天", 5, false, true, 2))
+        assertEquals(
+            "Reverted 2/5 photos · Today · Some fields were not restored",
+            EnStrings.historyBatchSummary("Today", 5, false, true, 2),
+        )
+    }
+
     @AfterTest
     fun resetLanguageOverride() {
         AppStringsProvider.languageOverride = null

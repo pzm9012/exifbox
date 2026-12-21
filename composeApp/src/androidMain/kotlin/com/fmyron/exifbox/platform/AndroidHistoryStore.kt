@@ -30,8 +30,11 @@ class AndroidHistoryStore(
     override suspend fun load(): HistoryLoadResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!file.exists()) return@withLock HistoryLoadResult.Missing
-            val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
-                ?: return@withLock HistoryLoadResult.Corrupted(quarantineCorruptFile())
+            val raw = try {
+                file.readText(Charsets.UTF_8)
+            } catch (_: java.io.IOException) {
+                return@withLock HistoryLoadResult.Unreadable
+            }
             val decoded = HistoryCodec.decode(raw)
                 ?: return@withLock HistoryLoadResult.Corrupted(quarantineCorruptFile())
             HistoryLoadResult.Loaded(decoded)

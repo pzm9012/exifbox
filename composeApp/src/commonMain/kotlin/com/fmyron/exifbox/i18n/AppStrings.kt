@@ -99,6 +99,7 @@ interface AppStrings {
     fun historyCorruptedQuarantinedNotice(backupPath: String): String
     /** 历史文件读取失败且无法隔离，本次会话不会覆盖磁盘上的记录。 */
     val historyUnreadableNotice: String
+    val historyReadFailedNotice: String
     /** 历史写入磁盘失败：本次修改重启后可能撤销不了。 */
     val historyPersistFailedNotice: String
     val historyClearButton: String
@@ -108,6 +109,7 @@ interface AppStrings {
         photoCount: Int,
         reverted: Boolean,
         partiallyReverted: Boolean = false,
+        restoredCount: Int = 0,
     ): String
     val historyUndoButton: String
     val historyRevertedContentDescription: String
@@ -385,6 +387,7 @@ interface AppStrings {
     val cannotOpenWriteDescriptorError: String
     val cannotReadOriginalBytesError: String
     val mediaStoreInsertFailedError: String
+    val mediaStorePublishFailedError: String
     val cannotWriteNewPhotoStreamError: String
     val renameSkippedNoTimeWarning: String
     fun renameMediaStoreRejectedWarning(newName: String): String
@@ -399,6 +402,8 @@ interface AppStrings {
     val iosImageSourceInitError: String
     val iosUnknownUtiError: String
     val iosCreateMetadataError: String
+    fun iosMetadataWriteFailedError(tag: String): String
+    fun iosMetadataRemovalFailedError(tag: String): String
     val iosCreateOutputBufferError: String
     val iosDestinationInitError: String
     val iosCreateOptionsError: String

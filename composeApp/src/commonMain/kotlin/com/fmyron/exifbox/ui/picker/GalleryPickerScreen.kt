@@ -410,12 +410,13 @@ fun GalleryPickerScreen(
                     }
                 }
 
+                val selectedOrderById = selectedAssets.withIndex().associate { (i, a) -> a.id to (i + 1) }
                 itemsIndexed(displayedPhotos, key = { _, asset -> asset.id }) { index, asset ->
-                    val selectionIndex = selectedAssets.indexOfFirst { it.id == asset.id }
-                    val isSelected = selectionIndex >= 0
+                    val selectionOrder = selectedOrderById[asset.id]
+                    val isSelected = selectionOrder != null
                     GalleryGridTile(
                         asset = asset,
-                        selectionOrder = if (isSelected) selectionIndex + 1 else null,
+                        selectionOrder = selectionOrder,
                         detectLiveOrMotionPhoto = gallerySource::detectLiveOrMotionPhoto,
                         onToggleSelect = {
                             selectedAssets = if (isSelected) {

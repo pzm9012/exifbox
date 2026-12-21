@@ -41,12 +41,12 @@ class IosHistoryStore : HistoryStore {
 
     override suspend fun load(): HistoryLoadResult = withContext(Dispatchers.Default) {
         mutex.withLock {
-            val path = historyFilePath() ?: return@withLock HistoryLoadResult.Corrupted(null)
+            val path = historyFilePath() ?: return@withLock HistoryLoadResult.Unreadable
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 return@withLock HistoryLoadResult.Missing
             }
             val raw = NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)
-                ?: return@withLock HistoryLoadResult.Corrupted(quarantineCorruptFile(path))
+                ?: return@withLock HistoryLoadResult.Unreadable
             val decoded = HistoryCodec.decode(raw)
                 ?: return@withLock HistoryLoadResult.Corrupted(quarantineCorruptFile(path))
             HistoryLoadResult.Loaded(decoded)

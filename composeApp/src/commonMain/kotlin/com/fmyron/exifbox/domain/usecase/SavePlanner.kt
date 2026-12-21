@@ -38,13 +38,17 @@ object SavePlanner {
     ): SavePlan {
         val writes = mutableListOf<PlannedWrite>()
         val skipped = mutableListOf<PhotoMetadataBundle>()
+        // 整批共用已过滤的标签。清理时间时，逐张计划和冻结的重试时间都不能重新写入。
+        val batchPatch = basePatch.withPrivacyCleanupPriority()
+        val clearTime = batchPatch.clearsTimeMetadata()
         selectedBundles.forEach { bundle ->
             val plannedTime = retryTargets[bundle.asset.id]
                 ?: planResult?.dateTimes?.get(bundle.asset.id)
             val patch = when {
-                batchTimePlan != null -> batchTimePlan.mergeInto(basePatch, plannedTime)
-                plannedTime != null -> basePatch.copy(newDateTimeOriginal = plannedTime)
-                else -> basePatch
+                clearTime -> batchPatch
+                batchTimePlan != null -> batchTimePlan.mergeInto(batchPatch, plannedTime)
+                plannedTime != null -> batchPatch.copy(newDateTimeOriginal = plannedTime)
+                else -> batchPatch
             }
             if (patch.hasWritableChanges()) {
                 writes += PlannedWrite(bundle, patch)
@@ -53,6 +57,35 @@ object SavePlanner {
             }
         }
         return SavePlan(writes = writes, skipped = skipped)
+    }
+
+    private fun MetadataPatch.withPrivacyCleanupPriority(): MetadataPatch {
+        if (!hasPrivacyCleanup()) return this
+        val location = clearsLocationMetadata()
+        val time = clearsTimeMetadata()
+        val device = clearsDeviceMetadata()
+        val filteredOverrides = if (clearsAllMetadata() || rawTagOverrides.isEmpty()) {
+            emptyMap()
+        } else {
+            val blockedTags = buildSet {
+                // 原始 XMP 整块覆盖可能把任何已清理的分组写回来。
+                add("Xmp")
+                if (location) addAll(ExifTagCatalog.GPS_TAG_NAMES + XmpCleanCatalog.LOCATION)
+                if (time) addAll(ExifTagCatalog.TIME_TAG_NAMES + XmpCleanCatalog.TIME)
+                if (device) addAll(ExifTagCatalog.DEVICE_TAG_NAMES + XmpCleanCatalog.DEVICE)
+            }.mapTo(mutableSetOf()) { it.lowercase() }
+            rawTagOverrides.filterKeys { it.substringAfterLast(':').lowercase() !in blockedTags }
+        }
+        return copy(
+            newDateTimeOriginal = newDateTimeOriginal.takeUnless { time },
+            syncAllTimeFields = syncAllTimeFields && !time,
+            renameToShootingTime = renameToShootingTime && !time,
+            newLatitudeWgs84 = newLatitudeWgs84.takeUnless { location },
+            newLongitudeWgs84 = newLongitudeWgs84.takeUnless { location },
+            newArtist = newArtist.takeUnless { device },
+            newSoftware = newSoftware.takeUnless { device },
+            rawTagOverrides = filteredOverrides,
+        )
     }
 
     /**

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.OverscrollEffect
@@ -1212,6 +1213,26 @@ fun AppSurface(
         } else {
             MiuixSurface(modifier = modifier, shape = shape, content = content)
         }
+    }
+}
+
+/** 应用内轻量提示（iOS 等无系统 Toast 的宿主使用），容器与文字色跟随当前主题。 */
+@Composable
+fun AppToast(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    AppSurface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
+    ) {
+        top.yukonga.miuix.kmp.basic.Text(
+            text = message,
+            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+            style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        )
     }
 }
 

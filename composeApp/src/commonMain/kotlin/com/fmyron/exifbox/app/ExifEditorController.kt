@@ -38,6 +38,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -99,12 +101,28 @@ class ExifEditorController(
     private var latestHistoryToPersist: List<HistoryBatchSummary>? = null
     private var historyClearedByUser: Boolean = false
     private var historyPersistenceBlocked = false
+    /** 历史页提示是否属于持久性告警（损坏隔离/落盘失败），退出编辑页后仍需保留。 */
+    private var historyNoticePersistent = false
 
     private val historyLoadJob: Job? = historyStore?.let { store ->
         scope.launch {
-            val result = runCatching { store.load() }.getOrElse { HistoryLoadResult.Corrupted(null) }
+            val result = try {
+                store.load()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                HistoryLoadResult.Unreadable
+            }
+            if (historyClearedByUser) return@launch
+            if (result == HistoryLoadResult.Unreadable) {
+                historyPersistenceBlocked = true
+                historyNoticePersistent = true
+                state = state.copy(historyNotice = appStrings().historyReadFailedNotice)
+                return@launch
+            }
             if (result is HistoryLoadResult.Corrupted) {
                 // 坏文件若能隔离就照常开新记录；隔离不了则禁止覆盖，避免把唯一一份记录整份写掉
+                historyNoticePersistent = true
                 if (result.quarantinedPath == null) {
                     historyPersistenceBlocked = true
                     state = state.copy(historyNotice = appStrings().historyUnreadableNotice)
@@ -170,15 +188,18 @@ class ExifEditorController(
         if (historyPersistenceBlocked && !historyClearedByUser) return
         withContext(NonCancellable) {
             historyLoadJob?.join()
+            if (historyPersistenceBlocked && !historyClearedByUser) return@withContext
             historySaveMutex.withLock {
                 val snapshot = latestHistoryToPersist ?: return@withLock
                 try {
                     store.saveBatches(snapshot)
                     if (state.historyNotice == appStrings().historyPersistFailedNotice) {
+                        historyNoticePersistent = false
                         state = state.copy(historyNotice = null)
                     }
                 } catch (_: Throwable) {
                     // 不能静默：写入成功但历史没落盘，重启后这批修改就撤销不了
+                    historyNoticePersistent = true
                     state = state.copy(historyNotice = appStrings().historyPersistFailedNotice)
                 }
             }
@@ -796,7 +817,10 @@ class ExifEditorController(
         showDiscardDialog = false
         appendNextSelection = false
         clearCloneState()
-        state = WorkbenchUiState(historyBatches = state.historyBatches)
+        state = WorkbenchUiState(
+            historyBatches = state.historyBatches,
+            historyNotice = if (historyNoticePersistent) state.historyNotice else null,
+        )
         onNavigateHome()
     }
 
@@ -1355,8 +1379,8 @@ class ExifEditorController(
         } else {
             selected
         }
-        // 失败项保留在选区：下次重试只作用于它们，避免把已成功的修改重复写一遍。
-        val nextSelection = if (failCount > 0) failedBundles else refreshed
+        // 失败项与无变更跳过项保留在选区：下次重试只作用于未成功项，避免重复写已成功的照片。
+        val nextSelection = if (failCount > 0) failedBundles + skipped else refreshed
 
         // 按序递增部分失败时冻结失败项的目标时间，重试不会从 0 重新编号而撞时间。
         val nextRetryTargets = if (failCount > 0) {
@@ -1405,24 +1429,30 @@ class ExifEditorController(
         if (state.isProcessing || state.historyBatches.isEmpty()) return
         historyClearedByUser = true
         historyPersistenceBlocked = false
+        historyNoticePersistent = false
         historyLoadJob?.cancel()
         state = state.copy(historyBatches = emptyList(), historyNotice = null)
         persistHistory(emptyList())
     }
 
-    fun restoreBatch(batch: HistoryBatchSummary) {
+    private fun restoreHistoryNotice(message: String): String =
+        state.historyNotice?.takeIf { historyNoticePersistent } ?: message
+
+    fun restoreBatch(requestedBatch: HistoryBatchSummary) {
+        val batch = state.historyBatches.firstOrNull { it.batchId == requestedBatch.batchId } ?: return
         if (state.isProcessing || batch.reverted) return
+        val pendingSnapshots = batch.pendingRestoreSnapshots
         val blocking = HistoryBatchFactory.blockingNewerBatch(state.historyBatches, batch)
         if (blocking != null) {
             val msg = appStrings().restoreBlockedByNewerBatchStatus(blocking.title)
-            state = state.copy(statusMessage = msg, historyNotice = msg)
+            state = state.copy(statusMessage = msg, historyNotice = restoreHistoryNotice(msg))
             onShowToast(msg)
             return
         }
         state = state.copy(isProcessing = true, statusMessage = appStrings().restoringHistoryStatus)
         scope.launch {
             try {
-                val assets = batch.snapshots.map { it.asset }
+                val assets = pendingSnapshots.map { it.asset }
                 val granted = repository.requestWritePermission(assets, SaveMode.MODIFY_ORIGINAL)
                 if (granted) {
                     // 逐张恢复并即时记录：中途取消、后台时间将尽或未预期异常都不丢已恢复的账（与写入路径一致），
@@ -1432,24 +1462,28 @@ class ExifEditorController(
                     var restorePausedForBackground = false
                     val keepAliveSession = backgroundTaskGuard.beginBatchTask(
                         title = appStrings().restoringHistoryStatus,
-                        totalCount = batch.snapshots.size,
+                        totalCount = pendingSnapshots.size,
                     )
                     activeBackgroundSession = keepAliveSession
                     try {
-                        for (snap in batch.snapshots) {
+                        for (snap in pendingSnapshots) {
                             if (restoreCancelled != null) break
                             if (keepAliveSession.isExpiring) {
                                 restorePausedForBackground = true
                                 break
                             }
                             try {
-                                // 只恢复这条补丁实际改过的字段与标签，避免撤销顺带改写相册日期/定位或其它批次写入的值
-                                restoreResults += repository.restoreSnapshot(
-                                    asset = snap.asset,
-                                    beforeBundle = snap,
-                                    restoreScopes = batch.restoreScopes[snap.asset.id],
-                                    touchedRawTags = batch.restoreTags[snap.asset.id],
-                                )
+                                currentCoroutineContext().ensureActive()
+                                // 平台一旦开始写回，等待这一张的结果。取消在下一张开始前生效，
+                                // 避免 PhotoKit 已提交，但调度器切回时抛取消而丢失成功记录。
+                                restoreResults += withContext(NonCancellable) {
+                                    repository.restoreSnapshot(
+                                        asset = snap.asset,
+                                        beforeBundle = snap,
+                                        restoreScopes = batch.restoreScopes[snap.asset.id],
+                                        touchedRawTags = batch.restoreTags[snap.asset.id],
+                                    )
+                                }
                             } catch (ce: CancellationException) {
                                 restoreCancelled = ce
                             } catch (t: Throwable) {
@@ -1460,7 +1494,7 @@ class ExifEditorController(
                                     errorMessage = t.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault,
                                 )
                             }
-                            keepAliveSession.updateProgress(restoreResults.size, batch.snapshots.size)
+                            keepAliveSession.updateProgress(restoreResults.size, pendingSnapshots.size)
                         }
                     } catch (t: Throwable) {
                         releaseBackgroundSession()
@@ -1468,9 +1502,8 @@ class ExifEditorController(
                     }
                     val restoredCount = restoreResults.count { it.success }
                     val failedResults = restoreResults.filterNot { it.success }
-                    val unprocessedCount = (batch.snapshots.size - restoreResults.size).coerceAtLeast(0)
-                    // 取消或后台暂停中断时未处理的照片不在结果里，不能把批次标记为已撤销
-                    val allSucceeded = failedResults.isEmpty() && restoreCancelled == null && !restorePausedForBackground
+                    val unprocessedCount = pendingSnapshots.size - restoreResults.size
+                    val allSucceeded = restoredCount == pendingSnapshots.size
 
                     // 撤销成功后重读仍留在选区里的照片，避免编辑页继续显示已恢复前的旧值；
                     // 重读失败计入警告，取消先记账、状态提交后再透传
@@ -1494,10 +1527,15 @@ class ExifEditorController(
                     )
                     val anyPartialRestore = restoreResults.any { it.partialRestore }
 
-                    val nextHistory = if (allSucceeded) {
+                    val historyChanged = restoredIds.isNotEmpty() || allSucceeded
+                    val nextHistory = if (historyChanged) {
                         state.historyBatches.map {
                             if (it.batchId == batch.batchId) {
-                                it.copy(reverted = true, partiallyReverted = anyPartialRestore)
+                                it.copy(
+                                    reverted = allSucceeded,
+                                    partiallyReverted = it.partiallyReverted || anyPartialRestore,
+                                    restoredAssetIds = it.restoredAssetIds + restoredIds,
+                                )
                             } else {
                                 it
                             }
@@ -1512,7 +1550,7 @@ class ExifEditorController(
                         )
                         !allSucceeded -> appStrings().restorePartialFailedStatus(
                             restoredCount,
-                            batch.snapshots.size,
+                            pendingSnapshots.size,
                             failedResults.firstOrNull()?.errorMessage,
                         )
                         restoreWarnings.isNotEmpty() -> appStrings().restoredBatchWithWarningStatus(
@@ -1525,25 +1563,34 @@ class ExifEditorController(
                         selectedBundles = refreshedSelection,
                         isProcessing = false,
                         statusMessage = statusMsg,
-                        // 历史页看不到编辑页状态栏：撤销结果必须写进历史页提示
-                        historyNotice = statusMsg,
+                        historyNotice = restoreHistoryNotice(statusMsg),
                         historyBatches = nextHistory,
                     )
-                    if (allSucceeded) persistHistoryNow(nextHistory)
+                    if (historyChanged) {
+                        persistHistoryNow(nextHistory)
+                        // 若本次已成功落盘并清除了旧告警，恢复显示撤销结果。
+                        if (state.historyNotice == null && state.statusMessage == statusMsg) {
+                            state = state.copy(historyNotice = statusMsg)
+                        }
+                    }
                     // 历史已落盘（或本批没有历史变化）才释放保活，避免 iOS 先挂起再丢记录
                     releaseBackgroundSession()
                     when {
                         restorePausedForBackground -> onShowToast(statusMsg)
                         !allSucceeded -> onShowToast(statusMsg)
                         restoreWarnings.isNotEmpty() -> onShowToast(restoreWarnings.first())
+                        historyNoticePersistent -> onShowToast(statusMsg)
                     }
                     // 状态已提交，这里才把记录中的取消透传出去
                     (restoreCancelled ?: refreshCancelled)?.let { throw it }
                 } else {
                     val denied = appStrings().restorePermissionDeniedStatus
-                    state = state.copy(isProcessing = false, statusMessage = denied, historyNotice = denied)
+                    state = state.copy(
+                        isProcessing = false, statusMessage = denied, historyNotice = restoreHistoryNotice(denied),
+                    )
                     onShowToast(denied)
                 }
+                currentCoroutineContext().ensureActive()
                 drainPendingSharedImport()
             } catch (ce: CancellationException) {
                 releaseBackgroundSession()
@@ -1554,7 +1601,9 @@ class ExifEditorController(
                 val reason = throwable.message?.takeIf { it.isNotBlank() } ?: appStrings().writeFailedDefault
                 val failed = appStrings().restoreFailedStatus(reason)
                 // 历史页看不到编辑页状态栏：失败原因写进历史页并弹一次 toast
-                state = state.copy(isProcessing = false, statusMessage = failed, historyNotice = failed)
+                state = state.copy(
+                    isProcessing = false, statusMessage = failed, historyNotice = restoreHistoryNotice(failed),
+                )
                 onShowToast(failed)
                 drainPendingSharedImport()
             }

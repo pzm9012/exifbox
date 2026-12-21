@@ -59,10 +59,10 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidReadPermissionHost, PlatformPhotoPicker {
 
-    private var pendingWriteDeferred: CompletableDeferred<Boolean>? = null
-    private var pendingLegacyWriteDeferred: CompletableDeferred<Boolean>? = null
-    private var pendingReadPermissionDeferred: CompletableDeferred<Boolean>? = null
-    private var pendingSystemPickDeferred: CompletableDeferred<List<Uri>>? = null
+    @Volatile private var pendingWriteDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingLegacyWriteDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingReadPermissionDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var pendingSystemPickDeferred: CompletableDeferred<List<Uri>>? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var shareEventCounter = 0L
 
@@ -105,8 +105,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private val systemPhotoPickerLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
-        pendingSystemPickDeferred?.complete(uris)
+        val pending = pendingSystemPickDeferred
         pendingSystemPickDeferred = null
+        pending?.complete(uris)
     }
 
     // 系统文件选择器（附带 SHOW_ADVANCED 以显示内部存储目录，便于直读未脱敏原图），也作为系统照片选择器不可用时的兜底。
@@ -124,8 +125,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         },
     ) { uris ->
         persistSafPermissions(uris)
-        pendingSystemPickDeferred?.complete(uris)
+        val pending = pendingSystemPickDeferred
         pendingSystemPickDeferred = null
+        pending?.complete(uris)
     }
 
     private var lastAppearanceConfig = AppearanceConfig()
@@ -241,102 +243,97 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         super.onDestroy()
     }
 
-    override suspend fun launchIntentSenderForResult(pendingIntent: PendingIntent): Boolean {
-        if (pendingWriteDeferred != null) return false
-        val deferred = CompletableDeferred<Boolean>()
-        pendingWriteDeferred = deferred
-        val launched = runCatching {
-            writeRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
-        }.isSuccess
-        if (!launched) {
-            if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
-            return false
+    override suspend fun launchIntentSenderForResult(pendingIntent: PendingIntent): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            if (pendingWriteDeferred != null) return@withContext false
+            val deferred = CompletableDeferred<Boolean>()
+            pendingWriteDeferred = deferred
+            val launched = runCatching {
+                writeRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+            }.isSuccess
+            if (!launched) {
+                if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
+                return@withContext false
+            }
+            try {
+                deferred.await()
+            } finally {
+                if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
+            }
         }
-        return try {
-            deferred.await()
-        } finally {
-            if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
-        }
-    }
 
     override suspend fun requestLegacyWriteStoragePermission(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return true
-        if (pendingLegacyWriteDeferred != null) return false
-        val deferred = CompletableDeferred<Boolean>()
-        pendingLegacyWriteDeferred = deferred
-        val launched = runCatching {
-            legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }.isSuccess
-        if (!launched) {
-            if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
-            return false
-        }
-        return try {
-            deferred.await()
-        } finally {
-            if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
-        }
-    }
-
-    override suspend fun requestReadMediaPermissions(permissions: Array<String>): Boolean {
-        if (pendingReadPermissionDeferred != null) return false
-        val deferred = CompletableDeferred<Boolean>()
-        pendingReadPermissionDeferred = deferred
-        val launched = runCatching {
-            readPermissionsLauncher.launch(permissions)
-        }.isSuccess
-        if (!launched) {
-            if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
-            return false
-        }
-        return try {
-            deferred.await()
-        } finally {
-            if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
-        }
-    }
-
-    override suspend fun pickPhotos(): List<PhotoAssetRef> {
-        if (pendingSystemPickDeferred != null) return emptyList()
-        val deferred = CompletableDeferred<List<Uri>>()
-        pendingSystemPickDeferred = deferred
-        val launched = runCatching {
-            systemPhotoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
-        }.isSuccess
-        if (!launched) {
-            val fallbackLaunched = runCatching {
-                documentsPickerLauncher.launch(arrayOf("image/*"))
+        return withContext(Dispatchers.Main.immediate) {
+            if (pendingLegacyWriteDeferred != null) return@withContext false
+            val deferred = CompletableDeferred<Boolean>()
+            pendingLegacyWriteDeferred = deferred
+            val launched = runCatching {
+                legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.isSuccess
-            if (!fallbackLaunched) {
-                if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
-                return emptyList()
+            if (!launched) {
+                if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
+                return@withContext false
+            }
+            try {
+                deferred.await()
+            } finally {
+                if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
             }
         }
-        val uris = try {
+    }
+
+    override suspend fun requestReadMediaPermissions(permissions: Array<String>): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            if (pendingReadPermissionDeferred != null) return@withContext false
+            val deferred = CompletableDeferred<Boolean>()
+            pendingReadPermissionDeferred = deferred
+            val launched = runCatching {
+                readPermissionsLauncher.launch(permissions)
+            }.isSuccess
+            if (!launched) {
+                if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
+                return@withContext false
+            }
+            try {
+                deferred.await()
+            } finally {
+                if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
+            }
+        }
+
+    private suspend fun awaitSystemPicker(launchPicker: () -> Boolean): List<Uri> =
+        withContext(Dispatchers.Main.immediate) {
+            if (pendingSystemPickDeferred != null) return@withContext emptyList()
+            val deferred = CompletableDeferred<List<Uri>>()
+            pendingSystemPickDeferred = deferred
+            if (!launchPicker()) {
+                if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+                return@withContext emptyList()
+            }
+            // Keep an in-flight request reserved until its ActivityResult callback (or onDestroy).
+            // Caller cancellation must not let an old result complete a subsequent request.
             deferred.await()
-        } finally {
-            if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+        }
+
+    override suspend fun pickPhotos(): List<PhotoAssetRef> {
+        val uris = awaitSystemPicker {
+            runCatching {
+                systemPhotoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }.isSuccess || runCatching {
+                documentsPickerLauncher.launch(arrayOf("image/*"))
+            }.isSuccess
         }
         return withContext(Dispatchers.IO) { uris.mapNotNull { uriToAssetRefSafely(it) } }
     }
 
     override suspend fun pickDocuments(): List<PhotoAssetRef> {
-        if (pendingSystemPickDeferred != null) return emptyList()
-        val deferred = CompletableDeferred<List<Uri>>()
-        pendingSystemPickDeferred = deferred
-        val launched = runCatching {
-            documentsPickerLauncher.launch(arrayOf("image/*"))
-        }.isSuccess
-        if (!launched) {
-            if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
-            return emptyList()
-        }
-        val uris = try {
-            deferred.await()
-        } finally {
-            if (pendingSystemPickDeferred === deferred) pendingSystemPickDeferred = null
+        val uris = awaitSystemPicker {
+            runCatching {
+                documentsPickerLauncher.launch(arrayOf("image/*"))
+            }.isSuccess
         }
         ensureMediaLocationPermissionForDocuments(uris)
         return withContext(Dispatchers.IO) { uris.mapNotNull { uriToAssetRefSafely(it) } }
@@ -421,13 +418,11 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     }
 
     private fun loadWelcomeShown(): Boolean {
-        return getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
-            .getBoolean(KEY_WELCOME_SHOWN, false)
+        return settingsPrefs.getBoolean(KEY_WELCOME_SHOWN, false)
     }
 
     private fun saveWelcomeShown() {
-        getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
-            .edit()
+        settingsPrefs.edit()
             .putBoolean(KEY_WELCOME_SHOWN, true)
             .apply()
     }
@@ -704,8 +699,8 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     }
 
     private fun looksLikeNumericId(value: String): Boolean {
-        val baseName = value.substringBeforeLast('.', value)
-        return baseName.isNotEmpty() && baseName.length <= 12 && baseName.all { it.isDigit() }
+        if (value.contains('.')) return false
+        return value.isNotEmpty() && value.length <= 12 && value.all { it.isDigit() }
     }
 
     private fun fallbackFileName(mimeType: String): String {

@@ -71,10 +71,12 @@ import platform.ImageIO.CGImageMetadataCreateMutableCopy
 import platform.ImageIO.CGImageMetadataRemoveTagWithPath
 import platform.ImageIO.CGImageMetadataSetTagWithPath
 import platform.ImageIO.CGImageMetadataSetValueWithPath
+import platform.ImageIO.CGImageMetadataTagRef
 import platform.ImageIO.CGImageSourceCopyMetadataAtIndex
 import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceGetType
+import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.CGMutableImageMetadataRef
 import platform.ImageIO.kCGImageDestinationMergeMetadata
 import platform.ImageIO.kCGImageDestinationMetadata
@@ -402,58 +404,64 @@ class IosExifRepository : PlatformExifRepository {
         restoreScopes: Set<RestoreScope>?,
         // iOS 走 PhotoKit 的时间/定位快速路径，不写原始标签；参数保留以对齐跨端契约
         @Suppress("UNUSED_PARAMETER") touchedRawTags: Set<String>?,
-    ): SaveResult {
-        val phAsset = fetchPhAsset(asset.id)
-            ?: return SaveResult(
-                assetId = asset.id,
-                success = false,
-                errorCode = SaveErrorCodes.ASSET_MISSING,
-                errorMessage = appStrings().iosAssetNotFoundError,
-            )
+    ): SaveResult = withContext(Dispatchers.IO) {
+        try {
+            val phAsset = fetchPhAsset(asset.id)
+                ?: return@withContext SaveResult(
+                    assetId = asset.id,
+                    success = false,
+                    errorCode = SaveErrorCodes.ASSET_MISSING,
+                    errorMessage = appStrings().iosAssetNotFoundError,
+                )
 
-        val scopes = restoreScopes ?: RestoreScope.entries.toSet()
-        if (scopes.isEmpty()) {
-            // 本次补丁没有动任何元数据（例如只重命名），无需回写
-            return SaveResult(assetId = asset.id, success = true)
-        }
-        val restoreTime = RestoreScope.TIME in scopes
-        val restoreLocation = RestoreScope.LOCATION in scopes
-        // 撤销定位要回到「相册位置」：iOS 原地改定位只写 PHAsset.location，文件里的 GPS 不会跟着更新。
-        // 优先用读取时保存的相册位置快照；只有拿不到 PHAsset 的老数据才退回文件 GPS。
-        val albumLocationReadable = beforeBundle.structured.assetLocationReadable
-        val knownLat = if (albumLocationReadable) {
-            beforeBundle.structured.assetLocationLatitude
-        } else {
-            beforeBundle.structured.latitudeWgs84
-        }
-        val knownLon = if (albumLocationReadable) {
-            beforeBundle.structured.assetLocationLongitude
-        } else {
-            beforeBundle.structured.longitudeWgs84
-        }
-        // iOS 的定位撤销以相册快照为准，相册位置总能读到，因此没有「定位无法复原」的分支
-        //（partialRestore 是 Android 独有能力：Android 未授予媒体位置权限时 GPS 会被系统剥掉）
-        val restorePatch = MetadataPatch(
-            // 相册日期以读取时的 PHAsset.creationDate 为准，不用文件 EXIF 时间覆盖用户可能调整过的日期
-            newDateTimeOriginal = null,
-            // 相册就是定位的事实源：快照里没有相册位置，就说明原本没有定位，撤销时清空即可
-            clearLocation = restoreLocation && knownLat == null,
-            newLatitudeWgs84 = if (restoreLocation) knownLat else null,
-            newLongitudeWgs84 = if (restoreLocation) knownLon else null,
-        )
-        val originalCreationDate = if (restoreTime) {
-            beforeBundle.structured.assetCreationEpochMs?.let {
-                NSDate.dateWithTimeIntervalSince1970(it / 1000.0)
+            val scopes = restoreScopes ?: RestoreScope.entries.toSet()
+            if (scopes.isEmpty()) {
+                // 本次补丁没有动任何元数据（例如只重命名），无需回写
+                return@withContext SaveResult(assetId = asset.id, success = true)
             }
-        } else {
-            null
+            val restoreTime = RestoreScope.TIME in scopes
+            val restoreLocation = RestoreScope.LOCATION in scopes
+            // 撤销定位要回到「相册位置」：iOS 原地改定位只写 PHAsset.location，文件里的 GPS 不会跟着更新。
+            // 优先用读取时保存的相册位置快照；只有拿不到 PHAsset 的老数据才退回文件 GPS。
+            val albumLocationReadable = beforeBundle.structured.assetLocationReadable
+            val knownLat = if (albumLocationReadable) {
+                beforeBundle.structured.assetLocationLatitude
+            } else {
+                beforeBundle.structured.latitudeWgs84
+            }
+            val knownLon = if (albumLocationReadable) {
+                beforeBundle.structured.assetLocationLongitude
+            } else {
+                beforeBundle.structured.longitudeWgs84
+            }
+            // iOS 的定位撤销以相册快照为准，相册位置总能读到，因此没有「定位无法复原」的分支
+            //（partialRestore 是 Android 独有能力：Android 未授予媒体位置权限时 GPS 会被系统剥掉）
+            val restorePatch = MetadataPatch(
+                // 相册日期以读取时的 PHAsset.creationDate 为准，不用文件 EXIF 时间覆盖用户可能调整过的日期
+                newDateTimeOriginal = null,
+                // 相册就是定位的事实源：快照里没有相册位置，就说明原本没有定位，撤销时清空即可
+                clearLocation = restoreLocation && knownLat == null,
+                newLatitudeWgs84 = if (restoreLocation) knownLat else null,
+                newLongitudeWgs84 = if (restoreLocation) knownLon else null,
+            )
+            val originalCreationDate = if (restoreTime) {
+                beforeBundle.structured.assetCreationEpochMs?.let {
+                    NSDate.dateWithTimeIntervalSince1970(it / 1000.0)
+                }
+            } else {
+                null
+            }
+            updateAssetTimeAndLocationInPlace(
+                assetId = asset.id,
+                phAsset = phAsset,
+                patch = restorePatch,
+                overrideCreationDate = originalCreationDate,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (throwable: Throwable) {
+            throwable.toIosSaveFailure(asset, appStrings().iosInPlaceWriteFailedError)
         }
-        return updateAssetTimeAndLocationInPlace(
-            assetId = asset.id,
-            phAsset = phAsset,
-            patch = restorePatch,
-            overrideCreationDate = originalCreationDate,
-        )
     }
 
     private suspend fun updateAssetTimeAndLocationInPlace(
@@ -516,38 +524,43 @@ class IosExifRepository : PlatformExifRepository {
             val uti = CGImageSourceGetType(imageSource) ?: error(appStrings().iosUnknownUtiError)
             val existingMetadata = CGImageSourceCopyMetadataAtIndex(imageSource, 0u, null)
             // 全清前备份保护清单（与写保护判断用同一个 PROTECTED_IOS_KEYS，避免两份清单漂移）
-            val savedProtectedTags = existingMetadata?.let { existing ->
-                PROTECTED_IOS_KEYS.mapNotNull { path ->
-                    val tag = withCFString(path) { cfPath ->
-                        CGImageMetadataCopyTagWithPath(existing, null, cfPath)
-                    }
-                    if (tag != null) path to tag else null
-                }
-            }.orEmpty()
-
-            val isFullWipe = patch.clearsAllMetadata()
-            val mutableMetadata = when {
-                isFullWipe -> CGImageMetadataCreateMutable()
-                existingMetadata != null -> CGImageMetadataCreateMutableCopy(existingMetadata)
-                else -> CGImageMetadataCreateMutable()
-            } ?: error(appStrings().iosCreateMetadataError)
-
+            val savedProtectedTags = mutableListOf<Pair<String, CGImageMetadataTagRef>>()
+            var mutableMetadataToRelease: CGMutableImageMetadataRef? = null
             try {
+                existingMetadata?.let { existing ->
+                    PROTECTED_IOS_KEYS.forEach { path ->
+                        val tag = withCFString(path) { cfPath ->
+                            CGImageMetadataCopyTagWithPath(existing, null, cfPath)
+                        }
+                        if (tag != null) savedProtectedTags += path to tag
+                    }
+                }
+
+                val isFullWipe = patch.clearsAllMetadata()
+                val mutableMetadata = when {
+                    isFullWipe -> CGImageMetadataCreateMutable()
+                    existingMetadata != null -> CGImageMetadataCreateMutableCopy(existingMetadata)
+                    else -> CGImageMetadataCreateMutable()
+                } ?: error(appStrings().iosCreateMetadataError)
+                mutableMetadataToRelease = mutableMetadata
+
                 // ImageIO 的合并语义（见 CGImageDestination.h / QA1895）：merge = true 时只把给出的标签
                 // 「加上/更新」，源文件里被我们删掉的标签会被原样保留。因此：
                 // - 只清定位：走 kCGImageMetadataShouldExcludeGPS（定向、保留其它全部元数据）；
                 // - 清时间/设备/单条标签：改成 merge = false + 完整副本（整体替换）才真能删掉。
                 var requiresMetadataReplacement = isFullWipe
-                var requiresGpsExclusion = false
+                var requiresGpsExclusion = isFullWipe
                 if (isFullWipe) {
                     savedProtectedTags.forEach { (path, tag) ->
                         withCFString(path) { cfPath ->
-                            CGImageMetadataSetTagWithPath(mutableMetadata, null, cfPath, tag)
+                            check(CGImageMetadataSetTagWithPath(mutableMetadata, null, cfPath, tag)) {
+                                appStrings().iosMetadataWriteFailedError(path)
+                            }
                         }
                     }
                     if (savedProtectedTags.none { it.first == "tiff:Orientation" }) {
                         val orientationNum =
-                            (readImageProperties(sourceData)[kCGImagePropertyOrientation.toKotlinString()] as? NSNumber)
+                            (readImageProperties(imageSource)[kCGImagePropertyOrientation.toKotlinString()] as? NSNumber)
                                 ?.intValue
                         if (orientationNum != null) {
                             setMetadataString(mutableMetadata, "tiff:Orientation", orientationNum.toString())
@@ -664,6 +677,35 @@ class IosExifRepository : PlatformExifRepository {
                         CFRelease(destination)
                     }
 
+                    if (requiresGpsExclusion) {
+                        val outputSource = CGImageSourceCreateWithData(cfOutputData, null)
+                            ?: error(appStrings().iosLosslessWriteFailedError)
+                        try {
+                            val gps = readImageProperties(outputSource)[kCGImagePropertyGPSDictionary.toKotlinString()]
+                                as? NSDictionary
+                            check(gps == null || gps.allKeys.isEmpty()) {
+                                appStrings().iosMetadataRemovalFailedError("GPS")
+                            }
+                            val metadata = CGImageSourceCopyMetadataAtIndex(outputSource, 0u, null)
+                            if (metadata != null) {
+                                try {
+                                    for (name in ExifTagCatalog.GPS_TAG_NAMES) {
+                                        val tag = withCFString("exif:$name") { path ->
+                                            CGImageMetadataCopyTagWithPath(metadata, null, path)
+                                        }
+                                        if (tag != null) {
+                                            CFRelease(tag)
+                                            error(appStrings().iosMetadataRemovalFailedError(name))
+                                        }
+                                    }
+                                } finally {
+                                    CFRelease(metadata)
+                                }
+                            }
+                        } finally {
+                            CFRelease(outputSource)
+                        }
+                    }
                     CFRetain(cfOutputData)
                     return RewriteOutcome(
                         data = CFBridgingRelease(cfOutputData) as NSData,
@@ -673,7 +715,7 @@ class IosExifRepository : PlatformExifRepository {
                     CFRelease(cfOutputData)
                 }
             } finally {
-                CFRelease(mutableMetadata)
+                if (mutableMetadataToRelease != null) CFRelease(mutableMetadataToRelease)
                 savedProtectedTags.forEach { (_, tag) -> CFRelease(tag) }
                 if (existingMetadata != null) CFRelease(existingMetadata)
             }
@@ -744,17 +786,21 @@ class IosExifRepository : PlatformExifRepository {
             return emptyMap()
         }
         return try {
-            val cfProps = CGImageSourceCopyPropertiesAtIndex(source, 0u, null) ?: return emptyMap()
-            val nsDict = CFBridgingRelease(cfProps) as? NSDictionary ?: return emptyMap()
-            buildMap {
-                val keys = nsDict.allKeys
-                for (key in keys) {
-                    put(key, nsDict.objectForKey(key))
-                }
-            }
+            readImageProperties(source)
         } finally {
             CFRelease(source)
             CFRelease(cfData)
+        }
+    }
+
+    private fun readImageProperties(source: CGImageSourceRef): Map<Any?, Any?> {
+        val cfProps = CGImageSourceCopyPropertiesAtIndex(source, 0u, null) ?: return emptyMap()
+        val nsDict = CFBridgingRelease(cfProps) as? NSDictionary ?: return emptyMap()
+        return buildMap {
+            val keys = nsDict.allKeys
+            for (key in keys) {
+                put(key, nsDict.objectForKey(key))
+            }
         }
     }
 
@@ -837,11 +883,12 @@ class IosExifRepository : PlatformExifRepository {
         path: String,
         value: String,
     ) {
-        withCFString(path) { cfPath ->
+        val applied = withCFString(path) { cfPath ->
             withCFString(value) { cfValue ->
                 CGImageMetadataSetValueWithPath(metadata, null, cfPath, cfValue)
             }
         }
+        check(applied) { appStrings().iosMetadataWriteFailedError(path) }
     }
 
     /**
@@ -881,13 +928,16 @@ class IosExifRepository : PlatformExifRepository {
         path: String,
         value: Double,
     ) {
-        withCFString(path) { cfPath ->
+        val applied = withCFString(path) { cfPath ->
             val number = CFBridgingRetain(NSNumber(double = value))
-            if (number != null) {
+                ?: return@withCFString false
+            try {
                 CGImageMetadataSetValueWithPath(metadata, null, cfPath, number)
+            } finally {
                 CFRelease(number)
             }
         }
+        check(applied) { appStrings().iosMetadataWriteFailedError(path) }
     }
 
     private fun removeMetadataPath(
@@ -895,7 +945,13 @@ class IosExifRepository : PlatformExifRepository {
         path: String,
     ) {
         withCFString(path) { cfPath ->
-            CGImageMetadataRemoveTagWithPath(metadata, null, cfPath)
+            if (!CGImageMetadataRemoveTagWithPath(metadata, null, cfPath)) {
+                val remaining = CGImageMetadataCopyTagWithPath(metadata, null, cfPath)
+                if (remaining != null) {
+                    CFRelease(remaining)
+                    error(appStrings().iosMetadataRemovalFailedError(path))
+                }
+            }
         }
     }
 

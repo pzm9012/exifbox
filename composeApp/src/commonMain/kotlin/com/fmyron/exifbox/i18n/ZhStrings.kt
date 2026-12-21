@@ -113,6 +113,7 @@ object ZhStrings : AppStrings {
     override fun historyCorruptedQuarantinedNotice(backupPath: String) =
         "历史记录读取失败，已把原文件另存为 $backupPath，并重新开始记录"
     override val historyUnreadableNotice = "历史记录读取失败且无法备份，本次不会覆盖磁盘上的旧记录"
+    override val historyReadFailedNotice = "暂时无法读取历史记录，本次不会覆盖磁盘上的旧记录"
     override val historyPersistFailedNotice = "历史记录写入磁盘失败，重启后可能看不到本次修改的撤销记录"
     override val historyClearButton = "清除"
     override val historyClearConfirmTitle = "确认清除历史吗？"
@@ -121,10 +122,18 @@ object ZhStrings : AppStrings {
         photoCount: Int,
         reverted: Boolean,
         partiallyReverted: Boolean,
-    ): String = "$timestampLabel · 共 $photoCount 张" + when {
-        partiallyReverted -> " · 部分撤销"
-        reverted -> " · 已撤销"
-        else -> ""
+        restoredCount: Int,
+    ): String {
+        val summary = if (!reverted && restoredCount in 1 until photoCount) {
+            "已撤销 $restoredCount/$photoCount 张 · $timestampLabel"
+        } else {
+            "$timestampLabel · 共 $photoCount 张"
+        }
+        return summary + when {
+            partiallyReverted -> " · 部分字段未恢复"
+            reverted -> " · 已撤销"
+            else -> ""
+        }
     }
     override val historyUndoButton = "撤销"
     override val historyRevertedContentDescription = "已撤销"
@@ -233,7 +242,7 @@ object ZhStrings : AppStrings {
     override val applyTimeButton = "应用时间"
     override val applyBatchRuleButton = "应用批量规则"
     override val applyTimeRuleButton = "应用时间规则"
-    override val privacySheetSummary = "选择需要移除的元数据项"
+    override val privacySheetSummary = "选择需要移除的元数据项。若有同类待保存修改，本次以清理为准。"
     override val privacyLocationTitle = "位置信息"
     override val privacyLocationSummary = "移除 GPS 经纬度、海拔与定位时间戳"
     override val privacyTimeTitle = "时间信息"
@@ -442,6 +451,7 @@ object ZhStrings : AppStrings {
     override val cannotOpenWriteDescriptorError = "无法以读写模式打开原图句柄"
     override val cannotReadOriginalBytesError = "无法读取原图字节流"
     override val mediaStoreInsertFailedError = "MediaStore 创建新记录失败"
+    override val mediaStorePublishFailedError = "无法将新照片发布到系统相册"
     override val cannotWriteNewPhotoStreamError = "无法写入新图输出流"
     override val renameSkippedNoTimeWarning = "未解析到拍摄时间，未重命名文件"
     override fun renameMediaStoreRejectedWarning(newName: String) = "重命名为 $newName 失败（媒体库未接受改名）"
@@ -456,6 +466,8 @@ object ZhStrings : AppStrings {
     override val iosImageSourceInitError = "CGImageSource 初始化失败"
     override val iosUnknownUtiError = "无法识别图片 UTI 格式"
     override val iosCreateMetadataError = "无法创建可变 CGImageMetadata"
+    override fun iosMetadataWriteFailedError(tag: String) = "无法写入元数据标签 $tag"
+    override fun iosMetadataRemovalFailedError(tag: String) = "无法清除元数据标签 $tag"
     override val iosCreateOutputBufferError = "无法创建输出数据缓冲"
     override val iosDestinationInitError = "CGImageDestination 初始化失败"
     override val iosCreateOptionsError = "无法创建 ImageIO options 字典"

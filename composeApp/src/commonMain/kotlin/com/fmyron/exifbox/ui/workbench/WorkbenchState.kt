@@ -40,7 +40,12 @@ data class HistoryBatchSummary(
      * 值为 null（隐私清理类补丁）或缺失（旧批次）时按快照全部可写标签恢复。
      */
     val restoreTags: Map<String, Set<String>?> = emptyMap(),
-)
+    /** 已完成撤销的照片。旧记录默认为空，重试只处理剩余照片。 */
+    val restoredAssetIds: Set<String> = emptySet(),
+) {
+    val pendingRestoreSnapshots: List<PhotoMetadataBundle>
+        get() = snapshots.filterNot { it.asset.id in restoredAssetIds }
+}
 
 /** 隐私清理弹窗的默认勾选（仅定位）；换照片与撤销后据此复位。 */
 val DEFAULT_PRIVACY_OPTIONS: Set<PrivacyCleanOption> = setOf(PrivacyCleanOption.LOCATION)
@@ -237,7 +242,6 @@ data class WorkbenchUiState(
         }
         val str = appStrings()
         val parts = buildList {
-            val str = appStrings()
             s.createDate?.let { add(str.digitizedTimeDetail(formatExifDateTimeReadable(it))) }
             s.modifyDate?.let { add(str.modifyTimeDetail(formatExifDateTimeReadable(it))) }
             // 应用不再编辑时区：展示沿用照片自带的 OffsetTime，缺失时退回设备当前时区

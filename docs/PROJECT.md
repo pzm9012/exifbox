@@ -45,6 +45,7 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
    - 按 `EXIF` / `TIFF` / `GPS` / `XMP` / `File/Asset` 分组折叠。
    - 支持关键词搜索、仅看已改、修改项 diff 高亮。
    - 每条 Tag 带 `isWritable`，只读字段置灰，避免无效写入。
+   - iOS 删除原始标签时，标签已不存在即视为成功。删除失败且标签仍在时终止保存，避免导出用户要求移除的信息。普通原始标签写入失败时，保存其余修改并提示未写入的标签。
 
 ### 2.3 批量处理场景
 
@@ -56,6 +57,8 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 ### 2.4 隐私清理
 
 独立入口，单张与批量均可，多选组合（`PrivacyCleanOption`）：
+
+同一次保存中，清理优先于同类待保存修改，包括批量时间、按拍摄时间重命名、坐标和原始标签。分项清理也会跳过原始 XMP 的整块覆盖，避免其中包含被清理的字段。
 
 | 选项 | 清理内容 | 备注 |
 | --- | --- | --- |
@@ -69,6 +72,8 @@ iOS 分享扩展进程内存上限约 120 MB：**扩展内绝不启动 Compose/S
 **安全红线**：任何清理都必须保留 `Orientation`、`ICC Profile`（色彩空间）、HDR 增益图辅助信息；实现方式是写入前备份、写后恢复（两端均已实现）。
 
 ### 2.5 两种保存模式与撤销修改
+
+历史页在批次尚有待撤销照片时显示已完成的张数，例如「已撤销 2/5 张」。重试只处理剩余照片。若已处理的照片中有字段无法完整恢复，额外显示「部分字段未恢复」。
 
 - **修改原图**：Android 走 `MediaStore` 可写 URI + `ExifInterface`；iOS 仅时间/定位走 `PHAssetChangeRequest`，其他字段不支持原地（见 4.1）。保存方式弹窗会按平台能力（`supportsInPlaceExifEdit`）与 patch 类型前置置灰，避免点了才失败。写权限按保存方式申请：Android 8/9 的「存为新图」同样需要 `WRITE_EXTERNAL_STORAGE`。
 - **存为新图**：字节拷贝 + 容器级元数据改写，`IS_PENDING` 原子入库（Android）/ `PHAssetCreationRequest` 入库（iOS）；可选「删除原图」二次确认（未实现）。
@@ -133,7 +138,7 @@ exifbox/
 │       │   ├── domain/                         # PlatformExifRepository / HistoryStore / BackgroundTaskGuard / SaveErrorCodes
 │       │   ├── domain/usecase/                 # CoordTransform / ExifDateTimeUtils / FilenameTimeParser / BatchTimePlanner / SavePlanner / MotionPhotoStripper
 │       │   └── ui/                             # components / home / picker / workbench / sheets / rawtags / history / settings / about
-│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 29 个测试类 / 225 用例（含 androidHostTest）
+│       ├── commonTest/kotlin/com/fmyron/exifbox/     # 共享单测，含 androidHostTest 的统计见 PROGRESS.md
 │       ├── androidMain/kotlin/com/fmyron/exifbox/    # platform / picker / ui/components
 │       └── iosMain/kotlin/com/fmyron/exifbox/        # MainViewController / platform / picker / share
 ├── iosApp/

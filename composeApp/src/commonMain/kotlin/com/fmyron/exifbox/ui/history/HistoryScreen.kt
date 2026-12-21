@@ -205,10 +205,11 @@ fun HistoryScreen(
                                             photoCount = batch.photoCount,
                                             reverted = batch.reverted,
                                             partiallyReverted = batch.partiallyReverted,
+                                            restoredCount = batch.restoredAssetIds.size,
                                         ),
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     if (blockingBatch != null) {

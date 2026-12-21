@@ -1,18 +1,23 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-21 的源码检查与本地构建验证：**单测 225/225 通过（29 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；`compileKotlinIosArm64` / `compileTestKotlinIosArm64` 已在本地通过（仅 klib 编译，未链接）；iOS 链接、真机写回/动态照片导出/后台保活仍待 macOS 真机验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-21 的源码检查与本地构建验证：**单测 233/233 通过（29 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；`compileKotlinIosArm64` / `compileTestKotlinIosArm64` 已在本地通过（仅 klib 编译，未链接）；iOS 链接、两端真机写回/动态照片导出/后台保活仍待验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 29 个测试类、225 个用例全部通过（2026-12-21，JDK 21） |
+| `:composeApp:testAndroidHostTest` | 通过 | 29 个测试类、233 个用例全部通过（2026-12-21，JDK 21） |
 | `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk` |
 | `:composeApp:compileKotlinIosArm64` | 通过 | 2026-12-21 本地通过（含 `compileTestKotlinIosArm64`，均为 klib 编译；未链接，iOS 链接/真机需 macOS） |
 | iOS 链接与真机 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW |
 | 真机写回/权限/格式 | 未验证 | 依赖下方清单逐项执行 |
 
 ## 1.1 本轮修复（审查问题闭环）
+
+- 保存计划统一让隐私清理优先于同类修改，覆盖批量时间、重试时间、原始标签及整块 XMP。共享单测覆盖组合编辑。
+- iOS 检查 ImageIO 结构化标签写入与删除结果，另存前回读检查 GPS。Android 检查 MediaStore 发布和时间同步的更新行数。两端真机验收见 WORKFLOW。
+- 批量撤销持久化已恢复照片的标识，重启后仅重试剩余照片。历史加载区分取消、读取失败和解析失败。共享单测覆盖重启重试与取消路径。
+- 撤销在两张照片之间响应取消，已开始的单张写回会等待平台结果并保存进度。历史读取或落盘告警优先于撤销结果提示，直到对应告警可以清除。
 
 | 问题 | 处理 | 依据 |
 | --- | --- | --- |
@@ -80,7 +85,7 @@
   - iCloud：`networkAccessAllowed=true` + 进度回调 + 取消请求；读取失败给出网络提示。
   - Share Extension（纯 Swift）→ App Group `SharedImports` → `exifbox://import` → `IosSharedImportBridge`；导入项 `canModifyOriginal=false`。
 - **UI**：单页工作台（顶部信息条 + 时间/位置/参数三卡 + 底部操作栏）、Miuix `TopAppBar` 大标题（展开左上、滚动收起为居中标题）、`NumberPicker` 时间、坐标编辑弹窗、原始 Tag 列表（分组折叠、搜索、仅看已改、diff 高亮、单条编辑/删除/还原）、批量时间 sheet（四种模式 + 负向偏移滚轮 + 递增步长）、隐私清理 sheet、保存方式 sheet、历史页（批次撤销、冲突拦截、右上角清除按钮与二次确认弹窗）、Android 分享意图与 iOS 分享事件接入。
-- **测试**：`AndroidExifUtf8Test`(6) / `AppearanceDefaultsTest`(3) / `AppStringsTest`(2) / `AppThemeBridgingTest`(9) / `BatchTimePlannerTest`(12) / `BatchWriteTest`(6) / `CoordTransformTest`(3) / `ExifClonePlannerTest`(5) / `ExifDateTimeUtilsTest`(8) / `ExifEditorControllerTest`(63) / `ExifTagCatalogAndroidParityTest`(3) / `ExifTagCatalogTest`(5) / `FilenameTimeParserTest`(4) / `FormatHelpersTest`(3) / `GalleryPagingTest`(9) / `HistoryBatchFactoryTest`(4) / `HistoryStoreTest`(3) / `ImageFormatCatalogTest`(5) / `MetadataPatchRestoreScopeTest`(5) / `MetadataPatchTest`(10) / `MotionPhotoStripperTest`(12) / `PhotoAssetRefTest`(2) / `PhotoPickerDefaultsTest`(3) / `PhotoViewerPanBoundsTest`(5) / `RestoreTagSelectorTest`(6) / `SavePlannerTest`(8) / `SharedImportPathGuardTest`(2) / `WorkbenchStateTest`(14) / `XmpCleanerTest`(5)，共 225 例（29 类）。
+- **测试**：`AndroidExifUtf8Test`(6) / `AppearanceDefaultsTest`(3) / `AppStringsTest`(3) / `AppThemeBridgingTest`(9) / `BatchTimePlannerTest`(12) / `BatchWriteTest`(6) / `CoordTransformTest`(3) / `ExifClonePlannerTest`(5) / `ExifDateTimeUtilsTest`(8) / `ExifEditorControllerTest`(68) / `ExifTagCatalogAndroidParityTest`(3) / `ExifTagCatalogTest`(5) / `FilenameTimeParserTest`(4) / `FormatHelpersTest`(3) / `GalleryPagingTest`(9) / `HistoryBatchFactoryTest`(4) / `HistoryStoreTest`(3) / `ImageFormatCatalogTest`(5) / `MetadataPatchRestoreScopeTest`(5) / `MetadataPatchTest`(10) / `MotionPhotoStripperTest`(12) / `PhotoAssetRefTest`(2) / `PhotoPickerDefaultsTest`(3) / `PhotoViewerPanBoundsTest`(5) / `RestoreTagSelectorTest`(6) / `SavePlannerTest`(10) / `SharedImportPathGuardTest`(2) / `WorkbenchStateTest`(14) / `XmpCleanerTest`(5)，共 233 例（29 类）。
 - **SAF 原图读写（2026-12-05）**：系统文件选择器返回的 `media.documents` URI 会还原成真实 MediaStore URI（`resolveDocumentMediaStoreUri`），读原图前按 `ACCESS_MEDIA_LOCATION` 走 `setRequireOriginal`，写入时按需 `createWriteRequest` 弹窗授权（设置页可选；当前默认照片入口已切换为应用内置选择器）。
 - **保存方式记忆（2026-12-05）**：设置页「保存方式」可选 修改原图 / 存为新图 / 每次询问，`SaveModePreference` + `SaveModePreferenceDefaults` 持久化；保存弹窗里的「记住选择」直接写入同一偏好。
 - **时间弹窗键盘输入（2026-12-05）**：点大号时间文本切到键盘输入，`ExifDateTimeUtils.parseFlexible` 兼容 `-` `:` `/` `.` 分隔与省略秒；非法日期（2 月 30 日、1899/2101、24:00）拒绝提交。
@@ -228,4 +233,9 @@
 - 2026-12-21：**升级 COUI 至 `2.3.0` 并采用其新性能接口**——`gradle/libs.versions.toml` 的 `coui = "2.2.0"` → `2.3.0`（coui-ui / coui-preference / coui-blur 同步；`coui-blur` AAR minSdk 仍 33，守卫不变）。① `BlurredBar` 的 COUI 捕获层改用 `rememberCouiLayerBackdrop(backgroundColor = backdropBg)`，不再用 `onDraw` 自绘底色，避免子树被录制两次；② `AppComponents` 的 `TopAppBarGlow` 改用 `scrollOffsetPx = { couiBehavior?.let { it.state.glowScrollOffsetPx } ?: fallbackGlowOffsetPx }`（lambda 重载，滚动偏移在绘制阶段读取；2.3.0 的 `ScrollBehavior.glowScrollOffsetPx()` 扩展函数是 `@Composable`，lambda 中须读 `state.glowScrollOffsetPx` 属性）；③ 2.3.0 唯一移除 API 为 Chip 系 `materialEffect`，项目未使用；④ 文档同步：AGENTS/CONVENTIONS/PROJECT/PROGRESS 版本号改 2.3.0，LEARNINGS 新增 G20，WORKFLOW §5.8 新增 COUI 2.3.0 真机回归项。依据：`:composeApp:testAndroidHostTest` **224/224**（29 类）+ `:androidApp:assembleDebug` + `:androidApp:assembleRelease` + `:composeApp:compileKotlinIosArm64` + `:composeApp:compileTestKotlinIosArm64` 通过；COUI 2.3.0 真机观感与 iOS 运行时仍待验证。
 - 2026-12-21：**精简动态照片探测与导出链路及顶栏图标样式逻辑**——① `MotionPhotoStripper.findJpegXmpSegment` 常规路径改单次 4 字节读取（`0xFF <marker> <lenHi> <lenLo>`），减少每段随机读 syscall；② `AndroidMediaStoreGallerySource` 探测缓存改用 `LruCache<String, Boolean>(4096)` 且非 JPEG 不入缓存；③ `AndroidExifRepository.exportStaticPhoto` 收敛 `xmpWarning` 判断与 `cleanupInserted()` 清理，`copyRafRange` 缓冲扩至 64 KiB；④ `GalleryPickerScreen` 扩展名角标集合提至文件级常量 `BADGED_EXTENSIONS`；⑤ `PhotoEditorScreen` 抽出 `toolbarIconTint` 收敛顶栏图标色逻辑。依据：`:composeApp:testAndroidHostTest` **224/224**（29 类）+ `:androidApp:assembleDebug` 通过。
 - 2026-12-21：**收敛热点路径重复编译、保存失败结果构造与文件区间读取**——① `MotionPhotoStripper` 将 12 个每次调用重建的热点 `Regex` 提为 object 顶层 `private val`（合并 MotionPhoto/MicroVideo 启用态为单条正则），`cleanMotionPhotoXmp` 改用 `XmpCleanCatalog.MOTION_PHOTO`；② `XmpCleaner` 对位置/时间/设备/动态照片共 67 个常用属性名在首次访问时预编译 4 类 `Regex`，表外属性名仍即时编译回退（新增单测 `cleansPropertyNamesOutsideCatalogViaFallbackPatterns`）；③ 抽出 `ContentFileRangeReader`（`open`/`readRange`/`readTail`/`close`）统一相册动态照片探测与 SEFT 尾部探测的文件区间读取，并修复 close 路径未使用 `runCatching` 返回值的警告；④ `AndroidExifRepository` 抽出 `permissionDeniedSaveResult`/`toAndroidSaveFailure`（HEIC 专用文案通过 `messageOverride` 保留），`IosExifRepository` 抽出 `toIosSaveFailure`，统一保存/撤销失败 `SaveResult`。依据：`:composeApp:testAndroidHostTest` **225/225**（29 类）+ `:androidApp:assembleDebug` + `:composeApp:compileKotlinIosArm64` + `:composeApp:compileTestKotlinIosArm64` 通过；iOS 运行时与真机仍待验证。
+- 2026-12-21：**修复代码审查指出的 4 个问题**——① `ExifEditorController` 用 `historyNoticePersistent` 区分一次性撤销提示与持久告警：历史损坏/隔离失败与落盘失败标为持久，`discardEditorAndHome` 只保留持久告警，`clearHistory`、撤销结果/拒权/异常与落盘成功清除失败提示时复位；新增两个控制器用例（退出编辑页丢弃临时撤销提示但保留批次、保留持久落盘告警）。② iOS toast 改为主题化：新增 `ui/theme/AppComponents.kt` 的 `AppToast`（基于 `AppSurface` + `MiuixTheme` 桥接色，随 Miuix/COUI/Material 三引擎切换），`MainViewController` 在 `ExifBoxTheme` 内渲染并用 `remember` 稳定 `showToast` 回调，`ExifEditorApp` 用 `rememberUpdatedState(onShowToast)` 让只创建一次的控制器读到最新宿主回调。③ `MainActivity.pickPhotos`/`pickDocuments` 的 pending 置位、launcher.launch 与失败清理包进 `withContext(Dispatchers.Main.immediate)`（与其余权限/授权入口一致）。④ 文档：WORKFLOW §5.3 补独立 XMP 段中文清理真机项，§5.4 补 iOS toast/保存方式偏好持久化/历史持久化与反复撤销稳定性检查。本轮同时把工作区已有的 9 文件审查修复（独立 XMP 段读写与中文保留、iOS 历史落盘/偏好/toast 接入、Android 主线程切换与统一时区、控制器竞态/选区、相册选中映射等）纳入全量验证。依据：`:composeApp:testAndroidHostTest` **227/227**（29 类）+ `:androidApp:assembleDebug` + `:composeApp:compileKotlinIosArm64` + `:composeApp:compileTestKotlinIosArm64` 通过；iOS 运行时与 Android 真机仍待验证。
+- 2026-12-21：修复隐私清理冲突、平台写入错误处理与撤销重试，保留历史持久化告警。单测 231/231 通过。
+- 2026-12-21：历史页显示批次撤销进度，隐私清理忽略原始标签名称大小写。单测 233/233 通过，Debug APK 和 iOS Arm64 主代码、测试代码编译通过，真机验证待完成。
+- 2026-12-21：保存计划按批次过滤原始标签，全清或无标签覆盖时跳过过滤集合构建。历史页用「部分字段未恢复」区分字段恢复缺失与批次进度。扩展多张照片的时间清理和中英文提示测试。
 - 2026-12-22：添加 Apache-2.0 与初步第三方声明，新增「关于 → 开源许可证」的 commonMain 页面；构建同步根目录许可资源，双端可设计为离线查看。依据：Windows 临时 worktree、JDK 21、Android SDK 37.2：`:composeApp:testAndroidHostTest` 225/225 通过（29 个测试类）；`:androidApp:assembleDebug` 与 `:androidApp:assembleRelease` 均成功（含 R8 / release lint）；Debug、Release APK 内 5 份许可文件逐个 SHA-256 与源文件一致。iOS 编译、双平台离线页面真机验证及完整传递依赖/资源许可审计仍待完成。
+- 2026-12-22：本地元数据修复 rebase 至 Apache-2.0 许可提交，保留双方进度记录；收敛 Android 系统照片/文件选择器的回调，调用协程取消后保留进行中的请求直至结果返回，避免旧结果串入下次选图。依据：Android 单测 233/233（29 类），Debug、Release APK（含 R8 和 release lint）构建通过；两包内 5 份许可文件逐个 SHA-256 校验一致；iOS Arm64 主代码与测试 klib 编译通过，iOS 链接及两端真机行为仍待验证。

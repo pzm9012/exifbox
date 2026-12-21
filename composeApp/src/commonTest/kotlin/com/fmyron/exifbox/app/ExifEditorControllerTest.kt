@@ -26,6 +26,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.fmyron.exifbox.i18n.AppLanguage
@@ -70,7 +72,7 @@ class ExifEditorControllerTest {
         var grantWritePermission: Boolean = true
         var nextApplyResult: ((PhotoAssetRef, MetadataPatch, SaveMode) -> SaveResult)? = null
         var nextReadBundle: ((PhotoAssetRef) -> PhotoMetadataBundle)? = null
-        var nextRestoreAction: ((PhotoAssetRef) -> Unit)? = null
+        var nextRestoreAction: (suspend (PhotoAssetRef) -> Unit)? = null
         var nextRestoreResult: ((PhotoAssetRef) -> SaveResult)? = null
         var nextExportStaticResult: ((PhotoAssetRef) -> SaveResult)? = null
         val lastAppliedModes = mutableListOf<SaveMode>()
@@ -149,6 +151,7 @@ class ExifEditorControllerTest {
     private fun newControllerWithScope(
         repository: FakeExifRepository,
         initialSaveModePreference: SaveModePreference = SaveModePreference.ASK_EVERY_TIME,
+        historyStore: HistoryStore? = null,
     ): Pair<ExifEditorController, CoroutineScope> {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val controller = ExifEditorController(
@@ -156,6 +159,7 @@ class ExifEditorControllerTest {
             scope = scope,
             initialPickerMode = PhotoPickerMode.APPLICATION,
             initialSaveModePreference = initialSaveModePreference,
+            historyStore = historyStore,
             onShowToast = {},
         )
         return controller to scope
@@ -1088,7 +1092,8 @@ class ExifEditorControllerTest {
     @Test
     fun restoreContinuesAfterUnexpectedExceptionAndMarksPartial() {
         val repo = FakeExifRepository()
-        val controller = newController(repo)
+        val store = InMemoryHistoryStore()
+        val controller = newController(repo, historyStore = store)
         controller.loadAssets(listOf(asset("1"), asset("2")), onLoaded = {})
         controller.applyArtist("Alice")
         controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
@@ -1102,6 +1107,16 @@ class ExifEditorControllerTest {
         assertFalse(controller.state.historyBatches.first().reverted)
         assertFalse(controller.state.isProcessing)
         assertTrue(controller.state.statusMessage.orEmpty().contains("撤销部分失败"))
+
+        val retriedIds = mutableListOf<String>()
+        val retryRepo = FakeExifRepository()
+        retryRepo.nextRestoreAction = { retriedIds += it.id }
+        val restarted = newController(retryRepo, historyStore = store)
+        val persisted = restarted.state.historyBatches.single()
+        assertEquals(setOf("2"), persisted.restoredAssetIds)
+        restarted.restoreBatch(persisted)
+        assertEquals(listOf("1"), retriedIds)
+        assertTrue(restarted.state.historyBatches.single().reverted)
     }
 
     @Test
@@ -1321,6 +1336,30 @@ class ExifEditorControllerTest {
         assertEquals(1, repo.restoreCalls)
         assertFalse(controller.state.historyBatches.first().reverted)
         assertFalse(controller.state.isProcessing)
+    }
+
+    @Test
+    fun cancellationAfterRestoreCommitRecordsThePhotoAndStopsBeforeNext() {
+        val repo = FakeExifRepository()
+        val store = InMemoryHistoryStore()
+        val (controller, scope) = newControllerWithScope(repo, historyStore = store)
+        controller.loadAssets(listOf(asset("1"), asset("2")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        repo.nextRestoreAction = {
+            cancelActiveChildren(scope)
+            // 模拟平台已提交写入，返回结果前检查协程是否取消。
+            currentCoroutineContext().ensureActive()
+        }
+        controller.restoreBatch(controller.state.historyBatches.single())
+
+        assertEquals(1, repo.restoreCalls)
+        assertFalse(controller.state.isProcessing)
+        val restarted = newController(FakeExifRepository(), historyStore = store)
+        val persisted = restarted.state.historyBatches.single()
+        assertFalse(persisted.reverted)
+        assertEquals(setOf("1"), persisted.restoredAssetIds)
+        assertEquals(listOf("2"), persisted.pendingRestoreSnapshots.map { it.asset.id })
     }
 
     @Test
@@ -1701,6 +1740,31 @@ class ExifEditorControllerTest {
     }
 
     @Test
+    fun cancelledHistoryReadDoesNotReportCorruption() {
+        val store = object : HistoryStore {
+            override suspend fun load(): HistoryLoadResult = throw CancellationException("cancelled")
+            override suspend fun saveBatches(batches: List<HistoryBatchSummary>) = Unit
+        }
+        val controller = newController(FakeExifRepository(), historyStore = store)
+        assertEquals(null, controller.state.historyNotice)
+    }
+
+    @Test
+    fun unreadableHistoryIsKeptAndReportedWithoutCorruption() {
+        val store = ScriptedHistoryStore(loadResult = HistoryLoadResult.Unreadable)
+        val controller = newController(FakeExifRepository(), historyStore = store)
+        assertTrue(controller.state.historyNotice.orEmpty().contains("暂时无法读取"))
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val readWarning = controller.state.historyNotice
+        controller.restoreBatch(controller.state.historyBatches.single())
+        assertTrue(controller.state.historyBatches.single().reverted)
+        assertEquals(readWarning, controller.state.historyNotice)
+        assertEquals(0, store.saveCalls)
+    }
+
+    @Test
     fun corruptedHistoryIsQuarantinedAndNotTreatedAsEmptyHistory() {
         val store = ScriptedHistoryStore(loadResult = HistoryLoadResult.Corrupted("/tmp/history.corrupt-1"))
         val repo = FakeExifRepository()
@@ -1942,5 +2006,40 @@ class ExifEditorControllerTest {
         assertFalse(controller.state.isProcessing)
         assertTrue(controller.state.statusMessage?.contains("已导出为新的静态照片") == true)
         assertEquals(listOf("已导出为新的静态照片"), toasts)
+    }
+
+    @Test
+    fun discardEditorAndHomeDropsTransientRestoreNoticeButKeepsHistory() {
+        val repo = FakeExifRepository()
+        val controller = newController(repo)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        val batch = controller.state.historyBatches.first()
+        repo.nextRestoreResult = { a -> SaveResult(assetId = a.id, success = false, errorMessage = "写回被拒绝") }
+        controller.restoreBatch(batch)
+        assertTrue(controller.state.historyNotice?.contains("写回被拒绝") == true)
+
+        controller.discardEditorAndHome(onNavigateHome = {})
+
+        // 撤销结果属于一次性提示，退出编辑页后不应残留到下次历史页
+        assertNull(controller.state.historyNotice)
+        assertEquals(1, controller.state.historyBatches.size)
+    }
+
+    @Test
+    fun discardEditorAndHomeKeepsPersistentHistoryNotice() {
+        val store = ScriptedHistoryStore(failSaves = true)
+        val repo = FakeExifRepository()
+        val controller = newController(repo, historyStore = store)
+        controller.loadAssets(listOf(asset("1")), onLoaded = {})
+        controller.applyArtist("Alice")
+        controller.confirmSave(SaveMode.MODIFY_ORIGINAL)
+        assertTrue(controller.state.historyNotice != null)
+
+        controller.discardEditorAndHome(onNavigateHome = {})
+
+        // 落盘失败是持久性告警，离开编辑页后仍要让用户看到
+        assertTrue(controller.state.historyNotice != null)
     }
 }

@@ -112,6 +112,7 @@ object EnStrings : AppStrings {
     override val historyEmptyMessage = "No edit history yet. A metadata snapshot is automatically saved before modifying originals."
     override fun historyCorruptedQuarantinedNotice(backupPath: String) =
         "Edit history could not be read; the original file was kept as $backupPath and history starts fresh"
+    override val historyReadFailedNotice = "Could not read edit history. Your existing history file will be kept."
     override val historyUnreadableNotice =
         "Edit history could not be read and could not be backed up; the existing file will not be overwritten this session"
     override val historyPersistFailedNotice =
@@ -123,14 +124,19 @@ object EnStrings : AppStrings {
         photoCount: Int,
         reverted: Boolean,
         partiallyReverted: Boolean,
+        restoredCount: Int,
     ): String {
         val photosText = if (photoCount == 1) "1 photo" else "$photoCount photos"
         val statusSuffix = when {
-            partiallyReverted -> " · Partially reverted"
+            partiallyReverted -> " · Some fields were not restored"
             reverted -> " · Reverted"
             else -> ""
         }
-        return "$timestampLabel · $photosText$statusSuffix"
+        return if (!reverted && restoredCount in 1 until photoCount) {
+            "Reverted $restoredCount/$photoCount photos · $timestampLabel$statusSuffix"
+        } else {
+            "$timestampLabel · $photosText$statusSuffix"
+        }
     }
     override val historyUndoButton = "Undo"
     override val historyRevertedContentDescription = "Reverted"
@@ -239,7 +245,7 @@ object EnStrings : AppStrings {
     override val applyTimeButton = "Apply Time"
     override val applyBatchRuleButton = "Apply Batch Rule"
     override val applyTimeRuleButton = "Apply Rule"
-    override val privacySheetSummary = "Select metadata categories to remove"
+    override val privacySheetSummary = "Select metadata categories to remove. Cleanup takes priority over pending edits in those categories."
     override val privacyLocationTitle = "Location"
     override val privacyLocationSummary = "Remove GPS coordinates, altitude, and location timestamps"
     override val privacyTimeTitle = "Date & Time"
@@ -453,6 +459,7 @@ object EnStrings : AppStrings {
     override val cannotOpenWriteDescriptorError = "Cannot open original file for read/write"
     override val cannotReadOriginalBytesError = "Cannot read original file bytes"
     override val mediaStoreInsertFailedError = "Failed to create MediaStore entry"
+    override val mediaStorePublishFailedError = "Could not publish the new photo to the system library"
     override val cannotWriteNewPhotoStreamError = "Cannot write new photo output stream"
     override val renameSkippedNoTimeWarning = "No capture time parsed; file was not renamed"
     override fun renameMediaStoreRejectedWarning(newName: String) = "Failed to rename to $newName (rejected by MediaStore)"
@@ -467,6 +474,8 @@ object EnStrings : AppStrings {
     override val iosImageSourceInitError = "Failed to initialize CGImageSource"
     override val iosUnknownUtiError = "Unrecognized image UTI format"
     override val iosCreateMetadataError = "Failed to create mutable CGImageMetadata"
+    override fun iosMetadataWriteFailedError(tag: String) = "Could not write metadata tag $tag"
+    override fun iosMetadataRemovalFailedError(tag: String) = "Could not remove metadata tag $tag"
     override val iosCreateOutputBufferError = "Failed to create output data buffer"
     override val iosDestinationInitError = "Failed to initialize CGImageDestination"
     override val iosCreateOptionsError = "Failed to create ImageIO options dictionary"

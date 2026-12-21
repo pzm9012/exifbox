@@ -71,6 +71,7 @@ object HistoryBatchFactory {
                     snapshots = migratedSnapshots,
                     restoreScopes = batch.restoreScopes.mapKeys { (id, _) -> newIdByOldId[id] ?: id },
                     restoreTags = batch.restoreTags.mapKeys { (id, _) -> newIdByOldId[id] ?: id },
+                    restoredAssetIds = batch.restoredAssetIds.mapTo(mutableSetOf()) { newIdByOldId[it] ?: it },
                 )
             }
         }
@@ -96,8 +97,8 @@ object HistoryBatchFactory {
         newer: HistoryBatchSummary,
         older: HistoryBatchSummary,
     ): Boolean {
-        val newerIds = newer.snapshots.mapTo(HashSet()) { it.asset.id }
-        for (snap in older.snapshots) {
+        val newerIds = newer.pendingRestoreSnapshots.mapTo(HashSet()) { it.asset.id }
+        for (snap in older.pendingRestoreSnapshots) {
             val assetId = snap.asset.id
             if (assetId !in newerIds) continue
 

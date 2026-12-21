@@ -62,7 +62,7 @@ class HistoryStoreTest {
                 reverted = true,
                 partiallyReverted = true,
                 restoreTags = mapOf("asset_1" to null),
-            ),
+            ).copy(restoredAssetIds = setOf("asset_1")),
         )
 
         val encoded = HistoryCodec.encode(original)
@@ -71,6 +71,7 @@ class HistoryStoreTest {
         assertEquals(original, decoded)
         assertTrue("asset_1" in decoded[1].restoreTags)
         assertNull(decoded[1].restoreTags["asset_1"])
+        assertEquals(emptyList(), decoded[1].pendingRestoreSnapshots)
     }
 
     @Test

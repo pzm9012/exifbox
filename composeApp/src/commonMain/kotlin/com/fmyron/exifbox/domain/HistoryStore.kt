@@ -14,13 +14,16 @@ sealed interface HistoryLoadResult {
     data class Loaded(val batches: List<HistoryBatchSummary>) : HistoryLoadResult
 
     /**
-     * 文件存在但读取或解析失败。
+     * 文件内容无法解析。
      * [quarantinedPath] 是损坏文件被改名留存的路径；为 null 表示隔离也失败，
      * 此时本次会话禁止落盘，避免覆盖磁盘上唯一的一份记录。
      */
     data class Corrupted(val quarantinedPath: String?) : HistoryLoadResult
 
     data object Missing : HistoryLoadResult
+
+    /** 无法读取文件内容，保留原文件并阻止本次会话覆盖。 */
+    data object Unreadable : HistoryLoadResult
 }
 
 /**
