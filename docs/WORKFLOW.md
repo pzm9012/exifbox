@@ -217,3 +217,11 @@ adb shell dumpsys package com.fmyron.exifbox | Select-String -Pattern 'codePath|
 - 当前只有 Debug 构建，没有 release 签名、混淆与 CI 配置；不要擅自添加签名配置或提交密钥。
 - iOS 仅本机构建，无 TestFlight/App Store 流程。
 - 生成物（`build/`、`.gradle/`、`.kotlin/`、`*.apk`、`xcuserdata/`）已在 `.gitignore` 中，不要提交。
+
+## 许可证资源与发布核对
+
+根目录 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/` 是许可信息的唯一来源。`syncLicenseResources` 在构建 Compose 资源时自动同步到两端，新增文本时同时更新 `LicensesScreen.kt` 的文件清单。升级运行时依赖时核对第三方声明，不能只依赖 POM 的许可字段。
+
+- Android：`./gradlew :androidApp:dependencies --configuration releaseRuntimeClasspath`；检查实际 APK/AAB 中的 `files/licenses/`。
+- iOS：在 macOS 上运行 `./gradlew :composeApp:dependencies`，核对 iosArm64 的解析依赖，并检查最终 App bundle（包括 `compose-resources`）是否包含许可文件及原生组件声明。
+- 双平台：断网打开「设置 → 关于 → 开源许可证」，核查完整许可文本、失败提示、返回手势、深浅色与三套 UI 引擎。

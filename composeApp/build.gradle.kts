@@ -16,6 +16,7 @@ kotlin {
             }
         }
         minSdk = 26
+        androidResources.enable = true
         withHostTest {}
         compilerOptions {
             // Compose / Miuix 1.13 的产物以 JVM 21 字节码编译，目标不一致会在内联时失败
@@ -38,6 +39,7 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
+            implementation(libs.compose.resources)
             implementation(libs.compose.material3)
             implementation(libs.material.color.utilities)
             implementation(libs.kotlinx.coroutines.core)
@@ -89,4 +91,26 @@ kotlin {
                 }
         }
     }
+}
+
+
+// 根目录许可文件是唯一事实源，构建时复制到双平台 Compose 资源。
+val licenseResourceDirectory = layout.buildDirectory.dir("generated/licenseResources")
+val syncLicenseResources by tasks.registering(Sync::class) {
+    from(layout.projectDirectory.dir("src/commonMain/composeResources"))
+    from(rootProject.files("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")) {
+        into("files/licenses")
+    }
+    from(rootProject.layout.projectDirectory.dir("LICENSES")) {
+        into("files/licenses")
+    }
+    into(licenseResourceDirectory)
+}
+
+compose.resources {
+    packageOfResClass = "com.fmyron.exifbox.resources"
+    customDirectory(
+        sourceSetName = "commonMain",
+        directoryProvider = syncLicenseResources.map { licenseResourceDirectory.get() },
+    )
 }

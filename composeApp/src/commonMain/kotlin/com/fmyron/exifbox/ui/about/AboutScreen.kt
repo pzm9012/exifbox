@@ -48,6 +48,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun AboutScreen(
     appVersion: String,
     onBack: () -> Unit,
+    onOpenLicenses: () -> Unit,
 ) {
     val s = strings()
     val uriHandler = LocalUriHandler.current
@@ -127,6 +128,23 @@ fun AboutScreen(
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
+                    }
+                }
+
+                item {
+                    AppSmallTitle(text = s.aboutSectionLicenses)
+                    AppCardListGroup(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = appCardHorizontalPadding())
+                            .padding(bottom = 12.dp),
+                    ) {
+                        item {
+                            AppArrowPreference(
+                                title = s.aboutOpenSourceLicenses,
+                                onClick = onOpenLicenses,
+                            )
+                        }
                     }
                 }
 

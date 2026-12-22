@@ -37,3 +37,9 @@ iOS 需在 macOS + Xcode 下用 `xcodegen generate`（基于 `iosApp/project.yml
 - [ ] 时间修改可用性测试
 - [ ] 平板 UI 适配测试
 - [ ] iOS 构建测试
+
+## 许可证
+
+ExifBox 使用 [Apache License 2.0](LICENSE) 开源许可证。第三方依赖及资源遵循各自的许可证，详见 [第三方许可声明](THIRD_PARTY_NOTICES.md)。
+
+Copyright © 2026 洺渊 (pzm9012)。

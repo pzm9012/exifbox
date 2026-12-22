@@ -19,6 +19,7 @@ import com.fmyron.exifbox.domain.PlatformExifRepository
 import com.fmyron.exifbox.domain.PlatformGallerySource
 import com.fmyron.exifbox.domain.SharedImportEvent
 import com.fmyron.exifbox.ui.about.AboutScreen
+import com.fmyron.exifbox.ui.about.LicensesScreen
 import com.fmyron.exifbox.ui.picker.GalleryFirstPage
 import com.fmyron.exifbox.ui.picker.loadGalleryFirstPage
 import com.fmyron.exifbox.ui.theme.ExifBoxTheme
@@ -81,6 +82,9 @@ sealed interface EditorRoute : NavKey {
 
     @Serializable
     data object About : EditorRoute
+
+    @Serializable
+    data object Licenses : EditorRoute
 }
 
 @Composable
@@ -484,7 +488,17 @@ fun ExifEditorApp(
                         AboutScreen(
                             appVersion = appVersion,
                             onBack = ::popOne,
+                            onOpenLicenses = { pushUnique(EditorRoute.Licenses) },
                         )
+                    }
+                }
+
+                entry<EditorRoute.Licenses> {
+                    PredictiveBackGuard(
+                        enabled = !appearance.enablePredictiveBack && backStack.size > 1,
+                        onBack = ::handleBack,
+                    ) {
+                        LicensesScreen(onBack = ::popOne)
                     }
                 }
             }
