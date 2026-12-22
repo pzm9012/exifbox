@@ -1,18 +1,10 @@
 package com.fmyron.exifbox
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import com.fmyron.exifbox.app.ExifEditorApp
 import com.fmyron.exifbox.domain.SaveModePreferenceDefaults
@@ -25,10 +17,7 @@ import com.fmyron.exifbox.ui.settings.AppearanceConfig
 import com.fmyron.exifbox.ui.settings.AppearanceDefaults
 import com.fmyron.exifbox.ui.settings.AppearanceOptions
 import com.fmyron.exifbox.ui.settings.SaveModePreferenceOptions
-import com.fmyron.exifbox.ui.theme.AppToast
-import com.fmyron.exifbox.ui.theme.ExifBoxTheme
 import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
-import kotlinx.coroutines.delay
 import platform.Foundation.NSBundle
 import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIViewController
@@ -120,72 +109,39 @@ fun MainViewController(photoPicker: PlatformPhotoPicker = IosPhotoPicker()): UIV
                 SaveModePreferenceDefaults.decode(userDefaults.stringForKey(KEY_SAVE_MODE_PREFERENCE)),
             )
         }
-        val toastMessage = remember { mutableStateOf<String?>(null) }
-        val toastSequence = remember { mutableStateOf(0) }
-        // 稳定回调：每次重组不换 lambda，避免 ExifEditorApp 因参数变化被跳过失效
-        val showToast = remember {
-            { message: String ->
-                toastMessage.value = message
-                toastSequence.value += 1
-            }
-        }
-        LaunchedEffect(toastSequence.value) {
-            if (toastMessage.value != null) {
-                delay(2200L)
-                toastMessage.value = null
-            }
-        }
-        Box(modifier = Modifier.fillMaxSize()) {
-            ExifEditorApp(
-                repository = repository,
-                photoPicker = photoPicker,
-                historyStore = historyStore,
-                backgroundTaskGuard = backgroundTaskGuard,
-                sharedImportEvent = incomingEvent,
-                // 真正加载完才确认：进程在加载前退出时文件不会被写进去重名单，下次启动还能补收
-                onSharedImportHandled = { assets ->
-                    IosSharedImportBridge.acknowledgeHandled(assets.map { it.uriOrPath })
+        ExifEditorApp(
+            repository = repository,
+            photoPicker = photoPicker,
+            historyStore = historyStore,
+            backgroundTaskGuard = backgroundTaskGuard,
+            sharedImportEvent = incomingEvent,
+            // 真正加载完才确认：进程在加载前退出时文件不会被写进去重名单，下次启动还能补收
+            onSharedImportHandled = { assets ->
+                IosSharedImportBridge.acknowledgeHandled(assets.map { it.uriOrPath })
+            },
+            saveModePreferenceOptions = SaveModePreferenceOptions(
+                preference = saveModePreference,
+                onPreferenceChange = { pref ->
+                    saveModePreference = pref
+                    userDefaults.setObject(
+                        SaveModePreferenceDefaults.encode(pref),
+                        forKey = KEY_SAVE_MODE_PREFERENCE,
+                    )
                 },
-                saveModePreferenceOptions = SaveModePreferenceOptions(
-                    preference = saveModePreference,
-                    onPreferenceChange = { pref ->
-                        saveModePreference = pref
-                        userDefaults.setObject(
-                            SaveModePreferenceDefaults.encode(pref),
-                            forKey = KEY_SAVE_MODE_PREFERENCE,
-                        )
-                    },
-                ),
-                appearanceOptions = AppearanceOptions(
-                    config = appearance,
-                    onConfigChange = { next ->
-                        appearance = next
-                        saveAppearanceConfig(userDefaults, next)
-                    },
-                ),
-                onShowToast = showToast,
-                showWelcomeDialog = showWelcome,
-                onDismissWelcomeDialog = {
-                    showWelcome = false
-                    userDefaults.setBool(true, forKey = "welcome_dialog_shown")
+            ),
+            appearanceOptions = AppearanceOptions(
+                config = appearance,
+                onConfigChange = { next ->
+                    appearance = next
+                    saveAppearanceConfig(userDefaults, next)
                 },
-                appVersion = appVersion,
-            )
-            toastMessage.value?.let { msg ->
-                ExifBoxTheme(appearance = appearance) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        AppToast(
-                            message = msg,
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
-                        )
-                    }
-                }
-            }
-        }
+            ),
+            showWelcomeDialog = showWelcome,
+            onDismissWelcomeDialog = {
+                showWelcome = false
+                userDefaults.setBool(true, forKey = "welcome_dialog_shown")
+            },
+            appVersion = appVersion,
+        )
     }
 }

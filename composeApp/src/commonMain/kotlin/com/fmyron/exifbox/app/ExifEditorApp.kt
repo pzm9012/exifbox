@@ -1,6 +1,10 @@
 package com.fmyron.exifbox.app
 
 import com.fmyron.exifbox.i18n.LocalAppStrings
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.fmyron.exifbox.domain.PhotoPickerMode
 import com.fmyron.exifbox.domain.SaveMode
 import com.fmyron.exifbox.domain.SaveModePreference
@@ -23,6 +30,7 @@ import com.fmyron.exifbox.ui.about.AboutScreen
 import com.fmyron.exifbox.ui.about.LicensesScreen
 import com.fmyron.exifbox.ui.picker.GalleryFirstPage
 import com.fmyron.exifbox.ui.picker.loadGalleryFirstPage
+import com.fmyron.exifbox.ui.theme.AppToast
 import com.fmyron.exifbox.ui.theme.ExifBoxTheme
 import com.fmyron.exifbox.ui.clone.CloneExifScreen
 import com.fmyron.exifbox.ui.components.LocalEnableTopBarBlur
@@ -49,6 +57,7 @@ import com.fmyron.exifbox.ui.workbench.PlatformPhotoPicker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavKey
@@ -120,7 +129,15 @@ fun ExifEditorApp(
     val backStack = rememberNavBackStack<EditorRoute>(EditorRoute.Workbench)
     var viewerAssets by remember { mutableStateOf<List<com.fmyron.exifbox.domain.PhotoAssetRef>>(emptyList()) }
     var viewerInitialPage by remember { mutableStateOf(0) }
-    // 宿主回调可能随重组更新（如 iOS 重建 toast 宿主），控制器只创建一次，需经 State 读取最新值
+    val inAppToastMessage = remember { mutableStateOf<String?>(null) }
+    val inAppToastSequence = remember { mutableStateOf(0) }
+    LaunchedEffect(inAppToastSequence.value) {
+        if (inAppToastMessage.value != null) {
+            delay(2200L)
+            inAppToastMessage.value = null
+        }
+    }
+    // 宿主回调可能随重组更新，控制器只创建一次，需经 State 读取最新值；未提供宿主 Toast 时复用应用内 AppToast
     val onShowToastState = rememberUpdatedState(onShowToast)
     val controller = remember(repository, scope, historyStore, backgroundTaskGuard) {
         ExifEditorController(
@@ -130,7 +147,15 @@ fun ExifEditorApp(
             initialSaveModePreference = saveModePreferenceOptions?.preference ?: SaveModePreference.ASK_EVERY_TIME,
             historyStore = historyStore,
             backgroundTaskGuard = backgroundTaskGuard,
-            onShowToast = { message -> onShowToastState.value?.invoke(message) },
+            onShowToast = { message ->
+                val hostToast = onShowToastState.value
+                if (hostToast != null) {
+                    hostToast(message)
+                } else {
+                    inAppToastMessage.value = message
+                    inAppToastSequence.value += 1
+                }
+            },
         )
     }
 
@@ -641,6 +666,20 @@ fun ExifEditorApp(
                 useIosMessage = photoPickerOptions == null && mediaManagementOptions == null,
                 onDismiss = onDismissWelcomeDialog,
             )
+
+            inAppToastMessage.value?.let { msg ->
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    AppToast(
+                        message = msg,
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                    )
+                }
+            }
         }
     }
 }

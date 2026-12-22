@@ -77,15 +77,17 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
     private val writeRequestLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        pendingWriteDeferred?.complete(result.resultCode == Activity.RESULT_OK)
+        val pending = pendingWriteDeferred
         pendingWriteDeferred = null
+        pending?.complete(result.resultCode == Activity.RESULT_OK)
     }
 
     private val legacyWritePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        pendingLegacyWriteDeferred?.complete(granted)
+        val pending = pendingLegacyWriteDeferred
         pendingLegacyWriteDeferred = null
+        pending?.complete(granted)
     }
 
     private val readPermissionsLauncher = registerForActivityResult(
@@ -98,8 +100,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
         } else {
             grants[Manifest.permission.READ_EXTERNAL_STORAGE] == true
         }
-        pendingReadPermissionDeferred?.complete(primaryReadGranted)
+        val pending = pendingReadPermissionDeferred
         pendingReadPermissionDeferred = null
+        pending?.complete(primaryReadGranted)
     }
 
     private val systemPhotoPickerLauncher = registerForActivityResult(
@@ -255,11 +258,9 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
                 return@withContext false
             }
-            try {
-                deferred.await()
-            } finally {
-                if (pendingWriteDeferred === deferred) pendingWriteDeferred = null
-            }
+            // Keep an in-flight request reserved until its ActivityResult callback (or onDestroy).
+            // Caller cancellation must not let an old result complete a subsequent request.
+            deferred.await()
         }
 
     override suspend fun requestLegacyWriteStoragePermission(): Boolean {
@@ -275,11 +276,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
                 return@withContext false
             }
-            try {
-                deferred.await()
-            } finally {
-                if (pendingLegacyWriteDeferred === deferred) pendingLegacyWriteDeferred = null
-            }
+            deferred.await()
         }
     }
 
@@ -295,11 +292,7 @@ class MainActivity : ComponentActivity(), AndroidWritePermissionHost, AndroidRea
                 if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
                 return@withContext false
             }
-            try {
-                deferred.await()
-            } finally {
-                if (pendingReadPermissionDeferred === deferred) pendingReadPermissionDeferred = null
-            }
+            deferred.await()
         }
 
     private suspend fun awaitSystemPicker(launchPicker: () -> Boolean): List<Uri> =

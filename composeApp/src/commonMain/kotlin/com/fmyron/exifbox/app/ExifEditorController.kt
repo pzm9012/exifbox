@@ -1442,6 +1442,7 @@ class ExifEditorController(
         val batch = state.historyBatches.firstOrNull { it.batchId == requestedBatch.batchId } ?: return
         if (state.isProcessing || batch.reverted) return
         val pendingSnapshots = batch.pendingRestoreSnapshots
+        if (pendingSnapshots.isEmpty()) return
         val blocking = HistoryBatchFactory.blockingNewerBatch(state.historyBatches, batch)
         if (blocking != null) {
             val msg = appStrings().restoreBlockedByNewerBatchStatus(blocking.title)

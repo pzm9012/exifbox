@@ -1,14 +1,14 @@
 # PROGRESS.md — 当前进度与下一步
 
-> 状态依据 2026-12-21 的源码检查与本地构建验证：**单测 233/233 通过（29 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；`compileKotlinIosArm64` / `compileTestKotlinIosArm64` 已在本地通过（仅 klib 编译，未链接）；iOS 链接、两端真机写回/动态照片导出/后台保活仍待验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
+> 状态依据 2026-12-22 的源码检查与本地构建验证：**单测 234/234 通过（29 个测试类）、Debug APK 构建成功**（JDK 21 + Android SDK 37.2）；`compileKotlinIosArm64` / `compileTestKotlinIosArm64` 已在本地通过（仅 klib 编译，未链接）；iOS 链接、两端真机写回/动态照片导出/后台保活仍待验证。三引擎转场、转场圆角、COUI 对话框按钮与选图页预取已真机（ColorOS，Find X6 Pro）确认。更新本文件时请写清依据：代码 / 单测 / 模拟器 / 真机。
 
 ## 1. 验证状态
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `:composeApp:testAndroidHostTest` | 通过 | 29 个测试类、233 个用例全部通过（2026-12-21，JDK 21） |
+| `:composeApp:testAndroidHostTest` | 通过 | 29 个测试类、234 个用例全部通过（2026-12-22，JDK 21） |
 | `:androidApp:assembleDebug` | 通过 | `androidApp/build/outputs/apk/debug/androidApp-debug.apk` |
-| `:composeApp:compileKotlinIosArm64` | 通过 | 2026-12-21 本地通过（含 `compileTestKotlinIosArm64`，均为 klib 编译；未链接，iOS 链接/真机需 macOS） |
+| `:composeApp:compileKotlinIosArm64` | 通过 | 2026-12-22 本地通过（含 `compileTestKotlinIosArm64`，均为 klib 编译；未链接，iOS 链接/真机需 macOS） |
 | iOS 链接与真机 | 无法在本机验证 | 需 macOS + Xcode，见 WORKFLOW |
 | 真机写回/权限/格式 | 未验证 | 依赖下方清单逐项执行 |
 
@@ -239,3 +239,4 @@
 - 2026-12-21：保存计划按批次过滤原始标签，全清或无标签覆盖时跳过过滤集合构建。历史页用「部分字段未恢复」区分字段恢复缺失与批次进度。扩展多张照片的时间清理和中英文提示测试。
 - 2026-12-22：添加 Apache-2.0 与初步第三方声明，新增「关于 → 开源许可证」的 commonMain 页面；构建同步根目录许可资源，双端可设计为离线查看。依据：Windows 临时 worktree、JDK 21、Android SDK 37.2：`:composeApp:testAndroidHostTest` 225/225 通过（29 个测试类）；`:androidApp:assembleDebug` 与 `:androidApp:assembleRelease` 均成功（含 R8 / release lint）；Debug、Release APK 内 5 份许可文件逐个 SHA-256 与源文件一致。iOS 编译、双平台离线页面真机验证及完整传递依赖/资源许可审计仍待完成。
 - 2026-12-22：本地元数据修复 rebase 至 Apache-2.0 许可提交，保留双方进度记录；收敛 Android 系统照片/文件选择器的回调，调用协程取消后保留进行中的请求直至结果返回，避免旧结果串入下次选图。依据：Android 单测 233/233（29 类），Debug、Release APK（含 R8 和 release lint）构建通过；两包内 5 份许可文件逐个 SHA-256 校验一致；iOS Arm64 主代码与测试 klib 编译通过，iOS 链接及两端真机行为仍待验证。
+- 2026-12-22：修复审查发现的 4 项问题——① `IosHistoryStore.load` 改为先用 `NSData.dataWithContentsOfFile` 读字节（失败返回 `Unreadable`），再用 `NSString.create` 解码 UTF-8（非法 UTF-8 走 `quarantineCorruptFile` 返回 `Corrupted`），与 Android 端语义对齐；② 无宿主 `onShowToast` 时由 `ExifEditorApp` 在既有 `ExifBoxTheme` 内渲染 `AppToast`，移除 `MainViewController` 的重复主题树与 Toast 状态；③ `MainActivity` 三个权限/授权入口对齐 `awaitSystemPicker`，取消后保留槽位直至回调或 `onDestroy`，并在回调中先清槽再 `complete`；④ `ExifEditorController.restoreBatch` 对空 `pendingRestoreSnapshots` 早退并补单测 `restoreBatchSkipsWhenNoPendingSnapshotsRemain`。依据：`:composeApp:testAndroidHostTest` **234/234**（29 类）+ `:androidApp:assembleDebug` + `:composeApp:compileKotlinIosArm64` + `:composeApp:compileTestKotlinIosArm64` 通过；iOS 链接与两端真机仍待验证。

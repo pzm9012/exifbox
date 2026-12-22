@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 
 package com.fmyron.exifbox.platform
 
@@ -6,6 +6,7 @@ import com.fmyron.exifbox.domain.HistoryCodec
 import com.fmyron.exifbox.domain.HistoryLoadResult
 import com.fmyron.exifbox.domain.HistoryStore
 import com.fmyron.exifbox.ui.workbench.HistoryBatchSummary
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -16,7 +17,6 @@ import kotlinx.coroutines.withContext
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
-import platform.Foundation.dataWithBytes
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSString
@@ -24,7 +24,9 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.NSUserDomainMask
-import platform.Foundation.stringWithContentsOfFile
+import platform.Foundation.create
+import platform.Foundation.dataWithBytes
+import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.writeToFile
 
@@ -45,8 +47,10 @@ class IosHistoryStore : HistoryStore {
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 return@withLock HistoryLoadResult.Missing
             }
-            val raw = NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)
+            val data = NSData.dataWithContentsOfFile(path)
                 ?: return@withLock HistoryLoadResult.Unreadable
+            val raw = NSString.create(data = data, encoding = NSUTF8StringEncoding)?.toString()
+                ?: return@withLock HistoryLoadResult.Corrupted(quarantineCorruptFile(path))
             val decoded = HistoryCodec.decode(raw)
                 ?: return@withLock HistoryLoadResult.Corrupted(quarantineCorruptFile(path))
             HistoryLoadResult.Loaded(decoded)

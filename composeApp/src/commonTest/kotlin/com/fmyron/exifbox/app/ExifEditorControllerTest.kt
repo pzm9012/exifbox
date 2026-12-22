@@ -1543,6 +1543,40 @@ class ExifEditorControllerTest {
     }
 
     @Test
+    fun restoreBatchSkipsWhenNoPendingSnapshotsRemain() {
+        val repo = FakeExifRepository()
+        val toasts = mutableListOf<String>()
+        val alreadyRestoredBatch = HistoryBatchSummary(
+            batchId = "batch_done",
+            title = "IMG_1.jpg",
+            timestampLabel = "2026-12-01 09:00",
+            createdAtEpochMs = 1_765_000_000_000L,
+            photoCount = 1,
+            reverted = false,
+            snapshots = listOf(
+                PhotoMetadataBundle(
+                    asset = asset("1"),
+                    structured = StructuredMetadata(),
+                    rawTags = emptyList(),
+                ),
+            ),
+            restoredAssetIds = setOf("1"),
+        )
+        val store = InMemoryHistoryStore(listOf(alreadyRestoredBatch))
+        val controller = newController(
+            repository = repo,
+            historyStore = store,
+            onShowToast = { toasts += it },
+        )
+
+        controller.restoreBatch(alreadyRestoredBatch)
+
+        assertEquals(0, repo.restoreCalls)
+        assertFalse(controller.state.isProcessing)
+        assertTrue(toasts.isEmpty())
+    }
+
+    @Test
     fun cancelledScopeStillPersistsAlreadyWrittenHistory() {
         val repo = FakeExifRepository()
         val store = InMemoryHistoryStore()
