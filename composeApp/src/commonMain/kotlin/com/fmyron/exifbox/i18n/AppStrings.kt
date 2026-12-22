@@ -177,6 +177,10 @@ interface AppStrings {
     fun aboutVersion(version: String): String
     val aboutDescription: String
     val aboutSectionAuthor: String
+    val aboutSectionLicenses: String
+    val aboutOpenSourceLicenses: String
+    val licensesLoading: String
+    val licensesLoadFailed: String
 
     // --- 弹窗与对话框 ---
     val welcomeDialogTitle: String

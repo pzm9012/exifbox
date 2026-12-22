@@ -197,6 +197,10 @@ object EnStrings : AppStrings {
     override fun aboutVersion(version: String) = "Version $version"
     override val aboutDescription = "Local photo date and EXIF metadata editor with batch adjustments, selective privacy cleanup, and snapshot undo. All processing happens locally on your device."
     override val aboutSectionAuthor = "Author"
+    override val aboutSectionLicenses = "Licenses"
+    override val aboutOpenSourceLicenses = "Open source licenses"
+    override val licensesLoading = "Loading licenses…"
+    override val licensesLoadFailed = "Unable to read bundled licenses."
 
     override val welcomeDialogTitle = "Welcome"
     override val welcomeDialogMessage = "You can switch the photo picker in Settings. To avoid permission prompts each time you edit original photos, enable Media Management permission. This app runs completely offline with no network access.\nThis app is still under development. Please report any issues to the author."

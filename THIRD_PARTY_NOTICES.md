@@ -10,7 +10,7 @@ ExifBox is licensed under Apache-2.0. Third-party components remain subject to t
 | 组件 / Component | 版本 / Version | 许可证 / License | 上游 / Upstream |
 | --- | --- | --- | --- |
 | Kotlin standard library | 2.5.0 | Apache-2.0 | [Kotlin](https://github.com/JetBrains/kotlin/tree/v2.5.0) |
-| Compose Multiplatform (runtime, foundation, UI, Material 3) | 1.13.0 | Apache-2.0 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform/tree/v1.13.0), [Compose Multiplatform Core](https://github.com/JetBrains/compose-multiplatform-core) |
+| Compose Multiplatform (runtime, foundation, UI, Material 3, resources) | 1.13.0 | Apache-2.0 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform/tree/v1.13.0), [Compose Multiplatform Core](https://github.com/JetBrains/compose-multiplatform-core) |
 | kotlinx.coroutines | 1.10.2 | Apache-2.0 | [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines/tree/1.10.2) |
 | kotlinx.serialization (core, JSON) | 1.13.0 | Apache-2.0 | [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization/tree/v1.13.0) |
 | Miuix (UI, preference, icons-symbol, squircle, nav, blur) | 0.9.5-rc06 | Apache-2.0 | [Miuix](https://github.com/compose-miuix-ui/miuix/tree/v0.9.5-rc06) |

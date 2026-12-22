@@ -191,6 +191,10 @@ object ZhStrings : AppStrings {
     override fun aboutVersion(version: String) = "版本 $version"
     override val aboutDescription = "照片时间与 EXIF 数据编辑工具，支持批量处理、隐私项清理与原图修改撤销；所有照片读写均在设备本地完成，不上传云端。"
     override val aboutSectionAuthor = "作者"
+    override val aboutSectionLicenses = "许可证"
+    override val aboutOpenSourceLicenses = "开源许可证"
+    override val licensesLoading = "正在加载许可证…"
+    override val licensesLoadFailed = "无法读取内置许可证。"
 
     override val welcomeDialogTitle = "欢迎"
     override val welcomeDialogMessage = "设置中可切换照片选择器；如需避免每次修改原图弹出授权对话框，可允许媒体管理权限。本应用纯离线运行，不具备联网功能。\n应用尚不完善，如有问题请向作者反馈。"
